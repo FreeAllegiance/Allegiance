@@ -11,8 +11,11 @@ $CatchmailMsgApi = "https://api.catchmail.io/api/v1/message"
 # Start looking for emails that arrived very recently (start time - 1 minute)
 # We format as a string (yyyyMMddTHHmmss) to match Catchmail IDs for simple lexicographical comparison
 $StartTimeStr = (Get-Date ([DateTime]::UtcNow).AddMinutes(-1) -Format "yyyyMMddTHHmmss")
-$MaxWaitSeconds = 60
+$MaxWaitSeconds = 120
 $PollInterval = 5
+# Backoff used when Catchmail rate limits us (HTTP 429)
+$RateLimitBackoff = 10
+$MaxRateLimitBackoff = 30
 $TimeoutDate = (Get-Date).AddSeconds($MaxWaitSeconds)
 
 Write-Host "Monitoring mailbox $Mailbox for Steam Guard code..." -ForegroundColor Cyan
@@ -73,9 +76,31 @@ while ((Get-Date) -lt $TimeoutDate) {
         }
     }
     catch {
+        $statusCode = $null
+        if ($_.Exception.Response) { $statusCode = [int]$_.Exception.Response.StatusCode }
+
+        if ($statusCode -eq 429) {
+            # Rate limited: back off instead of retrying at the normal poll rate (which keeps us limited).
+            # Honor Retry-After when the server provides it.
+            $delay = $RateLimitBackoff
+            try {
+                $retryAfter = $_.Exception.Response.Headers.GetValues("Retry-After") | Select-Object -First 1
+                if ($retryAfter -match '^\d+$') { $delay = [Math]::Max([int]$retryAfter, $PollInterval) }
+            }
+            catch { }
+            $delay = [Math]::Min($delay, $MaxRateLimitBackoff)
+
+            Write-Warning "Rate limited by Catchmail (HTTP 429). Backing off for $delay seconds..."
+            Start-Sleep -Seconds $delay
+            $RateLimitBackoff = [Math]::Min($RateLimitBackoff * 2, $MaxRateLimitBackoff)
+            continue
+        }
+
         Write-Warning "Transient error checking mailbox: $_"
     }
 
+    # Successful poll (or non-rate-limit error): reset backoff and wait the normal interval
+    $RateLimitBackoff = 10
     Start-Sleep -Seconds $PollInterval
 }
 
