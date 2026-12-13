@@ -1,0 +1,47 @@
+#pragma once
+
+// BT - STEAM - Single-threaded Steam callback dispatch.
+//
+// Steam replies (callbacks and call results) are only delivered when SteamGameServer_RunCallbacks()
+// is called, and they run on whichever thread called it. Previously the receive thread, every logon
+// thread and the stats / group-status helpers all pumped Steam, so a reply could run on one thread
+// while the object it belonged to was being used or destroyed on another, and the receive thread
+// froze while those helpers spun waiting for answers.
+//
+// Now only the receive thread pumps (RunCallbacks), and every callback object lives in this module
+// and is created and destroyed on that thread. Other threads ask for work to be done and poll for
+// the result; they never pump.
+namespace SteamDispatcher
+{
+	enum EStatsState
+	{
+		StatsUnknown,	// never requested
+		StatsPending,	// a request is in flight and no result has arrived yet
+		StatsLoaded,	// the last request succeeded; GetUserStat / SetUserStat can be used
+		StatsFailed		// the last request failed or timed out
+	};
+
+	// Receive thread only.
+	void Startup();			// before the receive loop starts pumping
+	void Shutdown();		// after the receive loop stops, before SteamGameServer_Shutdown()
+	void RunCallbacks();	// the only place SteamGameServer_RunCallbacks() may be called
+	bool IsPumpThread();
+
+	// Waits a short time. On the receive thread it also pumps, so the caller's reply can arrive;
+	// anywhere else it only sleeps and relies on the receive thread to deliver the reply.
+	void WaitStep(DWORD dwMilliseconds);
+
+	// Logon validation (any thread). Call ResetAuthResult before BeginAuthSession, then poll.
+	void ResetAuthResult(uint64 steamID);
+	bool TryTakeAuthResult(uint64 steamID, EAuthSessionResponse &response);
+
+	// Steam group membership (any thread). Results are cached; a new request refreshes the cache.
+	void RequestGroupStatus(CSteamID userID, CSteamID groupID);
+	bool TryGetGroupStatus(CSteamID userID, CSteamID groupID, bool &isMember, bool &isOfficer);
+
+	// User stats (any thread). With refresh false, nothing is sent if the stats are already loaded.
+	// Never sends a second request while one is in flight.
+	void RequestUserStats(CSteamID userID, bool refresh);
+	EStatsState GetUserStatsState(CSteamID userID);
+	bool IsUserStatsRequestInFlight(CSteamID userID);
+}

@@ -1,6 +1,73 @@
 #include "pch.h"
 
 #include <inttypes.h>
+#include <map>
+
+// BT - STEAM - Steam replies run on whichever thread calls SteamGameServer_RunCallbacks(), which here is the main
+// thread (CLobbyApp::ProcessMsgPump). Each logon thread used to register its own callback object, so the reply ran
+// on the main thread against an object the logon thread could be destroying (e.g. after its 30 second timeout), and
+// the main thread then left a critical section the logon thread had entered. Now a single listener, created and
+// destroyed on the main thread, records the replies, and each logon thread polls for its own.
+namespace
+{
+	class CAuthResultListener
+	{
+	public:
+		STEAM_GAMESERVER_CALLBACK(CAuthResultListener, OnValidateAuthTicketResponse, ValidateAuthTicketResponse_t);
+	};
+
+	struct CAuthResultsLock
+	{
+		CRITICAL_SECTION cs;
+		CAuthResultsLock()  { InitializeCriticalSection(&cs); }
+		~CAuthResultsLock() { DeleteCriticalSection(&cs); }
+	};
+
+	CAuthResultsLock						g_authResultsLock;
+	std::map<uint64, EAuthSessionResponse>	g_authResults;					// guarded by g_authResultsLock
+	CAuthResultListener *					g_pAuthResultListener = NULL;	// main thread only
+
+	void CAuthResultListener::OnValidateAuthTicketResponse(ValidateAuthTicketResponse_t *pResponse)
+	{
+		EnterCriticalSection(&g_authResultsLock.cs);
+		g_authResults[pResponse->m_SteamID.ConvertToUint64()] = pResponse->m_eAuthSessionResponse;
+		LeaveCriticalSection(&g_authResultsLock.cs);
+	}
+
+	void ResetAuthResult(uint64 steamID)
+	{
+		EnterCriticalSection(&g_authResultsLock.cs);
+		g_authResults.erase(steamID);
+		LeaveCriticalSection(&g_authResultsLock.cs);
+	}
+
+	bool TryTakeAuthResult(uint64 steamID, EAuthSessionResponse &response)
+	{
+		bool found = false;
+		EnterCriticalSection(&g_authResultsLock.cs);
+		std::map<uint64, EAuthSessionResponse>::iterator it = g_authResults.find(steamID);
+		if (it != g_authResults.end())
+		{
+			response = it->second;
+			g_authResults.erase(it);
+			found = true;
+		}
+		LeaveCriticalSection(&g_authResultsLock.cs);
+		return found;
+	}
+}
+
+void CSteamValidation::StartListening()
+{
+	if (g_pAuthResultListener == NULL)
+		g_pAuthResultListener = new CAuthResultListener();
+}
+
+void CSteamValidation::StopListening()
+{
+	delete g_pAuthResultListener;
+	g_pAuthResultListener = NULL;
+}
 
 CSteamValidation::CSteamValidation(DWORD dwThreadID, int characterID, CSQLQuery * pQuery, CQLobbyLogonData * pqd)
 {
@@ -12,6 +79,9 @@ CSteamValidation::CSteamValidation(DWORD dwThreadID, int characterID, CSQLQuery 
 
 void CSteamValidation::BeginSteamAuthentication()
 {
+	// Clear any stale reply for this user before asking, so the reply we wait for is ours.
+	ResetAuthResult(m_lobbyLogonData->steamID);
+
 	EBeginAuthSessionResult result = SteamGameServer()->BeginAuthSession(m_lobbyLogonData->steamAuthTicket, m_lobbyLogonData->steamAuthTicketLength, m_lobbyLogonData->steamID);
 
 	ZString responseMessage;
@@ -43,7 +113,7 @@ void CSteamValidation::BeginSteamAuthentication()
 		break;
 
 	default:
-		responseMessage = "Couldn't begin authorization: unknown error code returned: " + result;
+		responseMessage = "Couldn't begin authorization: unknown error code returned: " + ZString((int)result);
 		break;
 	}
 
@@ -59,11 +129,19 @@ void CSteamValidation::BeginSteamAuthentication()
 		PostThreadMessage(_Module.dwThreadID, wm_sql_querydone, (WPARAM)NULL, (LPARAM)m_sqlQuery);
 
 		m_bAuthenticationComplete = true;
+		return;
 	}
 
-	// Hang around until steam responds.
+	// Hang around until steam responds. The main thread pumps Steam; we only pick up the recorded reply.
 	for (int i = 0; i < 300 && m_bAuthenticationComplete == false; i++)
 	{
+		EAuthSessionResponse response;
+		if (TryTakeAuthResult(m_lobbyLogonData->steamID, response) == true)
+		{
+			OnValidateAuthTicketResponse(response);
+			break;
+		}
+
 		Sleep(100);
 	}
 
@@ -81,21 +159,18 @@ void CSteamValidation::BeginSteamAuthentication()
 	}
 }
 
-void CSteamValidation::OnValidateAuthTicketResponse(ValidateAuthTicketResponse_t *pResponse)
+// Runs on the logon thread, which entered the logon critical section, so it is the thread that may leave it.
+void CSteamValidation::OnValidateAuthTicketResponse(EAuthSessionResponse eAuthSessionResponse)
 {
 	char steamID[64];
-	sprintf(steamID, "%" PRIu64, pResponse->m_SteamID.ConvertToUint64());
-
-	// If the response was not for us, then just keep waiting. 
-	if (pResponse->m_SteamID.ConvertToUint64() != m_lobbyLogonData->steamID)
-		return;
+	sprintf(steamID, "%" PRIu64, m_lobbyLogonData->steamID);
 
 
 	ZString strSteamID = steamID;
 
 	ZString responseText;
 
-	switch (pResponse->m_eAuthSessionResponse)
+	switch (eAuthSessionResponse)
 	{
 	case k_EAuthSessionResponseOK:
 		responseText = "Steam has verified the user is online, the ticket is valid and ticket has not been reused.";
@@ -138,13 +213,13 @@ void CSteamValidation::OnValidateAuthTicketResponse(ValidateAuthTicketResponse_t
 		break;
 
 	default:
-		responseText = "Unknown response code: " + ZString((int)pResponse->m_eAuthSessionResponse);
+		responseText = "Unknown response code: " + ZString((int)eAuthSessionResponse);
 		break;
 	}
 
-	ZDebugOutput("Steam Validation Response Received for steamID: " + strSteamID + ", response code: " + ZString(pResponse->m_eAuthSessionResponse)  + " - " + responseText + "\n");
+	ZDebugOutput("Steam Validation Response Received for steamID: " + strSteamID + ", response code: " + ZString(eAuthSessionResponse)  + " - " + responseText + "\n");
 
-	m_lobbyLogonData->fValid = pResponse->m_eAuthSessionResponse == k_EAuthSessionResponseOK;
+	m_lobbyLogonData->fValid = eAuthSessionResponse == k_EAuthSessionResponseOK;
 	m_lobbyLogonData->fRetry = false;
 	m_lobbyLogonData->szReason = new char[strlen(responseText) + 1];
 	m_lobbyLogonData->characterID = m_characterID;

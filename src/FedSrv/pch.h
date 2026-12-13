@@ -132,6 +132,7 @@ extern Global g;
 #include "regkey.h"
 
 // BT - STEAM
+#include "CSteamDispatcher.h"
 #include "CSteamValidation.h"
 #include "CSteamUserGroupStatus.h"
 

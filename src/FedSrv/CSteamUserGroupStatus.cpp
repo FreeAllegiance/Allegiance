@@ -1,76 +1,64 @@
 #include "pch.h"
 
+// The MSAlleg Steam Group ID. // TODO - Move this into the config file.
+static const uint64 c_moderatorsGroupID = 103582791460031578ull;
 
-CSteamUserGroupStatus::CSteamUserGroupStatus(CSteamID userID, CSteamID groupID)
+// The MSAllegDev Steam Group ID. // TODO - Move this into the config file.
+static const uint64 c_developersGroupID = 103582791460166537ull;
+
+static CSteamID SteamIDFromString(const char *strSteamID)
 {
-	m_groupID = groupID;
-	m_userID = userID;
+	return CSteamID((uint64)strtoull(strSteamID, NULL, 0));
 }
 
-// Returns true if the user is a member of the group.
-void CSteamUserGroupStatus::GetUserGroupStatus(bool &isMember, bool &isOfficer)
+// Returns true if the user is a member of the group. If the answer is not cached yet, a request is sent and this
+// waits up to maxWaitMs for it (pumping Steam only if this is the receive thread); otherwise it answers false.
+bool CSteamUserGroupStatus::IsMemberOfGroup(CSteamID userID, CSteamID groupID, DWORD maxWaitMs)
 {
-	if (SteamGameServer()->RequestUserGroupStatus(m_userID, m_groupID) == true)
+	bool isMember = false;
+	bool isOfficer = false;
+
+	if (userID.IsValid() == false)
+		return false;
+
+	if (SteamDispatcher::TryGetGroupStatus(userID, groupID, isMember, isOfficer) == true)
+		return isMember;
+
+	SteamDispatcher::RequestGroupStatus(userID, groupID);
+
+	DWORD dwStart = GetTickCount();
+	while (GetTickCount() - dwStart < maxWaitMs)
 	{
-		// A spin lock here isn't the greatest way to pull this off. If it causes issues, this could move to a thread.
-		for (int i = 0; i < 200 && m_requestComplete == false; i++)
-		{
-			SteamGameServer_RunCallbacks();
-			Sleep(50);
-		}
+		SteamDispatcher::WaitStep(50);
+
+		if (SteamDispatcher::TryGetGroupStatus(userID, groupID, isMember, isOfficer) == true)
+			return isMember;
 	}
 
-	isMember = m_isMember;
-	isOfficer = m_isOfficer;
+	return false;
 }
 
-void CSteamUserGroupStatus::OnUserGroupStatus(GSClientGroupStatus_t *clientGroupStatus)
+void CSteamUserGroupStatus::PrefetchStaffStatus(const char *strSteamID)
 {
-	// Must make sure the message is for us.
-	if (m_groupID == clientGroupStatus->m_SteamIDGroup && m_userID == clientGroupStatus->m_SteamIDUser)
-	{
-		m_isMember = clientGroupStatus->m_bMember;
-		m_isOfficer = clientGroupStatus->m_bOfficer;
-		m_requestComplete = true;
-	}
+	CSteamID steamID = SteamIDFromString(strSteamID);
+	if (steamID.IsValid() == false)
+		return;
+
+	SteamDispatcher::RequestGroupStatus(steamID, CSteamID(c_moderatorsGroupID));
+	SteamDispatcher::RequestGroupStatus(steamID, CSteamID(c_developersGroupID));
 }
 
-
-bool CSteamUserGroupStatus::IsMemberOfModeratorsGroup(const char *strSteamID)
+bool CSteamUserGroupStatus::IsMemberOfModeratorsGroup(const char *strSteamID, DWORD maxWaitMs)
 {
-	uint64 steamUID = strtoull(strSteamID, NULL, 0);
-	CSteamID steamID(steamUID);
-
-	// The MSAlleg Steam Group ID. // TODO - Move this into the config file.
-	CSteamID groupID((uint64)103582791460031578);
-
-	CSteamUserGroupStatus userGroupStatus(steamID, groupID);
-	bool isMember;
-	bool isOfficer;
-	userGroupStatus.GetUserGroupStatus(isMember, isOfficer);
-
-	return isMember;
+	return IsMemberOfGroup(SteamIDFromString(strSteamID), CSteamID(c_moderatorsGroupID), maxWaitMs);
 }
 
-bool CSteamUserGroupStatus::IsMemberOfDevelopersGroup(const char *strSteamID)
+bool CSteamUserGroupStatus::IsMemberOfDevelopersGroup(const char *strSteamID, DWORD maxWaitMs)
 {
-	uint64 steamUID = strtoull(strSteamID, NULL, 0);
-	CSteamID steamID(steamUID);
-
-	return IsMemberOfDevelopersGroup(steamID);
+	return IsMemberOfDevelopersGroup(SteamIDFromString(strSteamID), maxWaitMs);
 }
 
-bool CSteamUserGroupStatus::IsMemberOfDevelopersGroup(CSteamID steamID)
+bool CSteamUserGroupStatus::IsMemberOfDevelopersGroup(CSteamID steamID, DWORD maxWaitMs)
 {
-	// The MSAllegDev Steam Group ID. // TODO - Move this into the config file.
-	CSteamID groupID((uint64)103582791460166537);
-
-	CSteamUserGroupStatus userGroupStatus(steamID, groupID);
-	bool isMember;
-	bool isOfficer;
-	userGroupStatus.GetUserGroupStatus(isMember, isOfficer);
-
-	return isMember;
+	return IsMemberOfGroup(steamID, CSteamID(c_developersGroupID), maxWaitMs);
 }
-
-

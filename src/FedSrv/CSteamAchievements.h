@@ -63,13 +63,11 @@ class CSteamAchievements
 private:
 	CSteamID	m_steamID;
 	char		m_szSteamID[64];
-	bool		m_gotRequestStatsResponse;
-	bool		m_gotSuccessfulRequestStatsResponse;
+	DWORD		m_dwLastStatsWait; // GetTickCount() of the last wait for stats on this player, 0 if never
 	bool		m_gotStatsStoredResponse;
 	bool		m_gotSuccessfulStatsStoredResponse;
     bool        m_nanAchievementEarned;
 
-	CCallResult< CSteamAchievements, GSStatsReceived_t > m_UserStatsRequestedCallResult;
 	CCallResult< CSteamAchievements, GSStatsStored_t > m_UserStatsStoredCallResult;
 
 	// Keep in sync with EAchievements
@@ -136,6 +134,7 @@ public:
 	void InitiateStatsRequest();
 
 	RankID GetRank();
+	static RankID GetRankFromAnyThread(CSteamID steamID);
 
 	bool RemoveAchievement(EAchievements achievement);
 
@@ -158,6 +157,5 @@ public:
 
 	// Steam Call Results
 	void OnUserStatsStored(GSStatsStored_t *pCallback, bool bIOFailure);
-	void OnUserStatsReceived(GSStatsReceived_t *pCallback, bool bIOFailure);
 	
 };

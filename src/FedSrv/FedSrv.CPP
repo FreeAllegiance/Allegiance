@@ -5823,17 +5823,26 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       bool fRetry = false;
 
       // sanity check the message (before allocating pquery, so a TrapHackBootNoPlayer break cannot leak it)
+      // Each string field must lie inside the message and end within its destination buffer,
+      // since it is lstrcpy'd below.
       TrapHackBootNoPlayer(NULL != FM_VAR_REF(pfmLogon, CharacterName)
-          && NULL != memchr(FM_VAR_REF(pfmLogon, CharacterName), 0, c_cbName));
-      TrapHackBootNoPlayer(NULL == FM_VAR_REF(pfmLogon, MissionPassword)
-          || NULL != memchr(FM_VAR_REF(pfmLogon, MissionPassword), 0, c_cbGamePassword));
+          && FM_VAR_STRING_OK(pfmLogon, CharacterName, c_cbName));
+      TrapHackBootNoPlayer(FM_VAR_STRING_OK(pfmLogon, MissionPassword, c_cbGamePassword));
       TrapHackBootNoPlayer(NULL != FM_VAR_REF(pfmLogon, CDKey)
-          && NULL != memchr(FM_VAR_REF(pfmLogon, CDKey), 0, c_cbCDKey));
+          && FM_VAR_STRING_OK(pfmLogon, CDKey, c_cbCDKey));
+
+      // The receive loop accepts a LOGONREQ that ends at fedsrvVer (older or NO_STEAM clients),
+      // so fields after it are only read when the whole struct is present.
+      bool fFullLogon = pfmLogon->cbmsg >= sizeof(FMD_C_LOGONREQ);
+
+      // drmHash is Strcpy'd into CQLogonStatsData::szDrmHash, so it must be NUL-terminated.
+      TrapHackBootNoPlayer(!fFullLogon
+          || NULL != memchr(pfmLogon->drmHash, 0, sizeof(pfmLogon->drmHash)));
 
       CQLogonStats * pquery = new CQLogonStats(GotLogonDetails);
       CQLogonStatsData * pqd = pquery->GetData();
 
-      if (pfmLogon->fedsrvVer == MSGVER)
+      if (pfmLogon->fedsrvVer == MSGVER && fFullLogon)
       { // ok, they have the right version of the client
         // Now we need to look them up to make sure they logged in
 
@@ -6095,7 +6104,10 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
           g.pServerCounters->cLoginsFailed++;
         char szVerError[350];
 
-        if (pfmLogon->fedsrvVer < MSGVER)
+        if (pfmLogon->fedsrvVer == MSGVER) // same version but a short message: built without the steam fields
+          wsprintf(szVerError, "Your client was built differently from this server and can't connect to it.  "
+            "Please use the official release of the game.");
+        else if (pfmLogon->fedsrvVer < MSGVER)
           wsprintf(szVerError, "The server you are trying to play on has a newer version than you.  "
             "Please go play online to get the latest auto-update.  If this doesn't work, try deleting "
             "the file 'filelist.txt' from the install directory and restarting the application.");

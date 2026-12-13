@@ -12,6 +12,9 @@ CSteamValidation::CSteamValidation(DWORD dwThreadID, int characterID, CSQLQuery 
 
 void CSteamValidation::BeginSteamAuthentication()
 {
+	// BT - STEAM - Clear any stale reply for this user before asking, so the reply we wait for is ours.
+	SteamDispatcher::ResetAuthResult(m_logonStatsData->steamID);
+
 	EBeginAuthSessionResult result = SteamGameServer()->BeginAuthSession(m_logonStatsData->steamAuthTicket, m_logonStatsData->steamAuthTicketLength, m_logonStatsData->steamID);
 
 	ZString responseMessage;
@@ -43,7 +46,7 @@ void CSteamValidation::BeginSteamAuthentication()
 		break;
 
 	default:
-		responseMessage = "Couldn't begin authorization: unknown error code returned: " + result;
+		responseMessage = "Couldn't begin authorization: unknown error code returned: " + ZString((int)result);
 		break;
 	}
 
@@ -63,12 +66,17 @@ void CSteamValidation::BeginSteamAuthentication()
 		return;
 	}
 
-	// Hang around until steam responds.
+	// Hang around until steam responds. This is a logon thread: it must not pump Steam itself. The receive
+	// thread pumps and SteamDispatcher stores the reply, which we pick up here.
 	for (int i = 0; i < 300 && m_bAuthenticationComplete == false; i++)
 	{
-		// This wait time can block up the main receive thread pump which stops the SteamGameServer_RunCallbacks from happening. 
-		// This should help decrease the login wait time.
-		SteamGameServer_RunCallbacks();
+		EAuthSessionResponse response;
+		if (SteamDispatcher::TryTakeAuthResult(m_logonStatsData->steamID, response) == true)
+		{
+			OnValidateAuthTicketResponse(response);
+			break;
+		}
+
 		Sleep(100);
 	}
 
@@ -101,7 +109,7 @@ void CSteamValidation::BeginSteamAuthentication()
 		pfmPlayerRank->fCanCheat = m_logonStatsData->fCanCheat;
 		pfmPlayerRank->fRetry = m_logonStatsData->fRetry;
 		pfmPlayerRank->dwCookie = m_logonStatsData->dwCookie;
-		pfmPlayerRank->fValid = pResponse->m_eAuthSessionResponse == k_EAuthSessionResponseOK;
+		pfmPlayerRank->fValid = eAuthSessionResponse == k_EAuthSessionResponseOK;
 		pfmPlayerRank->dwConnectionID = m_logonStatsData->dwConnectionID;
 		g.fmLobby.SendMessages(g.fmLobby.GetServerConnection(), FM_GUARANTEED, FM_FLUSH);*/
 
@@ -130,20 +138,16 @@ void CSteamValidation::BeginSteamAuthentication()
 
 }
 
-void CSteamValidation::OnValidateAuthTicketResponse(ValidateAuthTicketResponse_t *pResponse)
+void CSteamValidation::OnValidateAuthTicketResponse(EAuthSessionResponse eAuthSessionResponse)
 {
 	char steamID[64];
-	sprintf(steamID, "%" PRIu64, pResponse->m_SteamID.ConvertToUint64());
-
-	// If the response was not for us, then just keep waiting. 
-	if (pResponse->m_SteamID.ConvertToUint64() != m_logonStatsData->steamID)
-		return;
+	sprintf(steamID, "%" PRIu64, m_logonStatsData->steamID);
 
 	ZString strSteamID = steamID;
 
 	ZString responseText;
 
-	switch (pResponse->m_eAuthSessionResponse)
+	switch (eAuthSessionResponse)
 	{
 	case k_EAuthSessionResponseOK:
 		responseText = "Steam has verified the user is online, the ticket is valid and ticket has not been reused.";
@@ -186,14 +190,14 @@ void CSteamValidation::OnValidateAuthTicketResponse(ValidateAuthTicketResponse_t
 		break;
 
 	default:
-		responseText = "Unknown response code: " + ZString((int)pResponse->m_eAuthSessionResponse);
+		responseText = "Unknown response code: " + ZString((int)eAuthSessionResponse);
 		break;
 	}
 
-	ZDebugOutput("Steam Validation Response Received for steamID: " + strSteamID + ", response code: " + ZString(pResponse->m_eAuthSessionResponse)  + " - " + responseText + "\n");
+	ZDebugOutput("Steam Validation Response Received for steamID: " + strSteamID + ", response code: " + ZString(eAuthSessionResponse)  + " - " + responseText + "\n");
 
 	m_responseText = responseText;
-	m_isValid = pResponse->m_eAuthSessionResponse == k_EAuthSessionResponseOK;
+	m_isValid = eAuthSessionResponse == k_EAuthSessionResponseOK;
 
 	m_bAuthenticationComplete = true;
 }
@@ -202,10 +206,7 @@ void CSteamValidation::OnValidateAuthTicketResponse(ValidateAuthTicketResponse_t
 
 RankID CSteamValidation::GetRankForSteamID(CSteamID steamID)
 {
-	CSteamAchievements achievementsForPlayer(steamID);
-	RankID rank;
-	rank = achievementsForPlayer.GetRank();
-	return rank;
-		
-	//return 0;
+	// BT - STEAM - Runs on the logon thread, so it must not own a Steam call result or pump Steam.
+	// The receive thread sends the request and records the reply; we wait for it here.
+	return CSteamAchievements::GetRankFromAnyThread(steamID);
 }

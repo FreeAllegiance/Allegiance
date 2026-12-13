@@ -295,6 +295,7 @@ CLobbyApp::~CLobbyApp()
   }
 
   // BT - STEAM 
+  CSteamValidation::StopListening();
   SteamGameServer_Shutdown();
 
 }
@@ -531,6 +532,9 @@ int CLobbyApp::Run()
   }
 
   SteamGameServer()->LogOnAnonymous();
+
+  // Created here, on the thread that pumps Steam in ProcessMsgPump, so validation replies run on this thread.
+  CSteamValidation::StartListening();
   // End Steam
 
 

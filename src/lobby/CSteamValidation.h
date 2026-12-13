@@ -15,11 +15,14 @@ public:
 
 	void BeginSteamAuthentication();
 
-private:
-	// Tells us a client has been authenticated and approved to play by Steam (passes auth, license check, VAC status, etc...)
-	STEAM_GAMESERVER_CALLBACK(CSteamValidation, OnValidateAuthTicketResponse, ValidateAuthTicketResponse_t);
+	// BT - STEAM - Main thread only: StartListening after SteamGameServer_Init, StopListening before
+	// SteamGameServer_Shutdown. Steam's validation replies are recorded there and picked up by logon threads.
+	static void StartListening();
+	static void StopListening();
 
-	void OnValidateAuthTicketResponse(CSteamID m_SteamID, EAuthSessionResponse eAuthSessionResponse, CSteamID ownerSteamID);
+private:
+	// Handles Steam's verdict on the client (auth, license check, VAC status, etc...). Called on the logon thread.
+	void OnValidateAuthTicketResponse(EAuthSessionResponse eAuthSessionResponse);
 
 
 };

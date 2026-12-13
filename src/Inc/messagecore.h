@@ -679,7 +679,18 @@ private:
   public struct FMD_##TYPE##_##SHORTNAME : public FEDMESSAGE \
   { \
   public:
+
+#define FEDMSG_MIN_SIZE_THROUGH(TYPE, SHORTNAME, LASTFIELD)
 #else
+// Lowers a message's minimum size so the receive loop accepts it once it holds the
+// fields up to and including LASTFIELD. Use it only for messages that older or
+// differently built peers send with a shorter struct (the logon messages), so the
+// handler can still read the version and answer "wrong version". Such a handler
+// must check cbmsg >= sizeof(FMD_...) itself before it reads any later field.
+// Put it after END_FEDMSG, where the struct is complete.
+#define FEDMSG_MIN_SIZE_THROUGH(TYPE, SHORTNAME, LASTFIELD) \
+  static AddMsgMinSize AMMS_##TYPE##_##SHORTNAME(FM_##TYPE##_##SHORTNAME, \
+    (CB)(offsetof(FMD_##TYPE##_##SHORTNAME, LASTFIELD) + sizeof(((FMD_##TYPE##_##SHORTNAME *)0)->LASTFIELD)));
 // Also registers sizeof(FMD_...) so FedMessaging::ReceiveMessages can reject a
 // message too short for its fixed fields before any handler reads them. The
 // struct is still incomplete here, but FedMsgFixedSize<> is only instantiated at
@@ -722,22 +733,42 @@ private:
 
 extern const char * g_rgszMsgNames[];
 extern CB g_rgcbMsgFixed[]; // sizeof each message's struct, by fmid; 0 if not registered
+extern CB g_rgcbMsgMin[];   // lowered minimum from FEDMSG_MIN_SIZE_THROUGH, by fmid; 0 if none
 
 #define MAXMESSAGES 400
-#define ALLOC_MSG_LIST const char * g_rgszMsgNames[MAXMESSAGES + 1]; CB g_rgcbMsgFixed[MAXMESSAGES + 1]
+#define ALLOC_MSG_LIST const char * g_rgszMsgNames[MAXMESSAGES + 1]; CB g_rgcbMsgFixed[MAXMESSAGES + 1]; CB g_rgcbMsgMin[MAXMESSAGES + 1]
 
 template <class FMD> CB FedMsgFixedSize()
 {
   return (CB)sizeof(FMD);
 }
 
-// Smallest valid cbmsg for a message id: its struct's fixed fields, or just the
-// FEDMESSAGE header for an id with no registered size (e.g. the managed build).
+// Smallest valid cbmsg for a message id: its struct's fixed fields (or the lowered
+// minimum from FEDMSG_MIN_SIZE_THROUGH), or just the FEDMESSAGE header for an id
+// with no registered size (e.g. the managed build).
 inline CB FedMsgMinSize(FEDMSGID fmid)
 {
-  CB cb = fmid <= MAXMESSAGES ? g_rgcbMsgFixed[fmid] : 0;
+  CB cb = 0;
+  if (fmid <= MAXMESSAGES)
+    cb = g_rgcbMsgMin[fmid] ? g_rgcbMsgMin[fmid] : g_rgcbMsgFixed[fmid];
   return cb > sizeof(FEDMESSAGE) ? cb : (CB)sizeof(FEDMESSAGE);
 }
+
+// Checks a peer-supplied var-length string field before it is used as a C string:
+// it must lie inside the message, and a '\0' must occur within its first
+// min(cb, cbMax) bytes, so a copy into a cbMax-byte buffer stays in bounds.
+// An empty field (cb == 0, FM_VAR_REF gives NULL) passes; callers that need
+// the field must check for NULL themselves.
+inline bool FedMsgVarStringOk(const FEDMESSAGE * pfm, IB ib, CB cb, size_t cbMax)
+{
+  if (cb == 0)
+    return true;
+  if ((size_t)ib + (size_t)cb > (size_t)pfm->cbmsg)
+    return false;
+  size_t cbScan = (size_t)cb < cbMax ? (size_t)cb : cbMax;
+  return NULL != memchr((const char *)pfm + ib, 0, cbScan);
+}
+#define FM_VAR_STRING_OK(PFM, NAME, CBMAX) FedMsgVarStringOk((PFM), (PFM)->ib##NAME, (PFM)->cb##NAME, (CBMAX))
 
 // Safe lookup into g_rgszMsgNames. g_rgszMsgNames has MAXMESSAGES + 1 entries
 // (valid indices 0..MAXMESSAGES). A network-controlled fmid can exceed this range,
@@ -774,6 +805,18 @@ public:
     assert (fmid <= MAXMESSAGES);
     g_rgszMsgNames[fmid] = szMsgName;
     g_rgcbMsgFixed[fmid] = pfnFixedSize();
+  }
+};
+
+// Registers the lowered minimum from FEDMSG_MIN_SIZE_THROUGH. It has its own table
+// so another file's AddMsg for the same id, run later, can't overwrite it.
+class AddMsgMinSize
+{
+public:
+  AddMsgMinSize(FEDMSGID fmid, CB cbMin)
+  {
+    assert (fmid <= MAXMESSAGES);
+    g_rgcbMsgMin[fmid] = cbMin;
   }
 };
 

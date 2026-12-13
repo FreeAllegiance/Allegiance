@@ -116,6 +116,9 @@ DEFINE_FEDMSG(C, LOGON_LOBBY, 265) // if the lobby is in club mode, everyone has
   uint64_t	steamID;				// BT - STEAM
 #endif
 END_FEDMSG
+// Older clients and NO_STEAM builds send a shorter LOGON_LOBBY. Accept it up to dwTime
+// so the lobby can still auto-update them or reply "wrong version".
+FEDMSG_MIN_SIZE_THROUGH(C, LOGON_LOBBY, dwTime)
 
 // KGJV #114
 struct ServerCoreInfo

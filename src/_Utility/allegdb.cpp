@@ -141,6 +141,14 @@ HRESULT CSQLCore::Init(LPCOLESTR strSQLConfig, DWORD nThreadIDNotify, DWORD cSil
 }
 
 
+// Milliseconds left of a timeout that started at dwStart (GetTickCount), or 0.
+static DWORD RemainingMs(DWORD dwStart, DWORD msTotal)
+{
+  DWORD msElapsed = GetTickCount() - dwStart;
+  return msElapsed < msTotal ? msTotal - msElapsed : 0;
+}
+
+
 CSQLCore::~CSQLCore()
 {
   // R6: signal ALL sql threads (queue + workers) to exit. m_hKillSQLEvent is a
@@ -149,26 +157,53 @@ CSQLCore::~CSQLCore()
   // before it is freed (see StartOwnedSQLThread / JoinOwnedSQLThread), so a
   // worker still in ServiceQuery can't touch a deleted CSQLThread or CSession.
   // ServiceQuery stops retrying once this event is set, so the joins finish.
+  //
+  // A thread blocked inside OLE DB (the SQL server stopped answering) never sees
+  // the event, so the joins share one time limit. A thread that doesn't
+  // exit in time is abandoned: its wrapper is not deleted and the handles it waits
+  // on are not closed, so it can't touch freed memory or a reused handle. The
+  // process is shutting down, so that small leak doesn't matter.
   if (m_hKillSQLEvent)
     SetEvent(m_hKillSQLEvent);
 
-  delete m_pthdQueue;
-  m_pthdQueue = NULL;
+  bool fAllExited = true;
+  DWORD dwJoinStart = GetTickCount(); // one shared limit, so many stuck threads don't add up
+
+  if (m_pthdQueue)
+  {
+    if (m_pthdQueue->Join(RemainingMs(dwJoinStart, c_msSQLThreadJoinTimeout)))
+      delete m_pthdQueue;
+    else
+      fAllExited = false;
+    m_pthdQueue = NULL;
+  }
 
   DWORD i = 0;
   for (i = 0; i < m_cNotifyThreads && m_pargNotifyThreads; i++)
   {
     // TODO: cleanup m_listQuries
-    delete m_pargNotifyThreads[i];
+    if (m_pargNotifyThreads[i] && m_pargNotifyThreads[i]->Join(RemainingMs(dwJoinStart, c_msSQLThreadJoinTimeout)))
+      delete m_pargNotifyThreads[i];
+    else if (m_pargNotifyThreads[i])
+      fAllExited = false;
   }
   delete [] m_pargNotifyThreads;
 
   for (i = 0; i < m_cSilentThreads && m_pargSilentThreads; i++)
   {
     // TODO: cleanup m_listQuries
-    delete m_pargSilentThreads[i];
+    if (m_pargSilentThreads[i] && m_pargSilentThreads[i]->Join(RemainingMs(dwJoinStart, c_msSQLThreadJoinTimeout)))
+      delete m_pargSilentThreads[i];
+    else if (m_pargSilentThreads[i])
+      fAllExited = false;
   }
   delete [] m_pargSilentThreads;
+
+  if (!fAllExited)
+  {
+    debugf("~CSQLCore: some SQL threads did not exit; leaving their handles open.\n");
+    return;
+  }
 
   CloseHandle(m_hQueryNotify);
   CloseHandle(m_hQuerySilent);

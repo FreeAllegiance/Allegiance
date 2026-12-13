@@ -292,16 +292,31 @@ inline TCThread * StartOwnedSQLThread(TC_THREADPROC pfnThreadProc, void * pvPara
   return pThread;
 }
 
+// How long shutdown waits for the SQL threads (in all, see ~CSQLCore). A thread only checks the kill
+// event between queries, so one blocked inside OLE DB (the SQL server stopped
+// answering) may never exit; shutdown must not hang on it.
+const DWORD c_msSQLThreadJoinTimeout = 5000;
+
 // Waits for a thread from StartOwnedSQLThread to exit, then frees it. The
 // thread must already have been told to exit (CSQLCore's kill event).
-inline void JoinOwnedSQLThread(TCThread *& pThread)
+// Returns true if the thread has exited (or there was none). If it doesn't exit
+// in time it returns false and leaves pThread as it is: the thread is still
+// running, so the caller must not free anything it uses (see ~CSQLCore).
+inline bool JoinOwnedSQLThread(TCThread *& pThread, DWORD msTimeout = c_msSQLThreadJoinTimeout)
 {
-  if (pThread)
+  if (!pThread)
+    return true;
+
+  if (WaitForSingleObject(pThread->m_hThread, msTimeout) != WAIT_OBJECT_0)
   {
-    WaitForSingleObject(pThread->m_hThread, INFINITE);
-    delete pThread;
-    pThread = NULL;
+    debugf("SQL thread %u did not exit within %u ms (stuck in a query?); abandoning it.\n",
+           pThread->m_nThreadID, msTimeout);
+    return false;
   }
+
+  delete pThread;
+  pThread = NULL;
+  return true;
 }
 
 class CSQLThread
@@ -315,7 +330,15 @@ public:
     m_pThread = StartOwnedSQLThread(SQLThreadProc, this);
   }
 
+  // Waits (bounded) for the thread to exit. False means it is still running and
+  // still uses this object, so the caller must not delete it.
+  bool Join(DWORD msTimeout = c_msSQLThreadJoinTimeout)
+  {
+    return JoinOwnedSQLThread(m_pThread, msTimeout);
+  }
+
   // Joins the thread before this object (which the thread uses) goes away.
+  // ~CSQLCore calls Join first and only deletes threads that have exited.
   ~CSQLThread()
   {
     JoinOwnedSQLThread(m_pThread);
@@ -377,7 +400,15 @@ public:
     m_pThread = StartOwnedSQLThread(SQLQueueProc, this);
   }
 
+  // Waits (bounded) for the thread to exit. False means it is still running and
+  // still uses this object, so the caller must not delete it.
+  bool Join(DWORD msTimeout = c_msSQLThreadJoinTimeout)
+  {
+    return JoinOwnedSQLThread(m_pThread, msTimeout);
+  }
+
   // Joins the thread before this object (which the thread uses) goes away.
+  // ~CSQLCore calls Join first and only deletes threads that have exited.
   ~CSQLQueueThread()
   {
     JoinOwnedSQLThread(m_pThread);
