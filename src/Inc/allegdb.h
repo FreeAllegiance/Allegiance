@@ -276,7 +276,18 @@ public:
       query and getting data. A completion message is posted to the main
       thread to synchronize access to database results.
  */
-class CSQLThread 
+// Returns our own handle to a TCThread's thread, so we can wait for it to exit
+// even after the auto-deleting TCThread has closed its handle and freed itself.
+inline HANDLE DuplicateSQLThreadHandle(TCThread * pThread)
+{
+  HANDLE hThread = NULL;
+  if (!pThread || !DuplicateHandle(GetCurrentProcess(), pThread->m_hThread, GetCurrentProcess(),
+                                   &hThread, SYNCHRONIZE, FALSE, 0))
+    hThread = NULL;
+  return hThread;
+}
+
+class CSQLThread
 {
 public:
   CSQLThread(HANDLE hEventDie, bool fNotify, CSQLCore * psql) :
@@ -286,7 +297,23 @@ public:
   {
     m_pThread = TCThread::BeginMsgThread(SQLThreadProc, this, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
     // TODO: if that fails?
+    // The TCThread deletes itself when its thread proc returns, so take what we
+    // need from it while the thread is still suspended.
+    m_nThreadID = m_pThread->m_nThreadID;
+    m_hThreadWait = DuplicateSQLThreadHandle(m_pThread);
     m_pThread->ResumeThread();
+  }
+
+  ~CSQLThread()
+  {
+    if (m_hThreadWait)
+      CloseHandle(m_hThreadWait);
+  }
+
+  // Signaled when the thread has exited. Owned by this object.
+  HANDLE GetThreadHandle()
+  {
+    return m_hThreadWait;
   }
 
   CSQLCore * GetSQLCore()
@@ -317,11 +344,13 @@ public:
 
   DWORD GetThreadID()
   {
-    return m_pThread->m_nThreadID;
+    return m_nThreadID;
   }
 
 private:
-  TCThread *  m_pThread;
+  TCThread *  m_pThread; // self-deleting; don't touch after the thread may have exited
+  DWORD       m_nThreadID;
+  HANDLE      m_hThreadWait;
   HANDLE      m_hEventDie;
   CSession    m_session;
   bool        m_fNotify; // whether this thread services queries that require notification
@@ -344,7 +373,23 @@ public:
   {
     m_pThread = TCThread::BeginMsgThread(SQLQueueProc, this, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
     // TODO: if that fails?
+    // The TCThread deletes itself when its thread proc returns, so take what we
+    // need from it while the thread is still suspended.
+    m_nThreadID = m_pThread->m_nThreadID;
+    m_hThreadWait = DuplicateSQLThreadHandle(m_pThread);
     m_pThread->ResumeThread();
+  }
+
+  ~CSQLQueueThread()
+  {
+    if (m_hThreadWait)
+      CloseHandle(m_hThreadWait);
+  }
+
+  // Signaled when the thread has exited. Owned by this object.
+  HANDLE GetThreadHandle()
+  {
+    return m_hThreadWait;
   }
 
   void AddQuery(CSQLQuery * pquery)
@@ -365,11 +410,13 @@ public:
 
   DWORD GetThreadID()
   {
-    return m_pThread->m_nThreadID;
+    return m_nThreadID;
   }
 
 private:
-  TCThread *  m_pThread;
+  TCThread *  m_pThread; // self-deleting; don't touch after the thread may have exited
+  DWORD       m_nThreadID;
+  HANDLE      m_hThreadWait;
   HANDLE      m_hEventDie;
   CSQLCore *  m_psql;
 };

@@ -1032,12 +1032,18 @@ HRESULT FedMessaging::ReceiveMessages()
             tt.Start();
             g_fConnectionDeleted = false;
 
-            CB cb = pfm->cbmsg;
-            FEDMSGID id = pfm->fmid;
+            // Set from each message inside the loop once its header is known to be in the packet.
+            CB cb = 0;
+            FEDMSGID id = 0;
 
             while (pfm && !g_fConnectionDeleted)
             {
-              if(pfm->fmid > 0 && pfm->fmid <= MAXMESSAGES && pfm->cbmsg >= sizeof(FEDMESSAGE) && pfm->cbmsg <= PacketSize())
+              // Bytes from this message to the end of the packet. A message that isn't first in
+              // the packet must still fit in what's left, and so must its header.
+              DWORD cbRemaining = PacketSize() - (DWORD)((BYTE*)pfm - BuffIn());
+              cb = cbRemaining >= sizeof(FEDMESSAGE) ? pfm->cbmsg : 0;
+              id = cbRemaining >= sizeof(FEDMESSAGE) ? pfm->fmid : 0;
+              if(cbRemaining >= sizeof(FEDMESSAGE) && pfm->fmid > 0 && pfm->fmid <= MAXMESSAGES && pfm->cbmsg >= sizeof(FEDMESSAGE) && pfm->cbmsg <= cbRemaining)
               {
 				 /* if (strcmp(pcnxnFrom->GetName(), "+BackTrak@Dev") == 0)
 				  {
@@ -1071,6 +1077,9 @@ HRESULT FedMessaging::ReceiveMessages()
                 // we'll just call it a bad crc, even though it's not quite the same thing
                 m_pfmSite->OnBadCRC(this, *pcnxnFrom, m_rgbbuffInPacket, m_dwcbPacket);
 #endif
+                // pfm hasn't moved, and not every OnBadCRC deletes the connection (the lobby
+                // ones only assert), so stop here instead of looping on the same message.
+                break;
               }
             }
 #ifndef NO_MSG_CRC

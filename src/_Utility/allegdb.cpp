@@ -143,35 +143,36 @@ HRESULT CSQLCore::Init(LPCOLESTR strSQLConfig, DWORD nThreadIDNotify, DWORD cSil
 
 CSQLCore::~CSQLCore()
 {
-  // R6: signal ALL sql threads (queue + workers) to exit, and make sure the
-  // queue thread has fully stopped BEFORE we delete its wrapper. The wrapper's
-  // underlying TCThread is auto-deleting (m_bAutoDelete == true): when its
-  // thread proc returns it does 'delete this' and CloseHandle(m_hThread). So we
-  // must grab a stable handle to the queue thread WHILE it is still alive
-  // (before SetEvent), then wait on that handle, and only afterwards delete the
-  // wrapper. m_hKillSQLEvent is a manual-reset event, so a single SetEvent wakes
-  // every waiter and stays signaled.
-  HANDLE hQueueThread = NULL;
-  if (m_pthdQueue && m_hKillSQLEvent)
-  {
-    // Open a private SYNCHRONIZE handle to the still-running queue thread.
-    hQueueThread = OpenThread(SYNCHRONIZE, FALSE, m_pthdQueue->GetThreadID());
-  }
-
-  // Tell every sql thread (queue thread and all worker threads) to exit.
+  // R6: signal ALL sql threads (queue + workers) to exit, and wait for every one
+  // of them to finish BEFORE deleting their wrappers. The worker thread procs
+  // use their CSQLThread (and its CSession) until they return, so deleting a
+  // wrapper while its thread is still in ServiceQuery would be a use-after-free.
+  // Each wrapper holds its own duplicated thread handle (see
+  // DuplicateSQLThreadHandle), so this is safe even if a thread already exited
+  // and its auto-deleting TCThread freed itself. m_hKillSQLEvent is a
+  // manual-reset event, so a single SetEvent wakes every waiter and stays signaled.
   if (m_hKillSQLEvent)
+  {
     SetEvent(m_hKillSQLEvent);
 
-  // Wait for the queue thread proc to fully return (which self-deletes its
-  // TCThread) before we touch/delete the wrapper, to avoid a use-after-free.
-  if (hQueueThread)
-  {
-    WaitForSingleObject(hQueueThread, INFINITE);
-    CloseHandle(hQueueThread);
+    if (m_pthdQueue && m_pthdQueue->GetThreadHandle())
+      WaitForSingleObject(m_pthdQueue->GetThreadHandle(), INFINITE);
+
+    DWORD iThread = 0;
+    for (iThread = 0; iThread < m_cNotifyThreads && m_pargNotifyThreads; iThread++)
+    {
+      if (m_pargNotifyThreads[iThread] && m_pargNotifyThreads[iThread]->GetThreadHandle())
+        WaitForSingleObject(m_pargNotifyThreads[iThread]->GetThreadHandle(), INFINITE);
+    }
+
+    for (iThread = 0; iThread < m_cSilentThreads && m_pargSilentThreads; iThread++)
+    {
+      if (m_pargSilentThreads[iThread] && m_pargSilentThreads[iThread]->GetThreadHandle())
+        WaitForSingleObject(m_pargSilentThreads[iThread]->GetThreadHandle(), INFINITE);
+    }
   }
 
-  // Safe now: the queue thread has exited; the wrapper's implicit destructor
-  // does not touch the (already self-freed) TCThread.
+  // Safe now: every sql thread has exited.
   delete m_pthdQueue;
   m_pthdQueue = NULL;
 

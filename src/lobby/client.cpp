@@ -594,7 +594,9 @@ void LobbyClientSite::OnBadCRC(FedMessaging * pthis, CFMConnection & cnxn, BYTE 
   char buf[256];
   // We don't KNOW it's a logon, but let's assume it is (it's ok if it's not)
   FMD_C_LOGON_LOBBY * pfmLogon = (FMD_C_LOGON_LOBBY *) pMsg;
-  if (pfmLogon->fmid == FM_C_LOGON_LOBBY && 
+  // Check the size first: packets too small for a CRC (1-3 bytes) also end up here.
+  if (cbMsg >= sizeof(FMD_C_LOGON_LOBBY) &&
+    pfmLogon->fmid == FM_C_LOGON_LOBBY &&
     cbMsg == sizeof(FMD_C_LOGON_LOBBY) + pfmLogon->cbZoneTicket) // we'll accept it, just so that we can auto-update
   {
     // there can never be a piggy-backed message w/ FM_C_LOGON_LOBBY
