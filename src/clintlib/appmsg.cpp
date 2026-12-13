@@ -485,7 +485,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                             // by getting a docked or set cluster message for
                             // the parent.
                             if (m_ship->GetParentShip() != ship)
-                                ship->SetCluster(NULL);
+                                SetShipClusterKeepRipcord(ship, NULL);
                         }
                     }
                 }
@@ -1043,7 +1043,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 {
                     IshipIGC*  s = l->data();
                     if ((s != pship) && (s != m_ship))
-                        s->SetCluster(NULL);
+                        SetShipClusterKeepRipcord(s, NULL);
                 }
             }
 
@@ -1131,7 +1131,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 {
                     IshipIGC*  s = l->data();
                     if (s != m_ship)
-                        s->SetCluster(NULL);
+                        SetShipClusterKeepRipcord(s, NULL);
                 }
             }
 			m_ship->SetLastTimeDocked(Time::Now());
@@ -1176,36 +1176,6 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                         pfmSSU->shipupdate.time = ClientTimeFromServerTime(pfmSSU->shipupdate.time);
                         ship->ProcessShipUpdate(pfmSSU->shipupdate);
 
-                        //The teleport itself where the server could name it: this is the only
-                        //word a client arriving after the rip started ever gets, and the
-                        //command view has to have the model to draw the route from. Failing
-                        //that, the ship stands in for it, which says "ripcording" and no more.
-                        if (!pfmSSU->bIsRipcording)
-                        {
-                            //The countdown effect goes with the model. A rip that landed
-                            //sends this update from SetCluster and the RIPCORD_ABORTED that
-                            //ends it afterwards, and that handler returns early once the
-                            //model is gone - so clearing only the model here would leave the
-                            //ship counting down forever.
-                            if (ship->GetRipcordModel() != NULL)
-                            {
-                                ship->SetRipcordModel(NULL);
-                                ship->GetThingSite()->SetTimeUntilRipcord(-1.0f);
-                            }
-                        }
-                        else
-                        {
-                            ImodelIGC*  pmodelRipcord = m_pCoreIGC->GetModel(pfmSSU->otRipcord,
-                                                                             pfmSSU->oidRipcord);
-                            if (pmodelRipcord == NULL)
-                                pmodelRipcord = ship;
-
-                            //Do not trade a known teleport for the stand-in: an activation we
-                            //have already had is better than a snapshot that could not name it.
-                            if ((pmodelRipcord != ship) || (ship->GetRipcordModel() == NULL))
-                                ship->SetRipcordModel(pmodelRipcord);
-                        }
-
                         {
                             //The standing order first: the server keeps this slot in sync from
                             //here on via ORDER_CHANGE. If it names a buoy, the consumer
@@ -1245,11 +1215,48 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                                 ship->GetName(), ship->GetObjectID(),
                                 pcluster->GetName());
 
-                            ship->SetCluster(pcluster);
+                            //Keeps a rip we were told about while the ship was out of view;
+                            //the snapshot below then has the last word either way.
+                            SetShipClusterKeepRipcord(ship, pcluster);
                             ship->SetLastUpdate(time);
                         }
                         else
                             assert (m_allowClientToReceiveClusterUpdatesForAllClusters == true || ship->GetCluster() == pcluster); // BT - WOPR - Enable bot clients to receive updates for clusters they are not currently in. This allows bots to track asteroids and warps that they have already seen.
+
+                        //After the ship is placed, not before: placing a ship in a cluster
+                        //ends its ripcord (CshipIGC::SetCluster), which threw away what this
+                        //update had just said and left the command view drawing a ripping
+                        //miner's flight to its aleph instead of its route out of the teleport.
+                        //
+                        //The teleport itself where the server could name it: this is the only
+                        //word a client arriving after the rip started ever gets, and the
+                        //command view has to have the model to draw the route from. Failing
+                        //that, the ship stands in for it, which says "ripcording" and no more.
+                        if (!pfmSSU->bIsRipcording)
+                        {
+                            //The countdown effect goes with the model. A rip that landed
+                            //sends this update from SetCluster and the RIPCORD_ABORTED that
+                            //ends it afterwards, and that handler returns early once the
+                            //model is gone - so clearing only the model here would leave the
+                            //ship counting down forever.
+                            if (ship->GetRipcordModel() != NULL)
+                            {
+                                ship->SetRipcordModel(NULL);
+                                ship->GetThingSite()->SetTimeUntilRipcord(-1.0f);
+                            }
+                        }
+                        else
+                        {
+                            ImodelIGC*  pmodelRipcord = m_pCoreIGC->GetModel(pfmSSU->otRipcord,
+                                                                             pfmSSU->oidRipcord);
+                            if (pmodelRipcord == NULL)
+                                pmodelRipcord = ship;
+
+                            //Do not trade a known teleport for the stand-in: an activation we
+                            //have already had is better than a snapshot that could not name it.
+                            if ((pmodelRipcord != ship) || (ship->GetRipcordModel() == NULL))
+                                ship->SetRipcordModel(pmodelRipcord);
+                        }
                     }
                 }
             }
