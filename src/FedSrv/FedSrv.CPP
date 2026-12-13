@@ -5937,10 +5937,12 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 				tokenCRC = MemoryCRC(pfmLogon->steamAuthTicket, pfmLogon->steamAuthTicketLength);
 
 			// BT - STEAM - Enable anyone in the Microsoft Allegiance - Developer group to connect to the game server with any client.
-			if (CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pqd->steamID) == false)
+			// Check the DRM first: the group lookup may have to ask Steam, and this is the receive thread, so only
+			// pay for it (a bounded wait) when the DRM check has already failed.
+			DrmVerifier drmVerifier;
+			if (drmVerifier.CheckDrm(tokenCRC, pqd->szDrmHash) == false)
 			{
-				DrmVerifier drmVerifier;
-				if (drmVerifier.CheckDrm(tokenCRC, pqd->szDrmHash) == false)
+				if (CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pqd->steamID, 3000) == false)
 				{
 					debugf("steam DRM check failed: %s\n", pqd->szDrmHash);
 
@@ -9414,6 +9416,9 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
   Time timeStartIteration = Time::Now();
   Time timeEndIteration = timeStartIteration;
   Time timeLastSteamCallback = Time::Now();
+
+  // BT - STEAM - From here on, only this thread may pump Steam or own Steam callback objects.
+  SteamDispatcher::Startup();
   DWORD dwWait = WAIT_TIMEOUT;
   while (dwWait != WAIT_OBJECT_0)
   {
@@ -9437,10 +9442,12 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
                       ? (dwUpdateInterval - dwIteration)
                       : 0;
 
-	// BT - STEAM
-	if (Time::Now().clock() - timeLastSteamCallback.clock() > 200) {
+	// BT - STEAM - This is the only place Steam is pumped (see CSteamDispatcher.h). Logon threads wait on
+	// replies delivered here, so pump often enough that logins are not slowed down. Note that catch(...)
+	// does not catch an access violation inside steamclient.dll; it only covers C++ exceptions.
+	if (Time::Now().clock() - timeLastSteamCallback.clock() > 100) {
 		try {
-			SteamGameServer_RunCallbacks();
+			SteamDispatcher::RunCallbacks();
 		}
 		catch(...) {
 			debugf("SteamGameServer_RunCallbacks() threw an exception of some kind!\n");
@@ -9466,7 +9473,8 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
 
   printf("Shutting down server...\n");
 
-  // BT - STEAM
+  // BT - STEAM - Destroy the Steam callback objects on the thread that owns them, before Steam goes away.
+  SteamDispatcher::Shutdown();
   SteamGameServer_Shutdown();
 
   // Suspend creation of any objects

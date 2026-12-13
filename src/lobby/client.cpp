@@ -224,9 +224,12 @@ DWORD WINAPI LogonThread(LPVOID param) {
 	int iID = 0;
 	EnterCriticalSection(g_pLobbyApp->GetLogonCS());
 
-	CSteamValidation steamValidation(_Module.dwThreadID, iID, pQuery, pqd);
-	steamValidation.BeginSteamAuthentication();
+	{
+		CSteamValidation steamValidation(_Module.dwThreadID, iID, pQuery, pqd);
+		steamValidation.BeginSteamAuthentication();
+	}
 
+	SteamGameServer_ReleaseCurrentThreadMemory(); // BT - STEAM
 	return 0;
 }
 
