@@ -143,36 +143,15 @@ HRESULT CSQLCore::Init(LPCOLESTR strSQLConfig, DWORD nThreadIDNotify, DWORD cSil
 
 CSQLCore::~CSQLCore()
 {
-  // R6: signal ALL sql threads (queue + workers) to exit, and wait for every one
-  // of them to finish BEFORE deleting their wrappers. The worker thread procs
-  // use their CSQLThread (and its CSession) until they return, so deleting a
-  // wrapper while its thread is still in ServiceQuery would be a use-after-free.
-  // Each wrapper holds its own duplicated thread handle (see
-  // DuplicateSQLThreadHandle), so this is safe even if a thread already exited
-  // and its auto-deleting TCThread freed itself. m_hKillSQLEvent is a
-  // manual-reset event, so a single SetEvent wakes every waiter and stays signaled.
+  // R6: signal ALL sql threads (queue + workers) to exit. m_hKillSQLEvent is a
+  // manual-reset event, so a single SetEvent wakes every waiter and stays
+  // signaled. Each wrapper's destructor then waits for its own thread to exit
+  // before it is freed (see StartOwnedSQLThread / JoinOwnedSQLThread), so a
+  // worker still in ServiceQuery can't touch a deleted CSQLThread or CSession.
+  // ServiceQuery stops retrying once this event is set, so the joins finish.
   if (m_hKillSQLEvent)
-  {
     SetEvent(m_hKillSQLEvent);
 
-    if (m_pthdQueue && m_pthdQueue->GetThreadHandle())
-      WaitForSingleObject(m_pthdQueue->GetThreadHandle(), INFINITE);
-
-    DWORD iThread = 0;
-    for (iThread = 0; iThread < m_cNotifyThreads && m_pargNotifyThreads; iThread++)
-    {
-      if (m_pargNotifyThreads[iThread] && m_pargNotifyThreads[iThread]->GetThreadHandle())
-        WaitForSingleObject(m_pargNotifyThreads[iThread]->GetThreadHandle(), INFINITE);
-    }
-
-    for (iThread = 0; iThread < m_cSilentThreads && m_pargSilentThreads; iThread++)
-    {
-      if (m_pargSilentThreads[iThread] && m_pargSilentThreads[iThread]->GetThreadHandle())
-        WaitForSingleObject(m_pargSilentThreads[iThread]->GetThreadHandle(), INFINITE);
-    }
-  }
-
-  // Safe now: every sql thread has exited.
   delete m_pthdQueue;
   m_pthdQueue = NULL;
 
@@ -272,7 +251,10 @@ HRESULT CSQLThread::ServiceQuery(CSQLQuery * pqueryNew)
       if (fRetry)
       {
         debugf("Query deadlocked or timed-out. Retry #%d\n", ++cRetries);
-        Sleep(50 * cRetries);
+        // Back off before retrying, but give up at once if we're shutting down:
+        // ~CSQLCore waits for this thread to exit.
+        if (WaitForSingleObject(m_hEventDie, 50 * cRetries) == WAIT_OBJECT_0)
+          fRetry = false;
       }
     }
   }

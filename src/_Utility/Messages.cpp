@@ -1043,7 +1043,9 @@ HRESULT FedMessaging::ReceiveMessages()
               DWORD cbRemaining = PacketSize() - (DWORD)((BYTE*)pfm - BuffIn());
               cb = cbRemaining >= sizeof(FEDMESSAGE) ? pfm->cbmsg : 0;
               id = cbRemaining >= sizeof(FEDMESSAGE) ? pfm->fmid : 0;
-              if(cbRemaining >= sizeof(FEDMESSAGE) && pfm->fmid > 0 && pfm->fmid <= MAXMESSAGES && pfm->cbmsg >= sizeof(FEDMESSAGE) && pfm->cbmsg <= cbRemaining)
+              // The message must also be big enough for its own struct's fixed fields, since
+              // handlers just cast (CASTPFM) and read them.
+              if(cbRemaining >= sizeof(FEDMESSAGE) && pfm->fmid > 0 && pfm->fmid <= MAXMESSAGES && pfm->cbmsg >= FedMsgMinSize(pfm->fmid) && pfm->cbmsg <= cbRemaining)
               {
 				 /* if (strcmp(pcnxnFrom->GetName(), "+BackTrak@Dev") == 0)
 				  {

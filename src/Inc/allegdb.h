@@ -276,15 +276,32 @@ public:
       query and getting data. A completion message is posted to the main
       thread to synchronize access to database results.
  */
-// Returns our own handle to a TCThread's thread, so we can wait for it to exit
-// even after the auto-deleting TCThread has closed its handle and freed itself.
-inline HANDLE DuplicateSQLThreadHandle(TCThread * pThread)
+// Starts a SQL thread that the caller owns. A TCThread normally deletes itself
+// (and closes its handle) when its thread proc returns. Turning that off while
+// the thread is still suspended keeps the TCThread and its handle valid until
+// JoinOwnedSQLThread waits for the thread and deletes it, so shutdown can always
+// join the thread, however and whenever it exited.
+inline TCThread * StartOwnedSQLThread(TC_THREADPROC pfnThreadProc, void * pvParam)
 {
-  HANDLE hThread = NULL;
-  if (!pThread || !DuplicateHandle(GetCurrentProcess(), pThread->m_hThread, GetCurrentProcess(),
-                                   &hThread, SYNCHRONIZE, FALSE, 0))
-    hThread = NULL;
-  return hThread;
+  TCThread * pThread = TCThread::BeginMsgThread(pfnThreadProc, pvParam, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
+  if (pThread)
+  {
+    pThread->m_bAutoDelete = false;
+    pThread->ResumeThread();
+  }
+  return pThread;
+}
+
+// Waits for a thread from StartOwnedSQLThread to exit, then frees it. The
+// thread must already have been told to exit (CSQLCore's kill event).
+inline void JoinOwnedSQLThread(TCThread *& pThread)
+{
+  if (pThread)
+  {
+    WaitForSingleObject(pThread->m_hThread, INFINITE);
+    delete pThread;
+    pThread = NULL;
+  }
 }
 
 class CSQLThread
@@ -295,25 +312,13 @@ public:
     m_fNotify(fNotify),
     m_psql(psql)
   {
-    m_pThread = TCThread::BeginMsgThread(SQLThreadProc, this, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
-    // TODO: if that fails?
-    // The TCThread deletes itself when its thread proc returns, so take what we
-    // need from it while the thread is still suspended.
-    m_nThreadID = m_pThread->m_nThreadID;
-    m_hThreadWait = DuplicateSQLThreadHandle(m_pThread);
-    m_pThread->ResumeThread();
+    m_pThread = StartOwnedSQLThread(SQLThreadProc, this);
   }
 
+  // Joins the thread before this object (which the thread uses) goes away.
   ~CSQLThread()
   {
-    if (m_hThreadWait)
-      CloseHandle(m_hThreadWait);
-  }
-
-  // Signaled when the thread has exited. Owned by this object.
-  HANDLE GetThreadHandle()
-  {
-    return m_hThreadWait;
+    JoinOwnedSQLThread(m_pThread);
   }
 
   CSQLCore * GetSQLCore()
@@ -344,13 +349,11 @@ public:
 
   DWORD GetThreadID()
   {
-    return m_nThreadID;
+    return m_pThread ? m_pThread->m_nThreadID : 0;
   }
 
 private:
-  TCThread *  m_pThread; // self-deleting; don't touch after the thread may have exited
-  DWORD       m_nThreadID;
-  HANDLE      m_hThreadWait;
+  TCThread *  m_pThread; // owned; see StartOwnedSQLThread
   HANDLE      m_hEventDie;
   CSession    m_session;
   bool        m_fNotify; // whether this thread services queries that require notification
@@ -371,25 +374,13 @@ public:
     m_hEventDie(hEventDie),
     m_psql(psql)
   {
-    m_pThread = TCThread::BeginMsgThread(SQLQueueProc, this, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
-    // TODO: if that fails?
-    // The TCThread deletes itself when its thread proc returns, so take what we
-    // need from it while the thread is still suspended.
-    m_nThreadID = m_pThread->m_nThreadID;
-    m_hThreadWait = DuplicateSQLThreadHandle(m_pThread);
-    m_pThread->ResumeThread();
+    m_pThread = StartOwnedSQLThread(SQLQueueProc, this);
   }
 
+  // Joins the thread before this object (which the thread uses) goes away.
   ~CSQLQueueThread()
   {
-    if (m_hThreadWait)
-      CloseHandle(m_hThreadWait);
-  }
-
-  // Signaled when the thread has exited. Owned by this object.
-  HANDLE GetThreadHandle()
-  {
-    return m_hThreadWait;
+    JoinOwnedSQLThread(m_pThread);
   }
 
   void AddQuery(CSQLQuery * pquery)
@@ -410,13 +401,11 @@ public:
 
   DWORD GetThreadID()
   {
-    return m_nThreadID;
+    return m_pThread ? m_pThread->m_nThreadID : 0;
   }
 
 private:
-  TCThread *  m_pThread; // self-deleting; don't touch after the thread may have exited
-  DWORD       m_nThreadID;
-  HANDLE      m_hThreadWait;
+  TCThread *  m_pThread; // owned; see StartOwnedSQLThread
   HANDLE      m_hEventDie;
   CSQLCore *  m_psql;
 };

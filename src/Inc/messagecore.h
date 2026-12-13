@@ -680,11 +680,16 @@ private:
   { \
   public:
 #else
+// Also registers sizeof(FMD_...) so FedMessaging::ReceiveMessages can reject a
+// message too short for its fixed fields before any handler reads them. The
+// struct is still incomplete here, but FedMsgFixedSize<> is only instantiated at
+// the end of the translation unit, once it is complete.
 #define DEFINE_FEDMSG(TYPE, SHORTNAME, NUMBER) \
   CFEDMSGID FM_##TYPE##_##SHORTNAME = NUMBER; \
-  static AddMsg AM_##TYPE##_##SHORTNAME(NUMBER, "FM_" #TYPE "_" #SHORTNAME); \
+  struct FMD_##TYPE##_##SHORTNAME; \
+  static AddMsg AM_##TYPE##_##SHORTNAME(NUMBER, "FM_" #TYPE "_" #SHORTNAME, &FedMsgFixedSize<FMD_##TYPE##_##SHORTNAME>); \
   struct FMD_##TYPE##_##SHORTNAME : public FEDMESSAGE \
-  { 
+  {
 #endif
 
 #define END_FEDMSG };
@@ -716,9 +721,23 @@ private:
      !IsBadReadPtr(PFM, ((FEDMESSAGE *)(PFM))->cbmsg))
 
 extern const char * g_rgszMsgNames[];
+extern CB g_rgcbMsgFixed[]; // sizeof each message's struct, by fmid; 0 if not registered
 
 #define MAXMESSAGES 400
-#define ALLOC_MSG_LIST const char * g_rgszMsgNames[MAXMESSAGES + 1]
+#define ALLOC_MSG_LIST const char * g_rgszMsgNames[MAXMESSAGES + 1]; CB g_rgcbMsgFixed[MAXMESSAGES + 1]
+
+template <class FMD> CB FedMsgFixedSize()
+{
+  return (CB)sizeof(FMD);
+}
+
+// Smallest valid cbmsg for a message id: its struct's fixed fields, or just the
+// FEDMESSAGE header for an id with no registered size (e.g. the managed build).
+inline CB FedMsgMinSize(FEDMSGID fmid)
+{
+  CB cb = fmid <= MAXMESSAGES ? g_rgcbMsgFixed[fmid] : 0;
+  return cb > sizeof(FEDMESSAGE) ? cb : (CB)sizeof(FEDMESSAGE);
+}
 
 // Safe lookup into g_rgszMsgNames. g_rgszMsgNames has MAXMESSAGES + 1 entries
 // (valid indices 0..MAXMESSAGES). A network-controlled fmid can exceed this range,
@@ -748,6 +767,13 @@ public:
   {
     assert (fmid <= MAXMESSAGES);
     g_rgszMsgNames[fmid] = szMsgName;
+  }
+
+  AddMsg(FEDMSGID fmid, const char * szMsgName, CB (*pfnFixedSize)())
+  {
+    assert (fmid <= MAXMESSAGES);
+    g_rgszMsgNames[fmid] = szMsgName;
+    g_rgcbMsgFixed[fmid] = pfnFixedSize();
   }
 };
 
