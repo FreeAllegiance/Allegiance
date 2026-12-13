@@ -4027,8 +4027,8 @@ void WinTrekClient::SetViewCluster(IclusterIGC* pcluster, const Vector* ppositio
                      (l != NULL);
                      l = l->next())
                 {
-                    ImodelIGC*  m = l->data();
-                    m->SetCluster(NULL);
+                    //Changing what we look at must not call off a rip we know about
+                    SetShipClusterKeepRipcord(l->data(), NULL);
                 }
             }
 

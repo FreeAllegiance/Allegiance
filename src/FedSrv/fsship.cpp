@@ -507,17 +507,30 @@ void          CFSShip::ShipStatusWarped(IwarpIGC*   pwarp)
     } 
 }
 
-//Whether some ship in pcluster is flying to pmodel - either of the two slots a client is
-//told about and then kept up to date on. Those are the slots whose target has to exist on
-//the client before the ship update naming it arrives.
-static bool IsCommandTargetIn(ImodelIGC* pmodel, IclusterIGC* pcluster)
+//Whether a ship of pside is flying to pmodel - either of the two slots a client is told
+//about and then kept up to date on - and that ship or the buoy is in pcluster. Those are the
+//buoys a player of pside entering pcluster has to be given: the ship update naming one has
+//to find it on the client, and a waypoint of their own side in the sector is one they are
+//about to see.
+//
+//Buoys have no side of their own. A waypoint belongs to whoever is using it, and only that
+//side is ever told about it (chat and ORDER_CHANGE both go to the side), so an enemy's
+//waypoint must never be handed over here: the enemy ships' updates would name it, and the
+//client would draw it.
+static bool IsSideCommandTargetIn(ImodelIGC* pmodel, IsideIGC* pside, IclusterIGC* pcluster)
 {
-    for (ShipLinkIGC* psl = pcluster->GetShips()->first(); (psl != NULL); psl = psl->next())
+    if (pside == NULL)
+        return false;
+
+    bool    bModelHere = (pmodel->GetCluster() == pcluster);
+
+    for (ShipLinkIGC* psl = pside->GetShips()->first(); (psl != NULL); psl = psl->next())
     {
         IshipIGC*   pship = psl->data();
 
-        if ((pship->GetCommandTarget(c_cmdAccepted) == pmodel) ||
-            (pship->GetCommandTarget(c_cmdPlan) == pmodel))
+        if ((bModelHere || (pship->GetCluster() == pcluster)) &&
+            ((pship->GetCommandTarget(c_cmdAccepted) == pmodel) ||
+             (pship->GetCommandTarget(c_cmdPlan) == pmodel)))
             return true;
     }
 
@@ -870,13 +883,13 @@ void CFSPlayer::SetCluster(IclusterIGC* pcluster, bool bViewOnly)
                     {
                         IbuoyIGC * pbuoy = pboylink->data();
                         
-                        // A visible buoy in use in this cluster is one we are about to see.
-                        // Any buoy a ship here is flying to has to go as well, wherever it is
-                        // and whether or not it is visible, because the SINGLE_SHIP_UPDATE
-                        // below names it. A waypoint in the next sector over is the ordinary
-                        // case; a drone's invisible investigate or chase buoy is the other.
-                        if ((pbuoy->GetVisibleF() && (pbuoy->GetCluster() == pcluster)) ||
-                            IsCommandTargetIn(pbuoy, pcluster))
+                        // A buoy our side is using in this cluster is one we are about to
+                        // see. Any buoy one of our ships here is flying to has to go as well,
+                        // wherever it is and whether or not it is visible, because the
+                        // SINGLE_SHIP_UPDATE below names it. A waypoint in the next sector
+                        // over is the ordinary case; a drone's invisible investigate or chase
+                        // buoy is the other. Never another side's: see IsSideCommandTargetIn.
+                        if (IsSideCommandTargetIn(pbuoy, pside, pcluster))
                         {
                             // Send this buoy to the client
                             int cbExport = pbuoy->Export(NULL);

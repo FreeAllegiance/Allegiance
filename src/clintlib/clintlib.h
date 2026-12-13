@@ -1086,6 +1086,28 @@ public:
         }
     }
 
+    //Move another ship in or out of the sector this client is looking at, which is how the
+    //client caches ships it can no longer see. CshipIGC::SetCluster ends any ripcord as part
+    //of a cluster change, which is right for a ship that really moved but wrong here: nothing
+    //happened to the ship, only to our view of it. Dropping the rip made the command view
+    //draw a ripcording miner flying to its aleph as soon as the viewed sector changed.
+    //
+    //Only our own side's rips are kept. Those are the ones the server tells us the end of
+    //wherever we are (RIPCORD_ABORTED goes to the side group), so nothing is left stale.
+    void SetShipClusterKeepRipcord(IshipIGC* pship, IclusterIGC* pcluster)
+    {
+        ImodelIGC*  pmodelRipcord = (pship->GetSide() == GetSide()) ? pship->GetRipcordModel() : NULL;
+        int         stateRip      = pship->GetStateM() & droneRipMaskIGC;
+
+        pship->SetCluster(pcluster);
+
+        if (pmodelRipcord && (pship->GetRipcordModel() == NULL))
+        {
+            pship->SetRipcordModel(pmodelRipcord);
+            pship->SetStateBits(droneRipMaskIGC, stateRip);
+        }
+    }
+
     void RequestRipcord(IshipIGC*   pship, IclusterIGC*  pcluster)
     {
         RequestRipcord(pship, pcluster, NULL);

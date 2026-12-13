@@ -4835,9 +4835,106 @@ static bool RouteCrossesCluster(IshipIGC* pship, ImodelIGC* pmodelPlan, Icluster
     return bCrosses;
 }
 
-//Tell every drone of pside whose route runs through pclusterMarked to choose a new one,
-//and say so on team chat when bAnnounce. Players route themselves and are left alone.
-static void ReplanRoutesThrough(IsideIGC* pside, IclusterIGC* pclusterMarked, bool bAnnounce)
+//The first sector along ppath, other than the one it is going to, that pside has marked
+//dangerous - or NULL if it crosses none.
+static IclusterIGC* FirstMarkedCluster(PathList* ppath, IsideIGC* pside, IclusterIGC* pclusterTarget)
+{
+    if (ppath == NULL)
+        return NULL;
+
+    for (PathLink* pl = ppath->first(); (pl != NULL); pl = pl->next())
+    {
+        IclusterIGC*    pcluster = pl->data().pwarp->GetDestination()->GetCluster();
+
+        if ((pcluster != pclusterTarget) && (pcluster->GetHighlight(pside->GetObjectID()) == c_chDanger))
+            return pcluster;
+    }
+
+    return NULL;
+}
+
+//Have a drone say what the side's danger marks are doing to its route, if that is news:
+//that it is going round a marked sector, or - with a voice line, since the chat alone is
+//easy to miss - that there is no way round one and it is about to fly through.
+//
+//Called whenever a drone commits to an aleph, which covers every new order and every leg,
+//and for all of the side's drones when a sector is marked. The route looked at is the one
+//GotoPlan flies (FindRouteList from where the ship is), and "would otherwise have crossed"
+//is the same search with the marks ignored. The sector the drone is going to does not
+//count: being sent somewhere is an instruction to arrive there.
+static void AnnounceDangerRoute(IshipIGC* pship)
+{
+    if (pship->GetPilotType() >= c_ptPlayer)
+        return;
+
+    CFSShip*        pfsShip  = (CFSShip*)(pship->GetPrivateData());
+    IsideIGC*       pside    = pship->GetSide();
+    IclusterIGC*    pcluster = pship->GetCluster();
+    ImodelIGC*      pmodelPlan = pship->GetCommandTarget(c_cmdPlan);
+
+    if ((pfsShip == NULL) || (pside == NULL))
+        return;
+
+    //A rip does not fly the route, so nothing on it matters.
+    IclusterIGC*    pclusterTarget = (pcluster && pmodelPlan && !pship->fRipcordActive())
+                                     ? pship->GetMission()->GetIgcSite()->GetCluster(pship, pmodelPlan)
+                                     : NULL;
+
+    if ((pclusterTarget == NULL) || (pclusterTarget == pcluster))
+    {
+        pfsShip->SetDangerRouteNotice(CFSShip::drnNone, NULL, NULL);
+        return;
+    }
+
+    bool    bCoward = (pship->GetPilotType() < c_ptCarrier);
+    const Vector&   position = pship->GetPosition();
+
+    PathList*       ppath = FindRouteList(pcluster, position, pside, pmodelPlan, bCoward);
+    IclusterIGC*    pclusterForced = FirstMarkedCluster(ppath, pside, pclusterTarget);
+    delete ppath;
+
+    IclusterIGC*    pclusterAvoided = NULL;
+    if (pclusterForced == NULL)
+    {
+        //The route it would take if nothing were marked, by the same steps FindRouteList
+        //takes: friendly space first if it is a coward, then anywhere.
+        PathList*   ppathUnmarked = bCoward
+                                    ? FindPathList(pcluster, position, pside, pmodelPlan, true, false)
+                                    : NULL;
+        if (ppathUnmarked == NULL)
+            ppathUnmarked = FindPathList(pcluster, position, pside, pmodelPlan, false, false);
+
+        pclusterAvoided = FirstMarkedCluster(ppathUnmarked, pside, pclusterTarget);
+        delete ppathUnmarked;
+    }
+
+    char    szMessage[128];
+    if (pclusterForced)
+    {
+        if (!pfsShip->SetDangerRouteNotice(CFSShip::drnForced, pmodelPlan, pclusterForced))
+            return;
+
+        sprintf_s(szMessage, "No way around %s - going through the marked sector.", pclusterForced->GetName());
+        pship->GetMission()->GetIgcSite()->SendChat(pship, CHAT_TEAM, pside->GetObjectID(),
+                                                     droneAintGonnaWorkSound, szMessage);
+    }
+    else if (pclusterAvoided)
+    {
+        if (!pfsShip->SetDangerRouteNotice(CFSShip::drnRerouted, pmodelPlan, pclusterAvoided))
+            return;
+
+        sprintf_s(szMessage, "Rerouting around %s (marked sector).", pclusterAvoided->GetName());
+        pship->GetMission()->GetIgcSite()->SendChat(pship, CHAT_TEAM, pside->GetObjectID(),
+                                                     droneEnemyOnScopeSound, szMessage);
+    }
+    else
+        pfsShip->SetDangerRouteNotice(CFSShip::drnNone, NULL, NULL);
+}
+
+//Tell every drone of pside whose route runs through pclusterMarked to choose a new one.
+//Players route themselves and are left alone. What the drones say about it is
+//AnnounceDangerRoute's, once the mark is in place.
+static void ReplanRoutesThrough(IsideIGC* pside, IclusterIGC* pclusterMarked)
 {
     for (ShipLinkIGC* psl = pside->GetShips()->first(); (psl != NULL); psl = psl->next())
     {
@@ -4857,11 +4954,6 @@ static void ReplanRoutesThrough(IsideIGC* pside, IclusterIGC* pclusterMarked, bo
             continue;
 
         pshipDrone->ReplanRoute();
-
-        if (bAnnounce)
-            pshipDrone->GetMission()->GetIgcSite()->SendChat(pshipDrone, CHAT_TEAM, pside->GetObjectID(),
-                                                             droneEnemyOnScopeSound,
-                                                             "Rerouting around the marked sector.");
     }
 }
 
@@ -7486,15 +7578,38 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 		//search that replaces it does not run until the next Execute, by which time the
 		//mark is set.
 		if ((pfmHC->highlight == c_chDanger) && (highlightOld != c_chDanger))
-			ReplanRoutesThrough(pside, pcluster, true);
+			ReplanRoutesThrough(pside, pcluster);
 
 		pcluster->SetHighlight(sid, pfmHC->highlight);
 
 		//Clearing a mark opens the sector back up, and the routes that gain by it are the
 		//ones that now want to go through it - which is the search after the mark is gone.
-		//No one is told: nothing was pushed off anything, the shorter way is simply back.
 		if ((highlightOld == c_chDanger) && (pfmHC->highlight != c_chDanger))
-			ReplanRoutesThrough(pside, pcluster, false);
+			ReplanRoutesThrough(pside, pcluster);
+
+		//Now that the mark is in place, each drone says what it does to its route: going
+		//round it, or no way round. Done for every drone, not just those replanned above,
+		//because a drone that has not yet committed to an aleph is affected just the same.
+		//Clearing a mark is not announced; it only forgets what was said, so a later mark is
+		//announced again. The next aleph each drone commits to re-checks its route anyway.
+		if ((pfmHC->highlight == c_chDanger) != (highlightOld == c_chDanger))
+		{
+			bool bMarked = (pfmHC->highlight == c_chDanger);
+
+			for (ShipLinkIGC* psl = pside->GetShips()->first(); (psl != NULL); psl = psl->next())
+			{
+				IshipIGC*   pshipSide = psl->data();
+
+				if (bMarked)
+					AnnounceDangerRoute(pshipSide);
+				else if (pshipSide->GetPilotType() < c_ptPlayer)
+				{
+					CFSShip* pfsShipSide = (CFSShip*)(pshipSide->GetPrivateData());
+					if (pfsShipSide)
+						pfsShipSide->SetDangerRouteNotice(CFSShip::drnNone, NULL, NULL);
+				}
+			}
+		}
 
 		g.fm.ForwardMessage(CFSSide::FromIGC(pside)->GetGroup(),pfmHC, FM_GUARANTEED);
 	}
@@ -13903,12 +14018,13 @@ void FedSrvSiteBase::CommandChangedEvent(Command i, IshipIGC * pship, ImodelIGC*
                 ptarget->SetSideVisibility(psideShip, true);
         }
 
-        // If target is a buoy, export it to clients first
-        if (ptarget && (ptarget->GetObjectType() == OT_buoy))
+        //If the target is a buoy, export it to the side first. Only to the side: a waypoint
+        //is that side's own, and c_cmdCurrent goes out to the whole sector, enemies included.
+        //The client never holds a buoy named in c_cmdCurrent anyway (it drops one on arrival).
+        if (ptarget && (ptarget->GetObjectType() == OT_buoy) && (i != c_cmdCurrent) &&
+            psideShip && CFSSide::FromIGC(psideShip))
         {
-            CFMRecipient* precipBuoy = (i == c_cmdCurrent)
-                ? GetGroupSectorFlying(pcluster)
-                : CFSSide::FromIGC(pship->GetSide())->GetGroup();
+            CFMRecipient* precipBuoy = CFSSide::FromIGC(psideShip)->GetGroup();
 
             g.fm.SetDefaultRecipient(precipBuoy, FM_GUARANTEED);
             ExportObj(ptarget, OT_buoy, NULL);
@@ -13967,6 +14083,11 @@ void FedSrvSiteBase::WarpWaypointChangedEvent(IshipIGC* pship, IwarpIGC* pwarp)
     //Guaranteed: the client holds this until it is told otherwise, so a dropped
     //message would leave it drawing a leg the ship gave up on.
     g.fm.SendMessages(precip, FM_GUARANTEED, FM_FLUSH);
+
+    //A drone has just chosen which way to go, which is the moment to say whether a marked
+    //sector is in the way. Once per order (AnnounceDangerRoute keeps track), not per leg.
+    if (pwarp)
+        AnnounceDangerRoute(pship);
 }
 
 void     FedSrvSiteBase::CreateBuildingEffect(Time           now,

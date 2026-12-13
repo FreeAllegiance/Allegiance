@@ -198,6 +198,35 @@ public:
         m_warpState = warpReady;
     }
 
+    //What a drone last said about a marked-dangerous sector on its route, so that it says
+    //it once per order rather than at every aleph. Cleared when its route no longer has
+    //anything to do with a marked sector, so a fresh mark is announced again.
+    enum                DangerRouteNotice
+    {
+        drnNone,
+        drnRerouted,        //Its route avoids a marked sector it would otherwise have crossed
+        drnForced           //There is no way round: its route crosses a marked sector
+    };
+
+    bool                SetDangerRouteNotice(DangerRouteNotice drn, ImodelIGC* pmodelPlan, IclusterIGC* pcluster)
+    {
+        //Returns whether this is news. Keyed on IDs, not pointers: the plan target can be a
+        //buoy that is gone by the time the next one is made.
+        ObjectType  otPlan  = pmodelPlan ? pmodelPlan->GetObjectType() : NA;
+        ObjectID    oidPlan = pmodelPlan ? pmodelPlan->GetObjectID()   : NA;
+        SectorID    sid     = pcluster   ? pcluster->GetObjectID()     : NA;
+
+        if ((drn == m_drnLast) && (otPlan == m_otDangerPlan) && (oidPlan == m_oidDangerPlan) && (sid == m_sidDanger))
+            return false;
+
+        m_drnLast       = drn;
+        m_otDangerPlan  = otPlan;
+        m_oidDangerPlan = oidPlan;
+        m_sidDanger     = sid;
+
+        return drn != drnNone;
+    }
+
 protected:
   // can't instantiate this class. Must use inherited classes
   CFSShip(TRef<IshipIGC> pShip, bool fIsPlayer);
@@ -229,6 +258,11 @@ private:
 
   bool                  m_bHasUpdate;
   float                 m_deviation;
+
+  DangerRouteNotice     m_drnLast       = drnNone;
+  ObjectType            m_otDangerPlan  = NA;
+  ObjectID              m_oidDangerPlan = NA;
+  SectorID              m_sidDanger     = NA;
 
   friend   void FedSrvSiteBase::ChangeCluster(IshipIGC* pship,
                                           IclusterIGC* pclusterOld,
