@@ -9417,7 +9417,7 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
   Time timeEndIteration = timeStartIteration;
   Time timeLastSteamCallback = Time::Now();
 
-  // BT - STEAM - From here on, only this thread may pump Steam or own Steam callback objects.
+  // From here on, only this thread may pump Steam or own Steam callback objects.
   SteamDispatcher::Startup();
   DWORD dwWait = WAIT_TIMEOUT;
   while (dwWait != WAIT_OBJECT_0)
@@ -9442,7 +9442,8 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
                       ? (dwUpdateInterval - dwIteration)
                       : 0;
 
-	// BT - STEAM - This is the only place Steam is pumped (see CSteamDispatcher.h). Logon threads wait on
+	// BT - STEAM
+	// This is the only place Steam is pumped (see CSteamDispatcher.h). Logon threads wait on
 	// replies delivered here, so pump often enough that logins are not slowed down. Note that catch(...)
 	// does not catch an access violation inside steamclient.dll; it only covers C++ exceptions.
 	if (Time::Now().clock() - timeLastSteamCallback.clock() > 100) {
@@ -9473,7 +9474,8 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
 
   printf("Shutting down server...\n");
 
-  // BT - STEAM - Destroy the Steam callback objects on the thread that owns them, before Steam goes away.
+  // BT - STEAM
+  // Destroy the Steam callback objects on the thread that owns them, before Steam goes away.
   SteamDispatcher::Shutdown();
   SteamGameServer_Shutdown();
 

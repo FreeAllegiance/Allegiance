@@ -20,7 +20,7 @@ public:
 private:
 	RankID GetRankForSteamID(CSteamID steamID);
 
-	// Handles Steam's verdict on the client (auth, license check, VAC status, etc...). BT - STEAM - This is no
+	// Handles Steam's verdict on the client (auth, license check, VAC status, etc...). This is no
 	// longer a Steam callback: SteamDispatcher receives the reply on the receive thread and this logon thread
 	// picks it up, so a reply can never run against this object from another thread.
 	void OnValidateAuthTicketResponse(EAuthSessionResponse eAuthSessionResponse);

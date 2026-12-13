@@ -15,7 +15,7 @@ public:
 
 	void BeginSteamAuthentication();
 
-	// BT - STEAM - Main thread only: StartListening after SteamGameServer_Init, StopListening before
+	// Main thread only: StartListening after SteamGameServer_Init, StopListening before
 	// SteamGameServer_Shutdown. Steam's validation replies are recorded there and picked up by logon threads.
 	static void StartListening();
 	static void StopListening();

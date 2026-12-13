@@ -12,7 +12,7 @@ CSteamValidation::CSteamValidation(DWORD dwThreadID, int characterID, CSQLQuery 
 
 void CSteamValidation::BeginSteamAuthentication()
 {
-	// BT - STEAM - Clear any stale reply for this user before asking, so the reply we wait for is ours.
+	// Clear any stale reply for this user before asking, so the reply we wait for is ours.
 	SteamDispatcher::ResetAuthResult(m_logonStatsData->steamID);
 
 	EBeginAuthSessionResult result = SteamGameServer()->BeginAuthSession(m_logonStatsData->steamAuthTicket, m_logonStatsData->steamAuthTicketLength, m_logonStatsData->steamID);
@@ -206,7 +206,7 @@ void CSteamValidation::OnValidateAuthTicketResponse(EAuthSessionResponse eAuthSe
 
 RankID CSteamValidation::GetRankForSteamID(CSteamID steamID)
 {
-	// BT - STEAM - Runs on the logon thread, so it must not own a Steam call result or pump Steam.
+	// Runs on the logon thread, so it must not own a Steam call result or pump Steam.
 	// The receive thread sends the request and records the reply; we wait for it here.
 	return CSteamAchievements::GetRankFromAnyThread(steamID);
 }

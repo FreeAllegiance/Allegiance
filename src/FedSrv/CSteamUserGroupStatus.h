@@ -1,6 +1,6 @@
 #pragma once
 
-// BT - STEAM - Steam group membership checks.
+// Steam group membership checks.
 //
 // Answers come from SteamDispatcher's cache. Callers on the receive thread should pass maxWaitMs = 0 (the default)
 // so the server never freezes waiting for Steam; PrefetchStaffStatus is called when a player joins so the answer

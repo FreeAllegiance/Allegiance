@@ -1,6 +1,6 @@
 #pragma once
 
-// BT - STEAM - Single-threaded Steam callback dispatch.
+// Single-threaded Steam callback dispatch.
 //
 // Steam replies (callbacks and call results) are only delivered when SteamGameServer_RunCallbacks()
 // is called, and they run on whichever thread called it. Previously the receive thread, every logon

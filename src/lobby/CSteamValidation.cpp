@@ -3,7 +3,7 @@
 #include <inttypes.h>
 #include <map>
 
-// BT - STEAM - Steam replies run on whichever thread calls SteamGameServer_RunCallbacks(), which here is the main
+// Steam replies run on whichever thread calls SteamGameServer_RunCallbacks(), which here is the main
 // thread (CLobbyApp::ProcessMsgPump). Each logon thread used to register its own callback object, so the reply ran
 // on the main thread against an object the logon thread could be destroying (e.g. after its 30 second timeout), and
 // the main thread then left a critical section the logon thread had entered. Now a single listener, created and

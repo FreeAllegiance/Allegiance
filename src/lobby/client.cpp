@@ -229,7 +229,7 @@ DWORD WINAPI LogonThread(LPVOID param) {
 		steamValidation.BeginSteamAuthentication();
 	}
 
-	SteamGameServer_ReleaseCurrentThreadMemory(); // BT - STEAM
+	SteamGameServer_ReleaseCurrentThreadMemory(); // free Steam's per-thread data for this logon thread
 	return 0;
 }
 
@@ -285,7 +285,7 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 	  ZeroMemory(&pqd->steamAuthTicket, sizeof(pqd->steamAuthTicket));
 	  pqd->steamAuthTicketLength = 0;
 	  pqd->steamID = 0;
-	  // BT - STEAM - bounds-guard: a hostile/garbage client could send steamAuthTicketLength > sizeof(steamAuthTicket),
+	  // bounds-guard: a hostile/garbage client could send steamAuthTicketLength > sizeof(steamAuthTicket),
 	  // overflowing the fixed 1024-byte destination buffer. Only copy when it fits; otherwise treat the ticket as empty.
 	  if (!fFullLogon)
 	  {

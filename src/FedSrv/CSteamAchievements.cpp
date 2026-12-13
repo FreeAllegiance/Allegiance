@@ -28,7 +28,7 @@ void CSteamAchievements::InitiateStatsRequest()
 // Always use this to ensure that stats are available before you try to get or set anything. Because the stats
 // are requested when the user logs in, this should almost always return immediately.
 //
-// BT - STEAM - This runs on the receive thread, so every millisecond spent here freezes the whole server. It used
+// This runs on the receive thread, so every millisecond spent here freezes the whole server. It used
 // to send a new request and spin for up to 10 seconds on *every* call while stats were missing. Now a missing
 // request is re-sent at most once at a time, and the wait is short and happens at most once per 30 seconds per
 // player; after that, calls fail fast until Steam answers.
@@ -520,7 +520,7 @@ bool CSteamAchievements::CheckRank(int currentScore)
 	return false;
 }
 
-// BT - STEAM - For the logon thread, which must not own a Steam call result or pump Steam. The receive thread
+// For the logon thread, which must not own a Steam call result or pump Steam. The receive thread
 // sends the request and SteamDispatcher records the reply; this thread only waits (up to 10 seconds, as before).
 RankID CSteamAchievements::GetRankFromAnyThread(CSteamID steamID)
 {

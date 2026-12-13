@@ -5,7 +5,7 @@
 #include <map>
 #include <vector>
 
-// BT - STEAM - See CSteamDispatcher.h for why this exists.
+// See CSteamDispatcher.h for why this exists.
 
 namespace
 {
