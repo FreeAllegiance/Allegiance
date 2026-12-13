@@ -3,6 +3,7 @@
 #include <inttypes.h>
 #include <list>
 #include <map>
+#include <set>
 #include <vector>
 
 // See CSteamDispatcher.h for why this exists.
@@ -14,6 +15,19 @@ namespace
 
 	// A group status request that never answers can be re-sent after this long.
 	const DWORD c_dwGroupRequestRetryMs = 10 * 1000;
+
+	// A known group status is refreshed when it is used after this long, so a change (such as a user removed
+	// from the moderators group) takes effect without a reconnect.
+	const DWORD c_dwGroupStatusRefreshMs = 2 * 60 * 1000;
+
+	// A known group status older than this is not used at all: privileged checks fail until a fresh one arrives.
+	const DWORD c_dwGroupStatusMaxAgeMs = 10 * 60 * 1000;
+
+	// Stats state for a user that nobody has asked about for this long is dropped (asking again reloads it).
+	const DWORD c_dwStatsStatusIdleMs = 30 * 60 * 1000;
+
+	// How often RunCallbacks drops expired cache entries.
+	const DWORD c_dwPruneIntervalMs = 60 * 1000;
 
 	class CLock
 	{
@@ -52,6 +66,7 @@ namespace
 		bool	isOfficer = false;
 		bool	pending = false;
 		DWORD	dwRequestedAt = 0;
+		DWORD	dwKnownAt = 0;		// when the last reply arrived, if known
 	};
 
 	struct StatsStatus
@@ -59,6 +74,7 @@ namespace
 		bool	loaded = false;
 		bool	failed = false;
 		bool	inFlight = false;
+		DWORD	dwLastUsed = 0;		// last request or state check, for pruning
 	};
 
 	// Owns one RequestUserStats call result. Created, run and destroyed on the receive thread only.
@@ -70,6 +86,8 @@ namespace
 			m_dwIssuedAt(GetTickCount()),
 			m_done(false)
 		{
+			// Without the game server flag, SteamGameServer_RunCallbacks() would not deliver the result.
+			m_callResult.SetGameserverFlag();
 			m_callResult.Set(hCall, this, &CStatsRequest::OnUserStatsReceived);
 		}
 
@@ -89,15 +107,18 @@ namespace
 	public:
 		STEAM_GAMESERVER_CALLBACK(CListener, OnValidateAuthTicketResponse, ValidateAuthTicketResponse_t);
 		STEAM_GAMESERVER_CALLBACK(CListener, OnUserGroupStatus, GSClientGroupStatus_t);
+		STEAM_GAMESERVER_CALLBACK(CListener, OnUserStatsUnloaded, GSStatsUnloaded_t);
 	};
 
 	CLock									g_lock;			// guards everything below except g_requests
 	DWORD									g_dwPumpThreadID = 0;
-	std::map<uint64, EAuthSessionResponse>	g_authResults;
+	std::set<uint64>						g_authInProgress;	// Steam IDs with a logon waiting for its auth reply
+	std::map<uint64, EAuthSessionResponse>	g_authResults;		// replies for those Steam IDs only
 	std::map<GroupKey, GroupStatus>			g_groupStatus;
 	std::map<uint64, StatsStatus>			g_statsStatus;
 	std::vector<uint64>						g_queuedStatsRequests;
 
+	DWORD									g_dwLastPrune = 0;		// receive thread only
 	CListener *								g_pListener = NULL;		// receive thread only
 	std::list<CStatsRequest *>				g_requests;				// receive thread only
 
@@ -108,6 +129,34 @@ namespace
 		status.inFlight = false;
 		status.loaded = success;
 		status.failed = !success;
+		status.dwLastUsed = GetTickCount();
+	}
+
+	// Receive thread only. Drops cache entries that have expired, so Steam IDs sent by clients that never
+	// authenticate (or players who left long ago) don't pile up. Requests still waiting are kept.
+	void PruneCaches()
+	{
+		DWORD dwNow = GetTickCount();
+		CAutoLock lock(g_lock);
+
+		for (std::map<GroupKey, GroupStatus>::iterator it = g_groupStatus.begin(); it != g_groupStatus.end();)
+		{
+			const GroupStatus &status = it->second;
+			bool waiting = status.pending && dwNow - status.dwRequestedAt < c_dwGroupRequestRetryMs;
+			bool fresh = status.known && dwNow - status.dwKnownAt < c_dwGroupStatusMaxAgeMs;
+			if (waiting || fresh)
+				++it;
+			else
+				it = g_groupStatus.erase(it);
+		}
+
+		for (std::map<uint64, StatsStatus>::iterator it = g_statsStatus.begin(); it != g_statsStatus.end();)
+		{
+			if (it->second.inFlight || dwNow - it->second.dwLastUsed < c_dwStatsStatusIdleMs)
+				++it;
+			else
+				it = g_statsStatus.erase(it);
+		}
 	}
 
 	// Receive thread only. The caller has already marked the request in flight.
@@ -142,8 +191,13 @@ namespace
 
 	void CListener::OnValidateAuthTicketResponse(ValidateAuthTicketResponse_t *pResponse)
 	{
+		uint64 steamID = pResponse->m_SteamID.ConvertToUint64();
+
+		// Only keep replies a logon is waiting for. Steam also sends this later for an existing session
+		// (e.g. a VAC ban); nobody would take those, so they would only pile up.
 		CAutoLock lock(g_lock);
-		g_authResults[pResponse->m_SteamID.ConvertToUint64()] = pResponse->m_eAuthSessionResponse;
+		if (g_authInProgress.count(steamID) != 0)
+			g_authResults[steamID] = pResponse->m_eAuthSessionResponse;
 	}
 
 	void CListener::OnUserGroupStatus(GSClientGroupStatus_t *pStatus)
@@ -156,6 +210,20 @@ namespace
 		status.pending = false;
 		status.isMember = pStatus->m_bMember;
 		status.isOfficer = pStatus->m_bOfficer;
+		status.dwKnownAt = GetTickCount();
+	}
+
+	// Steam has dropped this user's stats; they must be requested again before they can be used.
+	void CListener::OnUserStatsUnloaded(GSStatsUnloaded_t *pUnloaded)
+	{
+		CAutoLock lock(g_lock);
+		std::map<uint64, StatsStatus>::iterator it = g_statsStatus.find(pUnloaded->m_steamIDUser.ConvertToUint64());
+		if (it != g_statsStatus.end())
+		{
+			// A request in flight keeps its inFlight flag; its reply sets loaded again.
+			it->second.loaded = false;
+			it->second.failed = false;
+		}
 	}
 }
 
@@ -224,6 +292,12 @@ namespace SteamDispatcher
 			else
 				++it;
 		}
+
+		if (dwNow - g_dwLastPrune > c_dwPruneIntervalMs)
+		{
+			g_dwLastPrune = dwNow;
+			PruneCaches();
+		}
 	}
 
 	void WaitStep(DWORD dwMilliseconds)
@@ -234,9 +308,20 @@ namespace SteamDispatcher
 		Sleep(dwMilliseconds);
 	}
 
-	void ResetAuthResult(uint64 steamID)
+	bool BeginAuthAttempt(uint64 steamID)
 	{
 		CAutoLock lock(g_lock);
+		if (g_authInProgress.insert(steamID).second == false)
+			return false; // another logon for this Steam ID owns the reply; leave it alone
+
+		g_authResults.erase(steamID);
+		return true;
+	}
+
+	void EndAuthAttempt(uint64 steamID)
+	{
+		CAutoLock lock(g_lock);
+		g_authInProgress.erase(steamID);
 		g_authResults.erase(steamID);
 	}
 
@@ -280,13 +365,30 @@ namespace SteamDispatcher
 	{
 		GroupKey key = { userID.ConvertToUint64(), groupID.ConvertToUint64() };
 
-		CAutoLock lock(g_lock);
-		std::map<GroupKey, GroupStatus>::iterator it = g_groupStatus.find(key);
-		if (it == g_groupStatus.end() || it->second.known == false)
-			return false;
+		bool refresh = false;
+		{
+			CAutoLock lock(g_lock);
+			std::map<GroupKey, GroupStatus>::iterator it = g_groupStatus.find(key);
+			if (it == g_groupStatus.end() || it->second.known == false)
+				return false;
 
-		isMember = it->second.isMember;
-		isOfficer = it->second.isOfficer;
+			DWORD dwAge = GetTickCount() - it->second.dwKnownAt;
+			if (dwAge >= c_dwGroupStatusMaxAgeMs)
+			{
+				// Too old to trust. The caller requests a fresh one.
+				it->second.known = false;
+				return false;
+			}
+
+			isMember = it->second.isMember;
+			isOfficer = it->second.isOfficer;
+			refresh = dwAge >= c_dwGroupStatusRefreshMs;
+		}
+
+		// Still usable, but ask again so a change on Steam's side shows up soon.
+		if (refresh)
+			RequestGroupStatus(userID, groupID);
+
 		return true;
 	}
 
@@ -298,6 +400,7 @@ namespace SteamDispatcher
 		{
 			CAutoLock lock(g_lock);
 			StatsStatus &status = g_statsStatus[userID.ConvertToUint64()];
+			status.dwLastUsed = GetTickCount();
 			if (status.inFlight || (status.loaded && refresh == false))
 				return;
 
@@ -326,6 +429,8 @@ namespace SteamDispatcher
 		std::map<uint64, StatsStatus>::iterator it = g_statsStatus.find(userID.ConvertToUint64());
 		if (it == g_statsStatus.end())
 			return StatsUnknown;
+
+		it->second.dwLastUsed = GetTickCount();
 
 		// A refresh in flight does not hide stats that are already loaded.
 		if (it->second.loaded)

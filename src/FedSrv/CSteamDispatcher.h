@@ -31,11 +31,15 @@ namespace SteamDispatcher
 	// anywhere else it only sleeps and relies on the receive thread to deliver the reply.
 	void WaitStep(DWORD dwMilliseconds);
 
-	// Logon validation (any thread). Call ResetAuthResult before BeginAuthSession, then poll.
-	void ResetAuthResult(uint64 steamID);
+	// Logon validation (any thread). Call BeginAuthAttempt before BeginAuthSession, poll TryTakeAuthResult,
+	// then call EndAuthAttempt once done. BeginAuthAttempt returns false, and changes nothing, while another
+	// logon for the same Steam ID is still waiting for its reply.
+	bool BeginAuthAttempt(uint64 steamID);
+	void EndAuthAttempt(uint64 steamID);
 	bool TryTakeAuthResult(uint64 steamID, EAuthSessionResponse &response);
 
-	// Steam group membership (any thread). Results are cached; a new request refreshes the cache.
+	// Steam group membership (any thread). Results are cached for a limited time; an old result is refreshed
+	// when it is used, and one that is too old is not returned at all.
 	void RequestGroupStatus(CSteamID userID, CSteamID groupID);
 	bool TryGetGroupStatus(CSteamID userID, CSteamID groupID, bool &isMember, bool &isOfficer);
 

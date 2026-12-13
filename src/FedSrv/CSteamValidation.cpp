@@ -12,10 +12,20 @@ CSteamValidation::CSteamValidation(DWORD dwThreadID, int characterID, CSQLQuery 
 
 void CSteamValidation::BeginSteamAuthentication()
 {
-	// Clear any stale reply for this user before asking, so the reply we wait for is ours.
-	SteamDispatcher::ResetAuthResult(m_logonStatsData->steamID);
+	// Claim this Steam ID's auth reply (clearing any stale one) and release it whatever way we leave.
+	// While another logon for the same Steam ID is still waiting, this one is turned away as a duplicate,
+	// without touching that logon's reply.
+	struct AuthAttempt
+	{
+		uint64 steamID;
+		bool claimed;
+		explicit AuthAttempt(uint64 id) : steamID(id), claimed(SteamDispatcher::BeginAuthAttempt(id)) {}
+		~AuthAttempt() { if (claimed) SteamDispatcher::EndAuthAttempt(steamID); }
+	} attempt(m_logonStatsData->steamID);
 
-	EBeginAuthSessionResult result = SteamGameServer()->BeginAuthSession(m_logonStatsData->steamAuthTicket, m_logonStatsData->steamAuthTicketLength, m_logonStatsData->steamID);
+	EBeginAuthSessionResult result = attempt.claimed
+		? SteamGameServer()->BeginAuthSession(m_logonStatsData->steamAuthTicket, m_logonStatsData->steamAuthTicketLength, m_logonStatsData->steamID)
+		: k_EBeginAuthSessionResultDuplicateRequest;
 
 	ZString responseMessage;
 
