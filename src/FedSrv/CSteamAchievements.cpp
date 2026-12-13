@@ -462,14 +462,24 @@ void CSteamAchievements::UpdateCommanderStats(int opponentELO, bool win)
 static DWORD WINAPI UpdateLeaderboardThread(LPVOID pThreadParameter)
 {
 	std::string url = std::string((char *)pThreadParameter);
-
-	std::string host = url.substr(0, url.find_first_of("/", 8));
-	std::string path = url.substr(url.find_first_of("/", 8));
-	httplib::Client client(host);
+	delete[] (char *)pThreadParameter;
 
 #ifndef _DEBUG // catch exceptions in FZRetail, in debug builds use the debugger
 	try {
 #endif
+		// Split "http://host[:port]/path?query" into host and path. A configured URL with no path
+		// (or a malformed one) must not throw out of this thread: an uncaught exception terminates the server.
+		size_t pathStart = url.find('/', 8);
+		if (pathStart == std::string::npos)
+		{
+			debugf("UpdateLeaderboardThread: LeaderboardUpdateUrl has no path, skipping: %s\n", url.c_str());
+			SteamGameServer_ReleaseCurrentThreadMemory();
+			return 0;
+		}
+
+		std::string host = url.substr(0, pathStart);
+		std::string path = url.substr(pathStart);
+		httplib::Client client(host);
 		httplib::Result result = client.Get(path);
 
 		if (result)
@@ -495,7 +505,9 @@ static DWORD WINAPI UpdateLeaderboardThread(LPVOID pThreadParameter)
 
 void CSteamAchievements::UpdateLeaderboard(PlayerScoreObject*  ppso)
 {
-
+	// Servers that do not report to a leaderboard have no LeaderboardUpdateUrl in the registry.
+	if (g.szLeaderboardUpdateUrl[0] == '\0')
+		return;
 
 	char steamID[100];
 	sprintf(steamID, "%" PRIu64, this->m_steamID.ConvertToUint64());
