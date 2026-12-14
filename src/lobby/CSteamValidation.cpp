@@ -2,6 +2,7 @@
 
 #include <inttypes.h>
 #include <map>
+#include <set>
 
 // Steam replies run on whichever thread calls SteamGameServer_RunCallbacks(), which here is the main
 // thread (CLobbyApp::ProcessMsgPump). Each logon thread used to register its own callback object, so the reply ran
@@ -24,19 +25,36 @@ namespace
 	};
 
 	CAuthResultsLock						g_authResultsLock;
-	std::map<uint64, EAuthSessionResponse>	g_authResults;					// guarded by g_authResultsLock
+	std::set<uint64>						g_authInProgress;				// Steam IDs with a logon waiting; guarded by g_authResultsLock
+	std::map<uint64, EAuthSessionResponse>	g_authResults;					// replies for those only; guarded by g_authResultsLock
 	CAuthResultListener *					g_pAuthResultListener = NULL;	// main thread only
 
 	void CAuthResultListener::OnValidateAuthTicketResponse(ValidateAuthTicketResponse_t *pResponse)
 	{
+		// Only keep replies a logon is waiting for. Steam also sends this after a logon has timed out, or later
+		// for an existing session (ticket cancelled, VAC ban); nobody would take those, so they would only pile up.
+		uint64 steamID = pResponse->m_SteamID.ConvertToUint64();
 		EnterCriticalSection(&g_authResultsLock.cs);
-		g_authResults[pResponse->m_SteamID.ConvertToUint64()] = pResponse->m_eAuthSessionResponse;
+		if (g_authInProgress.count(steamID) != 0)
+			g_authResults[steamID] = pResponse->m_eAuthSessionResponse;
 		LeaveCriticalSection(&g_authResultsLock.cs);
 	}
 
-	void ResetAuthResult(uint64 steamID)
+	// Starts waiting for this Steam ID's reply, clearing any stale one.
+	void BeginAuthAttempt(uint64 steamID)
 	{
 		EnterCriticalSection(&g_authResultsLock.cs);
+		g_authInProgress.insert(steamID);
+		g_authResults.erase(steamID);
+		LeaveCriticalSection(&g_authResultsLock.cs);
+	}
+
+	// Stops waiting: a reply that arrives from now on is dropped. Call before leaving the logon critical
+	// section, so it can't end the next logon's attempt for the same Steam ID.
+	void EndAuthAttempt(uint64 steamID)
+	{
+		EnterCriticalSection(&g_authResultsLock.cs);
+		g_authInProgress.erase(steamID);
 		g_authResults.erase(steamID);
 		LeaveCriticalSection(&g_authResultsLock.cs);
 	}
@@ -79,8 +97,9 @@ CSteamValidation::CSteamValidation(DWORD dwThreadID, int characterID, CSQLQuery 
 
 void CSteamValidation::BeginSteamAuthentication()
 {
-	// Clear any stale reply for this user before asking, so the reply we wait for is ours.
-	ResetAuthResult(m_lobbyLogonData->steamID);
+	// Clear any stale reply for this user before asking, so the reply we wait for is ours. Every way out
+	// below ends the attempt before leaving the logon critical section.
+	BeginAuthAttempt(m_lobbyLogonData->steamID);
 
 	EBeginAuthSessionResult result = SteamGameServer()->BeginAuthSession(m_lobbyLogonData->steamAuthTicket, m_lobbyLogonData->steamAuthTicketLength, m_lobbyLogonData->steamID);
 
@@ -125,6 +144,7 @@ void CSteamValidation::BeginSteamAuthentication()
 		m_lobbyLogonData->szReason = new char[strlen(responseMessage) + 1];
 		m_lobbyLogonData->characterID = m_characterID;
 		Strcpy(m_lobbyLogonData->szReason, responseMessage);
+		EndAuthAttempt(m_lobbyLogonData->steamID);
 		LeaveCriticalSection(g_pLobbyApp->GetLogonCS());
 		PostThreadMessage(_Module.dwThreadID, wm_sql_querydone, (WPARAM)NULL, (LPARAM)m_sqlQuery);
 
@@ -154,6 +174,7 @@ void CSteamValidation::BeginSteamAuthentication()
 		m_lobbyLogonData->szReason = new char[strlen(responseMessage) + 1];
 		m_lobbyLogonData->characterID = m_characterID;
 		Strcpy(m_lobbyLogonData->szReason, responseMessage);
+		EndAuthAttempt(m_lobbyLogonData->steamID);
 		LeaveCriticalSection(g_pLobbyApp->GetLogonCS());
 		PostThreadMessage(_Module.dwThreadID, wm_sql_querydone, (WPARAM)NULL, (LPARAM)m_sqlQuery);
 	}
@@ -224,6 +245,7 @@ void CSteamValidation::OnValidateAuthTicketResponse(EAuthSessionResponse eAuthSe
 	m_lobbyLogonData->szReason = new char[strlen(responseText) + 1];
 	m_lobbyLogonData->characterID = m_characterID;
 	Strcpy(m_lobbyLogonData->szReason, responseText);
+	EndAuthAttempt(m_lobbyLogonData->steamID);
 	LeaveCriticalSection(g_pLobbyApp->GetLogonCS());
 	PostThreadMessage(_Module.dwThreadID, wm_sql_querydone, (WPARAM)NULL, (LPARAM)m_sqlQuery);
 

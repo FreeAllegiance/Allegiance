@@ -29,6 +29,10 @@ namespace
 	// How often RunCallbacks drops expired cache entries.
 	const DWORD c_dwPruneIntervalMs = 60 * 1000;
 
+	// How long Shutdown waits for other threads to finish the Steam calls they are making. Each is a single
+	// short call (no waiting inside), so this is only a safety limit.
+	const DWORD c_dwShutdownDrainMs = 5 * 1000;
+
 	class CLock
 	{
 	public:
@@ -117,6 +121,8 @@ namespace
 	std::map<GroupKey, GroupStatus>			g_groupStatus;
 	std::map<uint64, StatsStatus>			g_statsStatus;
 	std::vector<uint64>						g_queuedStatsRequests;
+	bool									g_shuttingDown = false;	// set by Shutdown; no new work after that
+	int										g_activeSteamCalls = 0;	// EnterSteamCall scopes still open
 
 	DWORD									g_dwLastPrune = 0;		// receive thread only
 	CListener *								g_pListener = NULL;		// receive thread only
@@ -240,6 +246,37 @@ namespace SteamDispatcher
 	{
 		assert(IsPumpThread());
 
+		// Turn away new work and drop all cached state, so a logon thread still waiting (e.g. for a rank refresh)
+		// stops at its next check and can't find stats loaded from before.
+		{
+			CAutoLock lock(g_lock);
+			g_shuttingDown = true;
+			g_queuedStatsRequests.clear();
+			g_statsStatus.clear();
+			g_groupStatus.clear();
+			g_authResults.clear();
+		}
+
+		// Wait for Steam calls other threads are making right now, so none is still running (or starts)
+		// once the caller shuts Steam down.
+		DWORD dwStart = GetTickCount();
+		for (;;)
+		{
+			{
+				CAutoLock lock(g_lock);
+				if (g_activeSteamCalls == 0)
+					break;
+			}
+
+			if (GetTickCount() - dwStart > c_dwShutdownDrainMs)
+			{
+				debugf("SteamDispatcher: Steam calls still running on other threads at shutdown.\n");
+				break;
+			}
+
+			Sleep(10);
+		}
+
 		for (std::list<CStatsRequest *>::iterator it = g_requests.begin(); it != g_requests.end(); ++it)
 			delete *it;
 		g_requests.clear();
@@ -251,6 +288,29 @@ namespace SteamDispatcher
 	bool IsPumpThread()
 	{
 		return g_dwPumpThreadID != 0 && GetCurrentThreadId() == g_dwPumpThreadID;
+	}
+
+	bool IsShuttingDown()
+	{
+		CAutoLock lock(g_lock);
+		return g_shuttingDown;
+	}
+
+	bool EnterSteamCall()
+	{
+		CAutoLock lock(g_lock);
+		if (g_shuttingDown)
+			return false;
+
+		g_activeSteamCalls++;
+		return true;
+	}
+
+	void LeaveSteamCall()
+	{
+		CAutoLock lock(g_lock);
+		assert(g_activeSteamCalls > 0);
+		g_activeSteamCalls--;
 	}
 
 	void RunCallbacks()
@@ -311,6 +371,9 @@ namespace SteamDispatcher
 	bool BeginAuthAttempt(uint64 steamID)
 	{
 		CAutoLock lock(g_lock);
+		if (g_shuttingDown)
+			return false;
+
 		if (g_authInProgress.insert(steamID).second == false)
 			return false; // another logon for this Steam ID owns the reply; leave it alone
 
@@ -345,6 +408,9 @@ namespace SteamDispatcher
 		GroupKey key = { userID.ConvertToUint64(), groupID.ConvertToUint64() };
 		{
 			CAutoLock lock(g_lock);
+			if (g_shuttingDown)
+				return;
+
 			GroupStatus &status = g_groupStatus[key];
 			if (status.pending && GetTickCount() - status.dwRequestedAt < c_dwGroupRequestRetryMs)
 				return;
@@ -354,10 +420,19 @@ namespace SteamDispatcher
 		}
 
 		// A plain interface call: it only sends the request. The reply arrives through CListener.
-		if (SteamGameServer()->RequestUserGroupStatus(userID, groupID) == false)
+		bool sent = false;
+		{
+			CSteamCallScope steamCall;
+			if (steamCall.Entered())
+				sent = SteamGameServer()->RequestUserGroupStatus(userID, groupID);
+		}
+
+		if (sent == false)
 		{
 			CAutoLock lock(g_lock);
-			g_groupStatus[key].pending = false;
+			std::map<GroupKey, GroupStatus>::iterator it = g_groupStatus.find(key);
+			if (it != g_groupStatus.end())
+				it->second.pending = false;
 		}
 	}
 
@@ -399,6 +474,9 @@ namespace SteamDispatcher
 
 		{
 			CAutoLock lock(g_lock);
+			if (g_shuttingDown)
+				return;
+
 			StatsStatus &status = g_statsStatus[userID.ConvertToUint64()];
 			status.dwLastUsed = GetTickCount();
 			if (status.inFlight || (status.loaded && refresh == false))

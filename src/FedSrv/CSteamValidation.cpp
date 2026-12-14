@@ -23,9 +23,14 @@ void CSteamValidation::BeginSteamAuthentication()
 		~AuthAttempt() { if (claimed) SteamDispatcher::EndAuthAttempt(steamID); }
 	} attempt(m_logonStatsData->steamID);
 
-	EBeginAuthSessionResult result = attempt.claimed
-		? SteamGameServer()->BeginAuthSession(m_logonStatsData->steamAuthTicket, m_logonStatsData->steamAuthTicketLength, m_logonStatsData->steamID)
-		: k_EBeginAuthSessionResultDuplicateRequest;
+	// Not claimed also covers a server that is shutting down; that is reported below.
+	EBeginAuthSessionResult result = k_EBeginAuthSessionResultDuplicateRequest;
+	if (attempt.claimed)
+	{
+		SteamDispatcher::CSteamCallScope steamCall;
+		if (steamCall.Entered())
+			result = SteamGameServer()->BeginAuthSession(m_logonStatsData->steamAuthTicket, m_logonStatsData->steamAuthTicketLength, m_logonStatsData->steamID);
+	}
 
 	ZString responseMessage;
 
@@ -60,6 +65,9 @@ void CSteamValidation::BeginSteamAuthentication()
 		break;
 	}
 
+	if (result != k_EBeginAuthSessionResultOK && SteamDispatcher::IsShuttingDown())
+		responseMessage = "Couldn't begin authorization: the server is shutting down.";
+
 	if (result != k_EBeginAuthSessionResultOK)
 	{
 		// If we failed to start the Steam Auth, then give a query response now. Otherwise, the querey response will be triggered when call back succeeds.
@@ -78,7 +86,7 @@ void CSteamValidation::BeginSteamAuthentication()
 
 	// Hang around until steam responds. This is a logon thread: it must not pump Steam itself. The receive
 	// thread pumps and SteamDispatcher stores the reply, which we pick up here.
-	for (int i = 0; i < 300 && m_bAuthenticationComplete == false; i++)
+	for (int i = 0; i < 300 && m_bAuthenticationComplete == false && SteamDispatcher::IsShuttingDown() == false; i++)
 	{
 		EAuthSessionResponse response;
 		if (SteamDispatcher::TryTakeAuthResult(m_logonStatsData->steamID, response) == true)

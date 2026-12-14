@@ -318,6 +318,7 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
         // This is sort of a wacky case. It's the only case that's neither valid nor invalid.
         // That is, we neither send a logon ack, nor a logon nack, so we kind of have to munge things
         pthis->SendMessages(&cnxnFrom, FM_GUARANTEED, FM_FLUSH);
+        delete pquery; // never posted, so nobody else will free it
         break; //client is out to autoupdate
       }
 	  
@@ -339,8 +340,9 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 			g_pLobbyApp->GetFMClients().SendMessages(&cnxnFrom, FM_GUARANTEED, FM_FLUSH);          
 
 			//Xynth 9/15/10 Close the connection, don't rely on client to disconnect
-			pthis->DeleteConnection(cnxnFrom);  
+			pthis->DeleteConnection(cnxnFrom);
 
+			delete pquery; // never posted; its data frees szReason
 			break;
       }
 
@@ -365,6 +367,7 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
           pfmLogonAck->dwTimeOffset = pfmLogon->dwTime - Time::Now().clock();
           QueueMissions(pthis);
           g_pLobbyApp->GetFMClients().SendMessages(&cnxnFrom, FM_GUARANTEED, FM_FLUSH);
+          delete pquery; // only the logon thread path uses it
       }
     }
     break;

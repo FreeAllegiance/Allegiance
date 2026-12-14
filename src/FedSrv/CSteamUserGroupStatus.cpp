@@ -27,7 +27,7 @@ bool CSteamUserGroupStatus::IsMemberOfGroup(CSteamID userID, CSteamID groupID, D
 	SteamDispatcher::RequestGroupStatus(userID, groupID);
 
 	DWORD dwStart = GetTickCount();
-	while (GetTickCount() - dwStart < maxWaitMs)
+	while (GetTickCount() - dwStart < maxWaitMs && SteamDispatcher::IsShuttingDown() == false)
 	{
 		SteamDispatcher::WaitStep(50);
 

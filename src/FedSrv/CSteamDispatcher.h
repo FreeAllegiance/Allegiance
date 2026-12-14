@@ -27,6 +27,28 @@ namespace SteamDispatcher
 	void RunCallbacks();	// the only place SteamGameServer_RunCallbacks() may be called
 	bool IsPumpThread();
 
+	// Any thread. True once Shutdown has started: requests are turned away and cached state is gone,
+	// so waiting loops should stop.
+	bool IsShuttingDown();
+
+	// A thread other than the receive thread brackets each Steam interface call it makes with these
+	// (use CSteamCallScope). Shutdown waits for open scopes to close before Steam is shut down, and
+	// EnterSteamCall returns false from then on: the call must not be made.
+	bool EnterSteamCall();
+	void LeaveSteamCall();
+
+	class CSteamCallScope
+	{
+	public:
+		CSteamCallScope() : m_entered(EnterSteamCall()) {}
+		~CSteamCallScope() { if (m_entered) LeaveSteamCall(); }
+		bool Entered() const { return m_entered; }
+	private:
+		CSteamCallScope(const CSteamCallScope &);
+		CSteamCallScope &operator=(const CSteamCallScope &);
+		bool m_entered;
+	};
+
 	// Waits a short time. On the receive thread it also pumps, so the caller's reply can arrive;
 	// anywhere else it only sleeps and relies on the receive thread to deliver the reply.
 	void WaitStep(DWORD dwMilliseconds);

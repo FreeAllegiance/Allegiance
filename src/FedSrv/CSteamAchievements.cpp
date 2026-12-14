@@ -528,8 +528,16 @@ RankID CSteamAchievements::GetRankFromAnyThread(CSteamID steamID)
 	SteamDispatcher::RequestUserStats(steamID, true);
 
 	// Wait for this refresh's reply, not just for stats already loaded from an earlier request.
-	for (int i = 0; i < 10 * 20 && SteamDispatcher::IsUserStatsRequestInFlight(steamID); i++)
+	for (int i = 0; i < 10 * 20 && SteamDispatcher::IsUserStatsRequestInFlight(steamID) && SteamDispatcher::IsShuttingDown() == false; i++)
 		SteamDispatcher::WaitStep(50);
+
+	// Held across the state check and GetUserStat, so Steam can't be shut down in between.
+	SteamDispatcher::CSteamCallScope steamCall;
+	if (steamCall.Entered() == false)
+	{
+		debugf("GetRankFromAnyThread (%" PRIu64 ") - server is shutting down.\n", steamID.ConvertToUint64());
+		return 0;
+	}
 
 	if (SteamDispatcher::GetUserStatsState(steamID) != SteamDispatcher::StatsLoaded)
 	{
