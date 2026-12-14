@@ -5835,10 +5835,6 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       // so fields after it are only read when the whole struct is present.
       bool fFullLogon = pfmLogon->cbmsg >= sizeof(FMD_C_LOGONREQ);
 
-      // drmHash is Strcpy'd into CQLogonStatsData::szDrmHash, so it must be NUL-terminated.
-      TrapHackBootNoPlayer(!fFullLogon
-          || NULL != memchr(pfmLogon->drmHash, 0, sizeof(pfmLogon->drmHash)));
-
       CQLogonStats * pquery = new CQLogonStats(GotLogonDetails);
       CQLogonStatsData * pqd = pquery->GetData();
 
@@ -5924,11 +5920,19 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         lstrcpy(pqd->szCDKey, FM_VAR_REF(pfmLogon, CDKey));
         pqd->fValid = fValid;
         pqd->dwConnectionID = cnxnFrom.GetID();
+        pqd->fDrmFailed = false;
 
 		// BT - STEAM
 		if (g.bEnforceSteamDRM == true && strcmp(pqd->szCDKey, g.szBotAuthenticationGuid) != 0)
 		{
-			Strcpy(pqd->szDrmHash, pfmLogon->drmHash);
+			// Clients without Steam leave drmHash uninitialized, so it is only read here, where DRM is enforced and
+			// the bot bypass does not apply. One that is not NUL-terminated is no valid hash: treat it as empty, so
+			// it fails the DRM check below (the developer bypass still applies).
+			if (NULL != memchr(pfmLogon->drmHash, 0, sizeof(pfmLogon->drmHash)))
+				Strcpy(pqd->szDrmHash, pfmLogon->drmHash);
+			else
+				pqd->szDrmHash[0] = '\0';
+
 			pqd->steamID = pfmLogon->steamID;
 
 			int tokenCRC = 0;
@@ -5937,12 +5941,15 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 				tokenCRC = MemoryCRC(pfmLogon->steamAuthTicket, pfmLogon->steamAuthTicketLength);
 
 			// BT - STEAM - Enable anyone in the Microsoft Allegiance - Developer group to connect to the game server with any client.
-			// Check the DRM first: the group lookup may have to ask Steam, and this is the receive thread, so only
-			// pay for it (a bounded wait) when the DRM check has already failed.
+			// This is the receive thread, so it never waits for Steam here. With Steam authentication on, the logon
+			// thread checks the developer group once the user is authenticated (Steam only answers group requests
+			// for authenticated users anyway). Without it, only an answer that is already cached counts.
 			DrmVerifier drmVerifier;
 			if (drmVerifier.CheckDrm(tokenCRC, pqd->szDrmHash) == false)
 			{
-				if (CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pqd->steamID, 3000) == false)
+				pqd->fDrmFailed = true;
+
+				if (g.bUseSteamAuthentication == false && CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pqd->steamID) == false)
 				{
 					debugf("steam DRM check failed: %s\n", pqd->szDrmHash);
 
@@ -6819,17 +6826,25 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       CASTPFM(pfmQuitMission, CS, QUIT_MISSION, pfm);
 
       CFSShip * pfssAck = CFSShip::GetShipFromID(pfmQuitMission->shipID);
+
+      // Player already went away, so do nothing. Only players can be removed from a mission:
+      // GetPlayer() is just a cast, so a drone's ship must not get past here.
+      if (!pfssAck || !pfssAck->IsPlayer())
+        break;
+
 	  CFSPlayer * pfspAck = pfssAck->GetPlayer();
 
-      if (!pfssAck) // player already went away, so do nothing
-        break;
-	  
 	  // BT - STEAM - Enable moderators to ban players by context menu.
-	  if (isModerator == true && pfspAck->IsPlayer())
+	  if (isModerator == true)
 	  {
 		  char szMessageParam[1024];
+		  szMessageParam[0] = '\0';
+
+		  // The message comes from the client: it must fit the buffer and be terminated before it is copied.
+		  TrapHackBoot(FM_VAR_STRING_OK(pfmQuitMission, szMessageParam, sizeof(szMessageParam)));
+
 		  if (FM_VAR_REF(pfmQuitMission, szMessageParam))
-			  lstrcpy(szMessageParam, FM_VAR_REF(pfmQuitMission, szMessageParam));
+			  Strcpy(szMessageParam, FM_VAR_REF(pfmQuitMission, szMessageParam));
 
 		  try {
 			  pfsMission->RemovePlayerFromMission(pfspAck, pfmQuitMission->reason, szMessageParam);

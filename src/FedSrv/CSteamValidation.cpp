@@ -131,6 +131,23 @@ void CSteamValidation::BeginSteamAuthentication()
 		pfmPlayerRank->dwConnectionID = m_logonStatsData->dwConnectionID;
 		g.fmLobby.SendMessages(g.fmLobby.GetServerConnection(), FM_GUARANTEED, FM_FLUSH);*/
 
+		// The receive thread found a failed DRM check but left the developer bypass to us: Steam only answers
+		// group requests for authenticated users, and this thread can wait for the answer without stalling anyone.
+		if (m_isValid == true && m_logonStatsData->fDrmFailed == true
+			&& CSteamUserGroupStatus::IsMemberOfDevelopersGroup(CSteamID(m_logonStatsData->steamID), 3000) == false)
+		{
+			debugf("steam DRM check failed: %s\n", m_logonStatsData->szDrmHash);
+
+			m_isValid = false;
+			m_logonStatsData->fRetry = false;
+			m_responseText = "Your client has failed a DRM check. Please go back to your Steam app and reverify your installation. This action has been logged.";
+
+			// The auth session started above succeeded; the user is not joining, so close it.
+			SteamDispatcher::CSteamCallScope steamCall;
+			if (steamCall.Entered())
+				SteamGameServer()->EndAuthSession(CSteamID(m_logonStatsData->steamID));
+		}
+
 		strcpy(m_logonStatsData->szReason, m_responseText);
 
 		m_logonStatsData->characterID = m_logonStatsData->characterID;

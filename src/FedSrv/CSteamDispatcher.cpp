@@ -133,15 +133,21 @@ namespace
 		CAutoLock lock(g_lock);
 		StatsStatus &status = g_statsStatus[userID.ConvertToUint64()];
 		status.inFlight = false;
-		status.loaded = success;
 		status.failed = !success;
 		status.dwLastUsed = GetTickCount();
+
+		// A failed refresh does not throw away stats Steam already holds; only GSStatsUnloaded clears them.
+		if (success)
+			status.loaded = true;
 	}
 
 	// Receive thread only. Drops cache entries that have expired, so Steam IDs sent by clients that never
-	// authenticate (or players who left long ago) don't pile up. Requests still waiting are kept.
-	void PruneCaches()
+	// authenticate (or players who left long ago) don't pile up. Requests still waiting are kept, and so are
+	// stats Steam still holds (GSStatsUnloaded says when it drops them). Returns the group statuses that are
+	// due for a refresh, so the caller can ask again without holding the lock.
+	std::vector<GroupKey> PruneCaches()
 	{
+		std::vector<GroupKey> refresh;
 		DWORD dwNow = GetTickCount();
 		CAutoLock lock(g_lock);
 
@@ -151,18 +157,24 @@ namespace
 			bool waiting = status.pending && dwNow - status.dwRequestedAt < c_dwGroupRequestRetryMs;
 			bool fresh = status.known && dwNow - status.dwKnownAt < c_dwGroupStatusMaxAgeMs;
 			if (waiting || fresh)
+			{
+				if (fresh && waiting == false && dwNow - status.dwKnownAt >= c_dwGroupStatusRefreshMs)
+					refresh.push_back(it->first);
 				++it;
+			}
 			else
 				it = g_groupStatus.erase(it);
 		}
 
 		for (std::map<uint64, StatsStatus>::iterator it = g_statsStatus.begin(); it != g_statsStatus.end();)
 		{
-			if (it->second.inFlight || dwNow - it->second.dwLastUsed < c_dwStatsStatusIdleMs)
+			if (it->second.inFlight || it->second.loaded || dwNow - it->second.dwLastUsed < c_dwStatsStatusIdleMs)
 				++it;
 			else
 				it = g_statsStatus.erase(it);
 		}
+
+		return refresh;
 	}
 
 	// Receive thread only. The caller has already marked the request in flight.
@@ -356,7 +368,13 @@ namespace SteamDispatcher
 		if (dwNow - g_dwLastPrune > c_dwPruneIntervalMs)
 		{
 			g_dwLastPrune = dwNow;
-			PruneCaches();
+
+			// Keep known group statuses fresh without waiting for them to be used, so a moderator who has been
+			// idle still has their rights when they next need them. Steam only answers for users authenticated
+			// with this server, so for players who have left the request is not sent and the entry ages out.
+			std::vector<GroupKey> refresh = PruneCaches();
+			for (size_t i = 0; i < refresh.size(); i++)
+				RequestGroupStatus(CSteamID(refresh[i].user), CSteamID(refresh[i].group));
 		}
 	}
 
@@ -400,20 +418,20 @@ namespace SteamDispatcher
 		return true;
 	}
 
-	void RequestGroupStatus(CSteamID userID, CSteamID groupID)
+	bool RequestGroupStatus(CSteamID userID, CSteamID groupID)
 	{
 		if (userID.IsValid() == false)
-			return;
+			return false;
 
 		GroupKey key = { userID.ConvertToUint64(), groupID.ConvertToUint64() };
 		{
 			CAutoLock lock(g_lock);
 			if (g_shuttingDown)
-				return;
+				return false;
 
 			GroupStatus &status = g_groupStatus[key];
 			if (status.pending && GetTickCount() - status.dwRequestedAt < c_dwGroupRequestRetryMs)
-				return;
+				return true; // an earlier request was sent and is still waiting for its reply
 
 			status.pending = true;
 			status.dwRequestedAt = GetTickCount();
@@ -434,6 +452,18 @@ namespace SteamDispatcher
 			if (it != g_groupStatus.end())
 				it->second.pending = false;
 		}
+
+		return sent;
+	}
+
+	bool IsGroupStatusPending(CSteamID userID, CSteamID groupID)
+	{
+		GroupKey key = { userID.ConvertToUint64(), groupID.ConvertToUint64() };
+
+		CAutoLock lock(g_lock);
+		std::map<GroupKey, GroupStatus>::iterator it = g_groupStatus.find(key);
+		return it != g_groupStatus.end() && it->second.pending
+			&& GetTickCount() - it->second.dwRequestedAt < c_dwGroupRequestRetryMs;
 	}
 
 	bool TryGetGroupStatus(CSteamID userID, CSteamID groupID, bool &isMember, bool &isOfficer)

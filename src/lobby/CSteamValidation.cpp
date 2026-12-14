@@ -28,6 +28,7 @@ namespace
 	std::set<uint64>						g_authInProgress;				// Steam IDs with a logon waiting; guarded by g_authResultsLock
 	std::map<uint64, EAuthSessionResponse>	g_authResults;					// replies for those only; guarded by g_authResultsLock
 	CAuthResultListener *					g_pAuthResultListener = NULL;	// main thread only
+	volatile LONG							g_stopping = 0;					// set once, at shutdown
 
 	void CAuthResultListener::OnValidateAuthTicketResponse(ValidateAuthTicketResponse_t *pResponse)
 	{
@@ -87,6 +88,30 @@ void CSteamValidation::StopListening()
 	g_pAuthResultListener = NULL;
 }
 
+void CSteamValidation::RequestStop()
+{
+	InterlockedExchange(&g_stopping, 1);
+}
+
+bool CSteamValidation::IsStopping()
+{
+	return InterlockedCompareExchange(&g_stopping, 0, 0) != 0;
+}
+
+void CSteamValidation::FailLogon(const char * szReason)
+{
+	m_lobbyLogonData->fValid = false;
+	m_lobbyLogonData->fRetry = false;
+	m_lobbyLogonData->szReason = new char[strlen(szReason) + 1];
+	m_lobbyLogonData->characterID = m_characterID;
+	Strcpy(m_lobbyLogonData->szReason, szReason);
+	EndAuthAttempt(m_lobbyLogonData->steamID);
+	LeaveCriticalSection(g_pLobbyApp->GetLogonCS());
+	PostThreadMessage(_Module.dwThreadID, wm_sql_querydone, (WPARAM)NULL, (LPARAM)m_sqlQuery);
+
+	m_bAuthenticationComplete = true;
+}
+
 CSteamValidation::CSteamValidation(DWORD dwThreadID, int characterID, CSQLQuery * pQuery, CQLobbyLogonData * pqd)
 {
 	m_dwThreadID = dwThreadID;
@@ -97,6 +122,13 @@ CSteamValidation::CSteamValidation(DWORD dwThreadID, int characterID, CSQLQuery 
 
 void CSteamValidation::BeginSteamAuthentication()
 {
+	// A logon that was queued for the logon critical section when shutdown began must not call Steam.
+	if (IsStopping() == true)
+	{
+		FailLogon("The lobby is shutting down. Please try again later.");
+		return;
+	}
+
 	// Clear any stale reply for this user before asking, so the reply we wait for is ours. Every way out
 	// below ends the attempt before leaving the logon critical section.
 	BeginAuthAttempt(m_lobbyLogonData->steamID);
@@ -139,21 +171,13 @@ void CSteamValidation::BeginSteamAuthentication()
 	if (result != k_EBeginAuthSessionResultOK)
 	{
 		// If we failed to start the Steam Auth, then give a query response now. Otherwise, the querey response will be triggered when call back succeeds.
-		m_lobbyLogonData->fValid = result == k_EBeginAuthSessionResultOK;
-		m_lobbyLogonData->fRetry = false;
-		m_lobbyLogonData->szReason = new char[strlen(responseMessage) + 1];
-		m_lobbyLogonData->characterID = m_characterID;
-		Strcpy(m_lobbyLogonData->szReason, responseMessage);
-		EndAuthAttempt(m_lobbyLogonData->steamID);
-		LeaveCriticalSection(g_pLobbyApp->GetLogonCS());
-		PostThreadMessage(_Module.dwThreadID, wm_sql_querydone, (WPARAM)NULL, (LPARAM)m_sqlQuery);
-
-		m_bAuthenticationComplete = true;
+		FailLogon(responseMessage);
 		return;
 	}
 
 	// Hang around until steam responds. The main thread pumps Steam; we only pick up the recorded reply.
-	for (int i = 0; i < 300 && m_bAuthenticationComplete == false; i++)
+	// At shutdown the main thread stops pumping, so no reply is coming: stop waiting.
+	for (int i = 0; i < 300 && m_bAuthenticationComplete == false && IsStopping() == false; i++)
 	{
 		EAuthSessionResponse response;
 		if (TryTakeAuthResult(m_lobbyLogonData->steamID, response) == true)
@@ -167,16 +191,10 @@ void CSteamValidation::BeginSteamAuthentication()
 
 	if (m_bAuthenticationComplete == false)
 	{
-		responseMessage = "Timeout waiting for Authorization callback from Steam.";
-
-		m_lobbyLogonData->fValid = false;
-		m_lobbyLogonData->fRetry = false;
-		m_lobbyLogonData->szReason = new char[strlen(responseMessage) + 1];
-		m_lobbyLogonData->characterID = m_characterID;
-		Strcpy(m_lobbyLogonData->szReason, responseMessage);
-		EndAuthAttempt(m_lobbyLogonData->steamID);
-		LeaveCriticalSection(g_pLobbyApp->GetLogonCS());
-		PostThreadMessage(_Module.dwThreadID, wm_sql_querydone, (WPARAM)NULL, (LPARAM)m_sqlQuery);
+		if (IsStopping() == true)
+			FailLogon("The lobby is shutting down. Please try again later.");
+		else
+			FailLogon("Timeout waiting for Authorization callback from Steam.");
 	}
 }
 

@@ -24,15 +24,23 @@ bool CSteamUserGroupStatus::IsMemberOfGroup(CSteamID userID, CSteamID groupID, D
 	if (SteamDispatcher::TryGetGroupStatus(userID, groupID, isMember, isOfficer) == true)
 		return isMember;
 
-	SteamDispatcher::RequestGroupStatus(userID, groupID);
+	// No request on its way means no reply is coming: don't wait for one.
+	if (SteamDispatcher::RequestGroupStatus(userID, groupID) == false)
+		return false;
 
 	DWORD dwStart = GetTickCount();
 	while (GetTickCount() - dwStart < maxWaitMs && SteamDispatcher::IsShuttingDown() == false)
 	{
 		SteamDispatcher::WaitStep(50);
 
+		// Checked before the cache, so a reply that lands in between is still seen below.
+		bool pending = SteamDispatcher::IsGroupStatusPending(userID, groupID);
+
 		if (SteamDispatcher::TryGetGroupStatus(userID, groupID, isMember, isOfficer) == true)
 			return isMember;
+
+		if (pending == false)
+			break;
 	}
 
 	return false;

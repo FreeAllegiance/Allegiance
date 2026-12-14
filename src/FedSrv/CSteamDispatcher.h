@@ -60,9 +60,12 @@ namespace SteamDispatcher
 	void EndAuthAttempt(uint64 steamID);
 	bool TryTakeAuthResult(uint64 steamID, EAuthSessionResponse &response);
 
-	// Steam group membership (any thread). Results are cached for a limited time; an old result is refreshed
-	// when it is used, and one that is too old is not returned at all.
-	void RequestGroupStatus(CSteamID userID, CSteamID groupID);
+	// Steam group membership (any thread). Results are cached for a limited time and refreshed in the background
+	// while Steam keeps answering (i.e. while the user is connected); one that is too old is not returned at all.
+	// RequestGroupStatus returns true if a request is now waiting for its reply, false if none could be sent
+	// (Steam only answers for users authenticated with this server), so a caller knows whether waiting can help.
+	bool RequestGroupStatus(CSteamID userID, CSteamID groupID);
+	bool IsGroupStatusPending(CSteamID userID, CSteamID groupID);
 	bool TryGetGroupStatus(CSteamID userID, CSteamID groupID, bool &isMember, bool &isOfficer);
 
 	// User stats (any thread). With refresh false, nothing is sent if the stats are already loaded.

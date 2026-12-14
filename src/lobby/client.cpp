@@ -358,8 +358,26 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 
 		  // BT - STEAM
 		  debugf("Creating logon thread.\n");
+		  // The app keeps the thread so shutdown can wait for it. No new logon threads once shutdown has begun.
 		  DWORD dum;
-		  CreateThread(NULL, 0, LogonThread, (void*)pquery, 0, &dum);
+		  HANDLE hThread = NULL;
+		  if (CSteamValidation::IsStopping() == false)
+			  hThread = CreateThread(NULL, 0, LogonThread, (void*)pquery, 0, &dum);
+
+		  if (hThread != NULL)
+			  g_pLobbyApp->AddLogonThread(hThread);
+		  else
+		  {
+			  // No thread will answer this logon or free the query, so do both here.
+			  char * szNack = "The lobby could not process your logon. Please try again later.";
+			  BEGIN_PFM_CREATE(*pthis, pfmLogonNack, L, LOGON_NACK)
+				FM_VAR_PARM(szNack, CB_ZTS)
+			  END_PFM_CREATE
+			  pfmLogonNack->fRetry = false;
+			  pthis->SendMessages(&cnxnFrom, FM_GUARANTEED, FM_FLUSH);
+			  pthis->DeleteConnection(cnxnFrom);
+			  delete pquery;
+		  }
 
       } else {
           BEGIN_PFM_CREATE(*pthis, pfmLogonAck, L, LOGON_ACK)

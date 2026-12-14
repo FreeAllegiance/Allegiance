@@ -20,9 +20,16 @@ public:
 	static void StartListening();
 	static void StopListening();
 
+	// Shutdown: RequestStop (main thread) makes logon threads give up without calling Steam again.
+	static void RequestStop();
+	static bool IsStopping();
+
 private:
 	// Handles Steam's verdict on the client (auth, license check, VAC status, etc...). Called on the logon thread.
 	void OnValidateAuthTicketResponse(EAuthSessionResponse eAuthSessionResponse);
+
+	// Refuses the logon with this reason, ends the attempt, leaves the logon critical section and hands the query back.
+	void FailLogon(const char * szReason);
 
 
 };
