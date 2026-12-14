@@ -50,6 +50,30 @@ void CSteamUserGroupStatus::PrefetchStaffStatus(CSteamID steamID)
 	SteamDispatcher::RequestGroupStatus(steamID, CSteamID(c_developersGroupID));
 }
 
+bool CSteamUserGroupStatus::TryGetStaffStatus(CSteamID steamID, bool &isStaff)
+{
+	isStaff = false;
+	if (steamID.IsValid() == false)
+		return true;
+
+	bool isModerator = false, isDeveloper = false, isOfficer = false;
+	bool knowModerator = SteamDispatcher::TryGetGroupStatus(steamID, CSteamID(c_moderatorsGroupID), isModerator, isOfficer);
+	bool knowDeveloper = SteamDispatcher::TryGetGroupStatus(steamID, CSteamID(c_developersGroupID), isDeveloper, isOfficer);
+
+	// Either one being a member is enough to know.
+	if ((knowModerator && isModerator) || (knowDeveloper && isDeveloper))
+	{
+		isStaff = true;
+		return true;
+	}
+
+	if (knowModerator && knowDeveloper)
+		return true;
+
+	PrefetchStaffStatus(steamID);
+	return false;
+}
+
 bool CSteamUserGroupStatus::IsMemberOfModeratorsGroup(CSteamID steamID, DWORD maxWaitMs)
 {
 	return IsMemberOfGroup(steamID, CSteamID(c_moderatorsGroupID), maxWaitMs);

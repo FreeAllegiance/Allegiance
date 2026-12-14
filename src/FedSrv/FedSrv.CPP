@@ -4779,7 +4779,14 @@ static DWORD WINAPI LogonThread(LPVOID threadData)
 	// When it completes, it calls PostThreadMessage to complete the login.
 
 	delete steamValidation;
-	SteamGameServer_ReleaseCurrentThreadMemory();
+
+	// Free Steam's per-thread data for this thread, unless Steam is shutting down: the scope keeps Steam up until
+	// the call returns, and once shutdown has begun Steam may already be gone.
+	{
+		SteamDispatcher::CSteamCallScope steamCall;
+		if (steamCall.Entered())
+			SteamGameServer_ReleaseCurrentThreadMemory();
+	}
 	return 0;
 }
 
@@ -4793,11 +4800,18 @@ static CSteamID GetStaffSteamID(CFSPlayer * pfsPlayer)
 	return CSteamID(pfsPlayer->GetConnection()->GetSteamID());
 }
 
-static bool IsStaff(CFSPlayer * pfsPlayer)
+// Never waits for Steam (receive thread). Returns false while Steam's answer isn't cached yet (just after joining,
+// or if refreshing it has failed): the player may be a moderator, so their moderator actions must not be treated
+// as a normal player's, which could boot them as a hacker.
+static bool TryGetStaffStatus(CFSPlayer * pfsPlayer, bool &isStaff)
 {
-	CSteamID steamID = GetStaffSteamID(pfsPlayer);
-	return CSteamUserGroupStatus::IsMemberOfModeratorsGroup(steamID)
-		|| CSteamUserGroupStatus::IsMemberOfDevelopersGroup(steamID);
+	return CSteamUserGroupStatus::TryGetStaffStatus(GetStaffSteamID(pfsPlayer), isStaff);
+}
+
+static void SendStaffStatusPending(CFSMission * pfsMission, CFSPlayer * pfsPlayer)
+{
+	pfsMission->GetSite()->SendChat(NULL, CHAT_INDIVIDUAL, pfsPlayer->GetIGCShip()->GetObjectID(), NA,
+		"Your permissions are still being checked with Steam. Please try again in a moment.");
 }
 
 
@@ -6832,14 +6846,19 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         break;
 
 	  // BT - STEAM - Enable moderators to ban players by context menu.
-	  bool isModerator = IsStaff(pfsPlayer);
+	  bool isModerator = false;
+	  bool staffKnown = TryGetStaffStatus(pfsPlayer, isModerator);
 
 
       IsideIGC* pside = pfsPlayer->GetSide(); // player's side
       assert (pside);
       SideID    sideID = pside->GetObjectID();
       if (sideID < 0 && sideID != SIDE_TEAMLOBBY && isModerator == false)
+      {
+          if (staffKnown == false)
+              SendStaffStatusPending(pfsMission, pfsPlayer);
           break;
+      }
 
       CASTPFM(pfmQuitMission, CS, QUIT_MISSION, pfm);
 
@@ -6851,6 +6870,21 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         break;
 
 	  CFSPlayer * pfspAck = pfssAck->GetPlayer();
+
+	  // Until Steam says whether this player is a moderator, only do what any player may: quit, or (as leader)
+	  // boot a teammate. Anything else may be a moderator's action, so refuse it rather than boot them as a hacker.
+	  if (isModerator == false && staffKnown == false)
+	  {
+		  bool fBoot = (pfsPlayer->GetShipID() != pfmQuitMission->shipID);
+		  bool fPlayerRequest = ((pfsPlayer == pfssAck) ||
+		                         ((pfsPlayer == pfsMission->GetLeader(sideID)) && (pfssAck->GetSide() == pside)))
+		                        && pfmQuitMission->reason == (fBoot ? QSR_LeaderBooted : QSR_Quit);
+		  if (fPlayerRequest == false)
+		  {
+			  SendStaffStatusPending(pfsMission, pfsPlayer);
+			  break;
+		  }
+	  }
 
 	  // BT - STEAM - Enable moderators to ban players by context menu.
 	  if (isModerator == true)
@@ -6914,14 +6948,20 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         break;
 
 	  // BT - STEAM - Enable moderators to ban players by context menu.
-	  bool isModerator = IsStaff(pfsPlayer)
-		  || strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0; // BT - WOPR
+	  bool isModerator = strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0; // BT - WOPR
+	  bool staffKnown = true;
+	  if (isModerator == false)
+		  staffKnown = TryGetStaffStatus(pfsPlayer, isModerator);
 
       IsideIGC* pside = pfsPlayer->GetSide(); // player's side
       assert (pside);
       SideID    sideID = pside->GetObjectID();
       if (sideID < 0 && isModerator == false)
+      {
+        if (staffKnown == false)
+          SendStaffStatusPending(pfsMission, pfsPlayer);
         break;
+      }
 
       CASTPFM(pfmQuitSide, CS, QUIT_SIDE, pfm);
 
@@ -6948,6 +6988,20 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 	  }
 
       TrapHackBoot(pfssAck->IsPlayer());
+
+	  // As in QUIT_MISSION: until Steam says whether this player is a moderator, only do what any player may.
+	  if (isModerator == false && staffKnown == false)
+	  {
+		  bool fBoot = (pfsPlayer->GetShipID() != pfmQuitSide->shipID);
+		  bool fPlayerRequest = ((pfsPlayer == pfssAck) ||
+		                         ((pfsPlayer == pfsMission->GetLeader(sideID)) && (pfssAck->GetSide() == pside)))
+		                        && pfmQuitSide->reason == (fBoot ? QSR_LeaderBooted : QSR_Quit);
+		  if (fPlayerRequest == false)
+		  {
+			  SendStaffStatusPending(pfsMission, pfsPlayer);
+			  break;
+		  }
+	  }
 
       // the player must be the team leader or be booting themselves
       // (but the client might mistakenly think it's the team leader)
@@ -8074,6 +8128,11 @@ void ProcessNetworkMessages()
 	  // w0dk4 join-drop bug fix (allow more time when joining)
 	  int cMsgPayload;
 	  CFSPlayer * pfsPlayer = CFSPlayer::GetPlayerFromConnection(cnxn);
+
+	  // Grant and store the achievements and stats that were waiting for Steam to load this player's stats.
+	  if (pfsPlayer)
+		  pfsPlayer->GetSteamAchievements()->FlushPendingStats();
+
 	  if (pfsPlayer && pfsPlayer->GetJustJoined() == true) {
 		  cMsgPayload = cMsgs;
 		  cnxn.SetQueuePayload(cMsgPayload);

@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include <inttypes.h> // BT - STEAM
+#include <algorithm>
 
 // BT - STEAM
 
@@ -9,11 +10,110 @@ CSteamAchievements::CSteamAchievements(CSteamID &steamID) :
 	m_dwLastStatsWait(0),
 	m_gotStatsStoredResponse(false),
 	m_gotSuccessfulStatsStoredResponse(false),
-    m_nanAchievementEarned(false)
+    m_nanAchievementEarned(false),
+	m_pendingStatDeltas(),
+	m_hasPendingStats(false)
 {
 	sprintf(m_szSteamID, "%" PRIu64, steamID.ConvertToUint64());
 
 	// Do not call InitiateStatsRequest() from here, the constructor must complete first
+}
+
+CSteamAchievements::~CSteamAchievements()
+{
+	// The player is leaving: last chance for awards still waiting for the stats.
+	if (m_hasPendingStats == true && SteamDispatcher::IsShuttingDown() == false && SteamDispatcher::IsPumpThread() == true)
+		FlushPendingStats();
+
+	if (m_hasPendingStats == true)
+		debugf("CSteamAchievements (%s) - stats never arrived from Steam; pending awards dropped.\n", m_szSteamID);
+}
+
+bool CSteamAchievements::AreStatsLoaded()
+{
+	if (SteamDispatcher::GetUserStatsState(m_steamID) == SteamDispatcher::StatsLoaded)
+		return true;
+
+	// No-op if a request is already in flight.
+	SteamDispatcher::RequestUserStats(m_steamID, false);
+	return false;
+}
+
+void CSteamAchievements::FlushPendingStats()
+{
+	if (m_hasPendingStats == false || AreStatsLoaded() == false)
+		return;
+
+	m_hasPendingStats = false;
+
+	std::vector<EAchievements> achievements;
+	achievements.swap(m_pendingAchievements);
+
+	int deltas[g_nMaximumSteamStatCount];
+	memcpy(deltas, m_pendingStatDeltas, sizeof(deltas));
+	memset(m_pendingStatDeltas, 0, sizeof(m_pendingStatDeltas));
+
+	for (size_t i = 0; i < achievements.size(); i++)
+		SetAchievement(achievements[i]);
+
+	for (int i = 0; i < g_nMaximumSteamStatCount; i++)
+	{
+		if (deltas[i] > 0)
+			ApplyStatDelta((EStats)i, deltas[i]);
+	}
+
+	SaveStats();
+}
+
+void CSteamAchievements::AddToStat(EStats theStat, int delta)
+{
+	if (delta <= 0)
+		return;
+
+	if (AreStatsLoaded() == true)
+	{
+		ApplyStatDelta(theStat, delta);
+		return;
+	}
+
+	m_pendingStatDeltas[theStat] += delta;
+	m_hasPendingStats = true;
+}
+
+void CSteamAchievements::ApplyStatDelta(EStats theStat, int delta)
+{
+	int tempStat;
+	if (GetStat(theStat, &tempStat) == false) // only set the stat if get passes, otherwise we risk resetting it
+		return;
+
+	int newValue = tempStat + delta;
+	SetStat(theStat, newValue);
+
+	switch (theStat)
+	{
+	case EStats::MINER_KILLS:
+		if (newValue >= 50)
+			SetAchievement(EAchievements::KILL_50_MINERS_1_16);
+		break;
+
+	case EStats::FORCE_EJECT:
+		if (newValue >= 100)
+			SetAchievement(EAchievements::FORCE_100_EJECTS_1_15);
+		break;
+
+	case EStats::SUM_SCORE_2:
+		CheckRank(newValue);
+		break;
+
+	case EStats::PLAYER_WINS:
+		if (newValue >= 10)
+			SetAchievement(EAchievements::WIN_10_GAMES_1_17);
+		if (newValue >= 50)
+			SetAchievement(EAchievements::WIN_50_GAMES_1_18);
+		if (newValue >= 100)
+			SetAchievement(EAchievements::WIN_100_GAMES_1_19);
+		break;
+	}
 }
 
 
@@ -105,10 +205,15 @@ bool CSteamAchievements::GetAchievement(EAchievements achievement)
 }
 bool CSteamAchievements::SetAchievement(EAchievements achievement)
 {
-	// Must have the stats from Steam before you can actually use them.
-	if (InitiateStatsRequestAndWaitForStatsFromSteamServer() == false)
+	// Must have the stats from Steam before you can change them. Don't wait for them (this is the receive
+	// thread): keep the award, and FlushPendingStats grants and stores it once they arrive.
+	if (AreStatsLoaded() == false)
 	{
-		debugf("SteamGameServerStats()->RequestUserStats (%s) - stats not available from Steam server.\n", m_szSteamID);
+		if (std::find(m_pendingAchievements.begin(), m_pendingAchievements.end(), achievement) == m_pendingAchievements.end())
+			m_pendingAchievements.push_back(achievement);
+		m_hasPendingStats = true;
+
+		debugf("CSteamAchievements (%s) - stats not loaded yet; achievement %d will be granted when they arrive.\n", m_szSteamID, (int)achievement);
 		return false;
 	}
 
@@ -124,6 +229,10 @@ bool CSteamAchievements::SetAchievement(EAchievements achievement)
 
 bool CSteamAchievements::SaveStats()
 {
+	// Nothing can have changed before the stats are loaded; what is waiting for them is stored when it is applied.
+	if (AreStatsLoaded() == false)
+		return false;
+
 	SteamAPICall_t hSteamApiCall = SteamGameServerStats()->StoreUserStats(m_steamID);
 	m_UserStatsStoredCallResult.Set(hSteamApiCall, this, &CSteamAchievements::OnUserStatsStored);
 
@@ -293,100 +402,36 @@ void CSteamAchievements::AwardGetRescued()
 
 void CSteamAchievements::AddUserStats(PlayerScoreObject*  ppso, IshipIGC * pIship)
 {
-	int tempStat;
-	bool getSucceed;
-
+	// Each is applied now if Steam has the stats, otherwise once it does (see AddToStat); the achievements
+	// and rank that depend on the new totals are checked in ApplyStatDelta.
 	int minerKills = ppso->GetMinerKills();
-	if (minerKills > 0)
-	{
-		getSucceed = GetStat(EStats::MINER_KILLS, &tempStat);
-		if (getSucceed) //only set stat if get passes otherwise we risk resetting the stat
-		{
-			SetStat(EStats::MINER_KILLS, tempStat + minerKills);
-			if ((tempStat + minerKills) >= 50)
-				SetAchievement(EAchievements::KILL_50_MINERS_1_16);
-		}
-	}
+	AddToStat(EStats::MINER_KILLS, minerKills);
 
 	int conKills = ppso->GetBuilderKills();
-	if (conKills > 0)
-	{
-		getSucceed = GetStat(EStats::CON_KILLS, &tempStat);
-		if (getSucceed)
-			SetStat(EStats::CON_KILLS, tempStat + conKills);
-	}
+	AddToStat(EStats::CON_KILLS, conKills);
 
 	int forceEjects = ppso->GetPlayerKills();
-	if (forceEjects > 0)
-	{
-		getSucceed = GetStat(EStats::FORCE_EJECT, &tempStat);
-		if (getSucceed)
-		{
-			SetStat(EStats::FORCE_EJECT, tempStat + forceEjects);
-			if ((tempStat + forceEjects) >= 100)
-				SetAchievement(EAchievements::FORCE_100_EJECTS_1_15);
-		}
-	}
+	AddToStat(EStats::FORCE_EJECT, forceEjects);
 
 	int baseKills = ppso->GetBaseKills();
-	if (baseKills > 0)
-	{
-		getSucceed = GetStat(EStats::BASE_KILLS, &tempStat);
-		if (getSucceed)
-			SetStat(EStats::BASE_KILLS, tempStat + baseKills);
-	}
+	AddToStat(EStats::BASE_KILLS, baseKills);
 
 	//int(ppso->GetBaseCaptures()), int(ppso->GetScore()), ppso->GetAssists(), ppso->);
 
 	int baseCaps = ppso->GetBaseCaptures();
-	if (baseCaps > 0)
-	{
-		getSucceed = GetStat(EStats::BASE_CAPS, &tempStat);
-		if (getSucceed)
-			SetStat(EStats::BASE_CAPS, tempStat + baseCaps);
-	}
+	AddToStat(EStats::BASE_CAPS, baseCaps);
 
 	int score = ppso->GetScore();
-	if (score > 0)
-	{
-		getSucceed = GetStat(EStats::SUM_SCORE_2, &tempStat);
-		if (getSucceed)
-		{
-			SetStat(EStats::SUM_SCORE_2, tempStat + score);
-			CheckRank(tempStat + score);
-		}
-	}
+	AddToStat(EStats::SUM_SCORE_2, score);
 
 	if (ppso->GetWinner())
-	{
-		getSucceed = GetStat(EStats::PLAYER_WINS, &tempStat);
-		if (getSucceed)
-		{
-			SetStat(EStats::PLAYER_WINS, tempStat + 1);
-			int wins = tempStat + 1;
-			if (wins >= 10)
-				SetAchievement(EAchievements::WIN_10_GAMES_1_17);
-			if (wins >= 50)
-				SetAchievement(EAchievements::WIN_50_GAMES_1_18);
-			if (wins >= 100)
-				SetAchievement(EAchievements::WIN_100_GAMES_1_19);
-		}
+		AddToStat(EStats::PLAYER_WINS, 1);
 
-	}
 	if (ppso->GetLoser())
-	{
-		getSucceed = GetStat(EStats::PLAYER_LOSS, &tempStat);
-		if (getSucceed)
-			SetStat(EStats::PLAYER_LOSS, tempStat + 1);
-	}
+		AddToStat(EStats::PLAYER_LOSS, 1);
 
 	int repair = floor(100 * ppso->GetRepair());
-	if (repair > 0.0)
-	{
-		getSucceed = GetStat(EStats::REPAIR_PERCENT, &tempStat);
-		if (getSucceed)
-			SetStat(EStats::REPAIR_PERCENT, tempStat + repair);
-	}
+	AddToStat(EStats::REPAIR_PERCENT, repair);
 }
 
 int CSteamAchievements::GetCommELO()
@@ -459,7 +504,13 @@ static DWORD WINAPI UpdateLeaderboardThread(LPVOID pThreadParameter)
 		debugf("UpdateLeaderboardThread failed to send request: %s\n", url);
 	}
 #endif
-	SteamGameServer_ReleaseCurrentThreadMemory();
+
+	// Only while Steam is up (see LogonThread): the server may be shutting down by the time the request finishes.
+	{
+		SteamDispatcher::CSteamCallScope steamCall;
+		if (steamCall.Entered())
+			SteamGameServer_ReleaseCurrentThreadMemory();
+	}
 
 	return 0;
 }

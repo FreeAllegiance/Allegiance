@@ -18,6 +18,10 @@ public:
 	// Starts the moderator and developer group requests for this player, so later checks are answered from cache.
 	static void PrefetchStaffStatus(CSteamID steamID);
 
+	// Never waits. Returns false if Steam's answer for either group isn't cached yet (and asks for it): the caller
+	// can't tell a moderator from a normal player then. An invalid Steam ID is known not to be staff.
+	static bool TryGetStaffStatus(CSteamID steamID, bool &isStaff);
+
 	static bool IsMemberOfModeratorsGroup(CSteamID steamID, DWORD maxWaitMs = 0);
 	static bool IsMemberOfDevelopersGroup(CSteamID steamID, DWORD maxWaitMs = 0);
 };
