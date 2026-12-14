@@ -169,6 +169,7 @@ CLobbyApp::CLobbyApp(ILobbyAppSite * plas) :
 
   // Imago 9/14 // BT - STEAM
   m_logonCS = new CRITICAL_SECTION;
+  InitializeCriticalSection(m_logonCS);
 
 #ifdef USECLUB
   m_strSQLConfig.Empty();
@@ -280,6 +281,11 @@ CLobbyApp::CLobbyApp(ILobbyAppSite * plas) :
 CLobbyApp::~CLobbyApp()
 {
   m_plas->LogEvent(EVENTLOG_INFORMATION_TYPE, LE_ShuttingDown);
+
+  // First, before anything they use goes away: the logon threads call Steam and use the logon critical section
+  // and this app.
+  StopLogonThreads();
+
 // KG guard with USEAUTH for consistency 
 #ifdef USEAUTH
   m_pzas = NULL;
@@ -295,8 +301,49 @@ CLobbyApp::~CLobbyApp()
   }
 
   // BT - STEAM 
+  CSteamValidation::StopListening();
   SteamGameServer_Shutdown();
 
+  DeleteCriticalSection(m_logonCS);
+  delete m_logonCS;
+  m_logonCS = NULL;
+}
+
+void CLobbyApp::AddLogonThread(HANDLE hThread)
+{
+  // Forget the threads that have already finished, so the list only holds logons still in progress.
+  for (std::vector<HANDLE>::iterator it = m_vLogonThreads.begin(); it != m_vLogonThreads.end();)
+  {
+    if (WaitForSingleObject(*it, 0) == WAIT_OBJECT_0)
+    {
+      CloseHandle(*it);
+      it = m_vLogonThreads.erase(it);
+    }
+    else
+      ++it;
+  }
+
+  m_vLogonThreads.push_back(hThread);
+}
+
+void CLobbyApp::StopLogonThreads()
+{
+  // Logon threads still queued for the logon critical section give up without calling Steam, and the one
+  // waiting for Steam's reply stops waiting, so this does not take long.
+  CSteamValidation::RequestStop();
+
+  for (size_t i = 0; i < m_vLogonThreads.size(); i++)
+  {
+    WaitForSingleObject(m_vLogonThreads[i], INFINITE);
+    CloseHandle(m_vLogonThreads[i]);
+  }
+  m_vLogonThreads.clear();
+
+  // Each logon thread posted its query back to this thread, which no longer pumps messages; nobody is
+  // waiting for the replies, so free them instead of answering.
+  MSG msg;
+  while (PeekMessage(&msg, NULL, wm_sql_querydone, wm_sql_querydone, PM_REMOVE))
+    delete (CSQLQuery *) msg.lParam;
 }
 
 
@@ -531,6 +578,9 @@ int CLobbyApp::Run()
   }
 
   SteamGameServer()->LogOnAnonymous();
+
+  // Created here, on the thread that pumps Steam in ProcessMsgPump, so validation replies run on this thread.
+  CSteamValidation::StartListening();
   // End Steam
 
 

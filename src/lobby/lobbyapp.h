@@ -134,6 +134,10 @@ public:
 	  return m_logonCS;
   }
 
+  // Main thread only. Logon threads are kept so shutdown can wait for them: they use Steam, the logon
+  // critical section and this app.
+  void AddLogonThread(HANDLE hThread);
+
   bool EnforceCDKey()
   {
     return m_fFreeLobby && m_fCheckCDKey;
@@ -304,6 +308,8 @@ private:
 
   //imago 9/16
   CRITICAL_SECTION  *m_logonCS;
+  std::vector<HANDLE> m_vLogonThreads; // main thread only
+  void              StopLogonThreads();
 
 #ifdef USECLUB
   // SQL Stuff

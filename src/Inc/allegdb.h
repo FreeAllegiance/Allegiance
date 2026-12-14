@@ -62,6 +62,8 @@ public:
     m_cNotifyThreads(0),
     m_hKillSQLEvent(0),
     m_pthdQueue(NULL),
+    m_pargSilentThreads(NULL),
+    m_pargNotifyThreads(NULL),
     m_hQueryNotify(NULL),
     m_hQuerySilent(NULL),
     m_nThreadIDNotify(0),
@@ -276,7 +278,50 @@ public:
       query and getting data. A completion message is posted to the main
       thread to synchronize access to database results.
  */
-class CSQLThread 
+// Starts a SQL thread that the caller owns. A TCThread normally deletes itself
+// (and closes its handle) when its thread proc returns. Turning that off while
+// the thread is still suspended keeps the TCThread and its handle valid until
+// JoinOwnedSQLThread waits for the thread and deletes it, so shutdown can always
+// join the thread, however and whenever it exited.
+inline TCThread * StartOwnedSQLThread(TC_THREADPROC pfnThreadProc, void * pvParam)
+{
+  TCThread * pThread = TCThread::BeginMsgThread(pfnThreadProc, pvParam, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
+  if (pThread)
+  {
+    pThread->m_bAutoDelete = false;
+    pThread->ResumeThread();
+  }
+  return pThread;
+}
+
+// How long shutdown waits for the SQL worker threads (in all, see ~CSQLCore). A worker only checks the
+// kill event between OLE DB calls, so one blocked inside OLE DB (the SQL server stopped
+// answering) may never exit; shutdown must not hang on it.
+const DWORD c_msSQLThreadJoinTimeout = 5000;
+
+// Waits for a thread from StartOwnedSQLThread to exit, then frees it. The
+// thread must already have been told to exit (CSQLCore's kill event).
+// Returns true if the thread has exited (or there was none). If it doesn't exit
+// in time it returns false and leaves pThread as it is: the thread is still
+// running, so the caller must not free anything it uses (see ~CSQLCore).
+inline bool JoinOwnedSQLThread(TCThread *& pThread, DWORD msTimeout = c_msSQLThreadJoinTimeout)
+{
+  if (!pThread)
+    return true;
+
+  if (WaitForSingleObject(pThread->m_hThread, msTimeout) != WAIT_OBJECT_0)
+  {
+    debugf("SQL thread %u did not exit within %u ms (stuck in a query?); abandoning it.\n",
+           pThread->m_nThreadID, msTimeout);
+    return false;
+  }
+
+  delete pThread;
+  pThread = NULL;
+  return true;
+}
+
+class CSQLThread
 {
 public:
   CSQLThread(HANDLE hEventDie, bool fNotify, CSQLCore * psql) :
@@ -284,9 +329,55 @@ public:
     m_fNotify(fNotify),
     m_psql(psql)
   {
-    m_pThread = TCThread::BeginMsgThread(SQLThreadProc, this, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
-    // TODO: if that fails?
-    m_pThread->ResumeThread();
+    InitializeSRWLock(&m_srwCore);
+    m_pThread = StartOwnedSQLThread(SQLThreadProc, this);
+  }
+
+  // The core gate. The thread holds it (shared) whenever it uses anything it doesn't own: CSQLCore, the
+  // posted query, or the app through DataReady and the error callbacks. It lets go only around the calls
+  // that can block inside OLE DB (Open, OnPrepare, OnExecute), which use only this object's session and
+  // cached queries. If ~CSQLCore gives up waiting for the thread, it takes the gate exclusively, which waits
+  // out any short use in progress. From then on EnterCore fails, so the thread stops without touching
+  // anything that is being freed.
+  //
+  // EnterCore returns false once the kill event is set; the caller must then stop at once, without
+  // touching CSQLCore, and without calling LeaveCore.
+  bool EnterCore()
+  {
+    AcquireSRWLockShared(&m_srwCore);
+    if (WaitForSingleObject(m_hEventDie, 0) == WAIT_OBJECT_0)
+    {
+      ReleaseSRWLockShared(&m_srwCore);
+      return false;
+    }
+    return true;
+  }
+
+  void LeaveCore()
+  {
+    ReleaseSRWLockShared(&m_srwCore);
+  }
+
+  // ~CSQLCore, for a thread it abandons (the kill event is already set): waits until the thread is not
+  // using CSQLCore. It never will again, since EnterCore now fails.
+  void WaitUntilOutOfCore()
+  {
+    AcquireSRWLockExclusive(&m_srwCore);
+    ReleaseSRWLockExclusive(&m_srwCore);
+  }
+
+  // Waits (bounded) for the thread to exit. False means it is still running and
+  // still uses this object, so the caller must not delete it.
+  bool Join(DWORD msTimeout = c_msSQLThreadJoinTimeout)
+  {
+    return JoinOwnedSQLThread(m_pThread, msTimeout);
+  }
+
+  // Joins the thread before this object (which the thread uses) goes away.
+  // ~CSQLCore calls Join first and only deletes threads that have exited.
+  ~CSQLThread()
+  {
+    JoinOwnedSQLThread(m_pThread);
   }
 
   CSQLCore * GetSQLCore()
@@ -294,18 +385,30 @@ public:
     return m_psql;
   }
 
-  HRESULT ServiceQuery(CSQLQuery * pquery);
+  // Called holding the core gate; returns without it. False means we're shutting down: the thread
+  // must exit (the query is dropped, since there is nothing left to deliver it to).
+  bool ServiceQuery(CSQLQuery * pquery);
 
   bool GetNotify()
   {
     return m_fNotify;
   }
 
+  // Called without the core gate.
   HRESULT Open()
   {
-    HRESULT hr = m_session.Open(m_psql->GetDataSource());
+    if (!EnterCore())
+      return E_ABORT;
+    CDataSource dataSource = m_psql->GetDataSource(); // our own reference, so the blocking Open doesn't use CSQLCore
+    LeaveCore();
+
+    HRESULT hr = m_session.Open(dataSource);
+
+    if (!EnterCore())
+      return E_ABORT;
     if (FAILED(hr))
       m_psql->DumpErrorInfo(m_session.m_spOpenRowset, IID_IOpenRowset, NULL);
+    LeaveCore();
 
     return hr;
   }
@@ -317,11 +420,12 @@ public:
 
   DWORD GetThreadID()
   {
-    return m_pThread->m_nThreadID;
+    return m_pThread ? m_pThread->m_nThreadID : 0;
   }
 
 private:
-  TCThread *  m_pThread;
+  TCThread *  m_pThread; // owned; see StartOwnedSQLThread
+  SRWLOCK     m_srwCore; // the core gate; see EnterCore
   HANDLE      m_hEventDie;
   CSession    m_session;
   bool        m_fNotify; // whether this thread services queries that require notification
@@ -342,9 +446,21 @@ public:
     m_hEventDie(hEventDie),
     m_psql(psql)
   {
-    m_pThread = TCThread::BeginMsgThread(SQLQueueProc, this, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED);
-    // TODO: if that fails?
-    m_pThread->ResumeThread();
+    m_pThread = StartOwnedSQLThread(SQLQueueProc, this);
+  }
+
+  // Waits for the thread to exit. False means it is still running and still uses
+  // this object, so the caller must not delete it. ~CSQLCore waits without a
+  // limit: this thread never calls into OLE DB, so it always sees the kill event.
+  bool Join(DWORD msTimeout = c_msSQLThreadJoinTimeout)
+  {
+    return JoinOwnedSQLThread(m_pThread, msTimeout);
+  }
+
+  // Joins the thread before this object (which the thread uses) goes away.
+  ~CSQLQueueThread()
+  {
+    JoinOwnedSQLThread(m_pThread);
   }
 
   void AddQuery(CSQLQuery * pquery)
@@ -365,11 +481,11 @@ public:
 
   DWORD GetThreadID()
   {
-    return m_pThread->m_nThreadID;
+    return m_pThread ? m_pThread->m_nThreadID : 0;
   }
 
 private:
-  TCThread *  m_pThread;
+  TCThread *  m_pThread; // owned; see StartOwnedSQLThread
   HANDLE      m_hEventDie;
   CSQLCore *  m_psql;
 };

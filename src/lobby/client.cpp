@@ -224,9 +224,12 @@ DWORD WINAPI LogonThread(LPVOID param) {
 	int iID = 0;
 	EnterCriticalSection(g_pLobbyApp->GetLogonCS());
 
-	CSteamValidation steamValidation(_Module.dwThreadID, iID, pQuery, pqd);
-	steamValidation.BeginSteamAuthentication();
+	{
+		CSteamValidation steamValidation(_Module.dwThreadID, iID, pQuery, pqd);
+		steamValidation.BeginSteamAuthentication();
+	}
 
+	SteamGameServer_ReleaseCurrentThreadMemory(); // free Steam's per-thread data for this logon thread
 	return 0;
 }
 
@@ -235,7 +238,7 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
   CFLClient * pClient = CFLClient::FromConnection(cnxnFrom);
   assert(pClient);
 
-  debugf("Client: %s from <%s> at time %u\n", g_rgszMsgNames[pfm->fmid], cnxnFrom.GetName(), Time::Now());
+  debugf("Client: %s from <%s> at time %u\n", SafeMsgName(pfm->fmid), cnxnFrom.GetName(), Time::Now());
   
   switch (pfm->fmid)
   {
@@ -244,30 +247,61 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 	// Imago was here 6/26/08 7/5/08
     case FM_C_LOGON_LOBBY:
     {
+      CASTPFM(pfmLogon, C, LOGON_LOBBY, pfm);
+
+      // The ASGS ticket is copied as a C string into CQLobbyLogonData::szCDKey, so it must
+      // lie inside the message and end within that buffer. Check before allocating anything.
+      if (!FM_VAR_STRING_OK(pfmLogon, ASGS_Ticket, sizeof(((CQLobbyLogonData *)0)->szCDKey)))
+      {
+        debugf("Bad ASGS ticket in logon from <%s>; ib=%u cb=%u cbmsg=%u\n", cnxnFrom.GetName(),
+               pfmLogon->ibASGS_Ticket, pfmLogon->cbASGS_Ticket, pfmLogon->cbmsg);
+        pthis->DeleteConnection(cnxnFrom);
+        break;
+      }
+
+      // The receive loop accepts a LOGON_LOBBY that ends at dwTime (older or NO_STEAM clients),
+      // so later fields are only read when the whole struct is present.
+      bool fFullLogon = pfmLogon->cbmsg >= sizeof(FMD_C_LOGON_LOBBY);
+
 	  CQLobbyLogon * pquery = new CQLobbyLogon(GotLogonInfo);
       CQLobbyLogonData * pqd = pquery->GetData();
-    
+
       Strcpy(pqd->szCharacterName, cnxnFrom.GetName());
-      pqd->characterID = 0; // Imago get Pook to have ASGS give us these? 
+      pqd->characterID = 0; // Imago get Pook to have ASGS give us these?
 	  pqd->dwConnectionID = cnxnFrom.GetID();
 
-      CASTPFM(pfmLogon, C, LOGON_LOBBY, pfm);
       bool fValid = true; // whether we have a valid logon, changed default (FREE Allegiance) -Imago
       bool fRetry = false;
       char * szReason = NULL; // when fValid==false
-	  
+
 	  // Imago make the SQL stuff we're using for asgs happy
 	  pqd->dTime = pfmLogon->dwTime - Time::Now().clock();
 	  const char * strCDKey = (const char*) FM_VAR_REF(pfmLogon, ASGS_Ticket); //ASGS_Ticket, CDKey, whatever
-	  Strcpy(pqd->szCDKey,strCDKey);
+	  Strcpy(pqd->szCDKey, strCDKey ? strCDKey : "");
 	  pqd->fValid = fValid;
 	  pqd->fRetry = fRetry;
 
 	  // BT - STEAM
 	  ZeroMemory(&pqd->steamAuthTicket, sizeof(pqd->steamAuthTicket));
-	  memcpy(pqd->steamAuthTicket, pfmLogon->steamAuthTicket, pfmLogon->steamAuthTicketLength);
-	  pqd->steamAuthTicketLength = pfmLogon->steamAuthTicketLength;
-	  pqd->steamID = pfmLogon->steamID;
+	  pqd->steamAuthTicketLength = 0;
+	  pqd->steamID = 0;
+	  // bounds-guard: a hostile/garbage client could send steamAuthTicketLength > sizeof(steamAuthTicket),
+	  // overflowing the fixed 1024-byte destination buffer. Only copy when it fits; otherwise treat the ticket as empty.
+	  if (!fFullLogon)
+	  {
+		  // Short (old or NO_STEAM) logon: no steam fields. It gets auto-updated or refused below.
+	  }
+	  else if (pfmLogon->steamAuthTicketLength <= sizeof(pqd->steamAuthTicket))
+	  {
+		  memcpy(pqd->steamAuthTicket, pfmLogon->steamAuthTicket, pfmLogon->steamAuthTicketLength);
+		  pqd->steamAuthTicketLength = pfmLogon->steamAuthTicketLength;
+	  }
+	  else
+	  {
+		  pqd->steamAuthTicketLength = 0;
+	  }
+	  if (fFullLogon)
+		  pqd->steamID = pfmLogon->steamID;
 
       if (g_pAutoUpdate && pfmLogon->crcFileList != g_pAutoUpdate->GetFileListCRC())
       {
@@ -284,10 +318,13 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
         // This is sort of a wacky case. It's the only case that's neither valid nor invalid.
         // That is, we neither send a logon ack, nor a logon nack, so we kind of have to munge things
         pthis->SendMessages(&cnxnFrom, FM_GUARANTEED, FM_FLUSH);
+        delete pquery; // never posted, so nobody else will free it
         break; //client is out to autoupdate
       }
 	  
-	  if(pfmLogon->verLobby != LOBBYVER) {
+	  // A short logon at the current version came from a client built without the steam
+	  // fields (e.g. NO_STEAM); it can't log on here any more than an old version can.
+	  if(pfmLogon->verLobby != LOBBYVER || !fFullLogon) {
 		  fValid = false;
 		  szReason = "Your game's version did not get auto-updated properly.  Please try again later.";
 		  pqd->szReason = new char[lstrlen(szReason) + 1];
@@ -303,8 +340,9 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 			g_pLobbyApp->GetFMClients().SendMessages(&cnxnFrom, FM_GUARANTEED, FM_FLUSH);          
 
 			//Xynth 9/15/10 Close the connection, don't rely on client to disconnect
-			pthis->DeleteConnection(cnxnFrom);  
+			pthis->DeleteConnection(cnxnFrom);
 
+			delete pquery; // never posted; its data frees szReason
 			break;
       }
 
@@ -320,8 +358,26 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 
 		  // BT - STEAM
 		  debugf("Creating logon thread.\n");
+		  // The app keeps the thread so shutdown can wait for it. No new logon threads once shutdown has begun.
 		  DWORD dum;
-		  CreateThread(NULL, 0, LogonThread, (void*)pquery, 0, &dum);
+		  HANDLE hThread = NULL;
+		  if (CSteamValidation::IsStopping() == false)
+			  hThread = CreateThread(NULL, 0, LogonThread, (void*)pquery, 0, &dum);
+
+		  if (hThread != NULL)
+			  g_pLobbyApp->AddLogonThread(hThread);
+		  else
+		  {
+			  // No thread will answer this logon or free the query, so do both here.
+			  char * szNack = "The lobby could not process your logon. Please try again later.";
+			  BEGIN_PFM_CREATE(*pthis, pfmLogonNack, L, LOGON_NACK)
+				FM_VAR_PARM(szNack, CB_ZTS)
+			  END_PFM_CREATE
+			  pfmLogonNack->fRetry = false;
+			  pthis->SendMessages(&cnxnFrom, FM_GUARANTEED, FM_FLUSH);
+			  pthis->DeleteConnection(cnxnFrom);
+			  delete pquery;
+		  }
 
       } else {
           BEGIN_PFM_CREATE(*pthis, pfmLogonAck, L, LOGON_ACK)
@@ -329,6 +385,7 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
           pfmLogonAck->dwTimeOffset = pfmLogon->dwTime - Time::Now().clock();
           QueueMissions(pthis);
           g_pLobbyApp->GetFMClients().SendMessages(&cnxnFrom, FM_GUARANTEED, FM_FLUSH);
+          delete pquery; // only the logon thread path uses it
       }
     }
     break;
@@ -585,7 +642,11 @@ void LobbyClientSite::OnBadCRC(FedMessaging * pthis, CFMConnection & cnxn, BYTE 
   char buf[256];
   // We don't KNOW it's a logon, but let's assume it is (it's ok if it's not)
   FMD_C_LOGON_LOBBY * pfmLogon = (FMD_C_LOGON_LOBBY *) pMsg;
-  if (pfmLogon->fmid == FM_C_LOGON_LOBBY && 
+  // Check the size first: packets too small for a CRC (1-3 bytes) also end up here.
+  // The logon handler trusts cbmsg when it reads the variable-length fields, so it must fit in what we received.
+  if (cbMsg >= sizeof(FMD_C_LOGON_LOBBY) &&
+    pfmLogon->fmid == FM_C_LOGON_LOBBY &&
+    pfmLogon->cbmsg >= sizeof(FMD_C_LOGON_LOBBY) && pfmLogon->cbmsg <= cbMsg &&
     cbMsg == sizeof(FMD_C_LOGON_LOBBY) + pfmLogon->cbZoneTicket) // we'll accept it, just so that we can auto-update
   {
     // there can never be a piggy-backed message w/ FM_C_LOGON_LOBBY

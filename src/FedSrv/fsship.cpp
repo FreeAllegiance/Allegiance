@@ -601,7 +601,8 @@ void CFSShip::CaptureStation(IstationIGC * pstation)
 	  if (IsPlayer())
 	  {
 		  CSteamAchievements *pSteamAchievements = GetPlayer()->GetSteamAchievements();
-		  pSteamAchievements->AwardBaseKillOrCapture(false); //Award Base Capture Achievement
+		  if (pSteamAchievements != NULL)
+			  pSteamAchievements->AwardBaseKillOrCapture(false); //Award Base Capture Achievement
 	  }
 
       for (ShipLinkIGC* psl = GetIGCShip()->GetChildShips()->first();
@@ -960,6 +961,11 @@ CFSPlayer::CFSPlayer(CFMConnection * pcnxn, int characterID, const char * szCDKe
   m_pSteamAchievements(steamID) // BT - STEAM
 {
 	m_pSteamAchievements.InitiateStatsRequest();
+
+	// Ask Steam now, so moderator checks later (team / game changes) are answered from cache
+	// instead of making the receive thread wait for Steam. Only for a Steam ID that Steam authenticated.
+	if (g.bUseSteamAuthentication == true)
+		CSteamUserGroupStatus::PrefetchStaffStatus(steamID);
 
   m_pcnxn->SetPrivateData((DWORD) this); // set up two-way link between connection and this
   m_dwStartTime = m_timeUpdate = g.timeNow;

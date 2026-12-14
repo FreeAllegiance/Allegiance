@@ -90,7 +90,12 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
       CASTPFM(pfmLogon, S, LOGON_LOBBY, pfm);
 	  pfmLogon->cbvStaticCoreInfo;
 	  char szRemote[64];
-      if (pfmLogon->verLobby == LOBBYVER_LS)
+
+	  // The receive loop accepts a LOGON_LOBBY that ends at verLobby (servers of another version),
+	  // so later fields are only read when the whole struct is present.
+	  bool fFullLogon = pfmLogon->cbmsg >= sizeof(FMD_S_LOGON_LOBBY);
+
+      if (pfmLogon->verLobby == LOBBYVER_LS && fFullLogon)
       {
         if(pfmLogon->dwPort != 0)						// A port of 0 means the server couldn't find out its listening port
           pServer->SetServerPort(pfmLogon->dwPort);
@@ -140,7 +145,7 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 	  
       if (pfmLogon->verLobby > LOBBYVER_LS)
         szReason = "The Public Lobby server that you connected to is older than your version.  The Zone needs to update their lobby server.  Please try again later.";
-      if (pfmLogon->verLobby < LOBBYVER_LS) // mmf took out the else and made this an explicit if for above szReason
+      if (pfmLogon->verLobby < LOBBYVER_LS || (pfmLogon->verLobby == LOBBYVER_LS && !fFullLogon)) // mmf took out the else and made this an explicit if for above szReason
         szReason = "Your server's version did not get auto-updated properly.  Please try again later.";
 
       BEGIN_PFM_CREATE(*pthis, pfmNewMissionAck, L, LOGON_SERVER_NACK)
@@ -331,7 +336,7 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 		pfmPlayerRankResponse->commandSigma = commandSigma;
 		pfmPlayerRankResponse->commandMu = commandMu;
 		
-		debugf("Client: %s from <%s> at time %u. Rank: %ld\n", g_rgszMsgNames[pfm->fmid], cnxnFrom.GetName(), Time::Now(), pfmPlayerRankResponse->rank);
+		debugf("Client: %s from <%s> at time %u. Rank: %ld\n", SafeMsgName(pfm->fmid), cnxnFrom.GetName(), Time::Now(), pfmPlayerRankResponse->rank);
 
 		pthis->SendMessages(&cnxnFrom, FM_GUARANTEED, FM_FLUSH);
 
@@ -442,7 +447,13 @@ int LobbyServerSite::OnMessageBox(FedMessaging * pthis, const char * strText, co
 #ifndef NO_MSG_CRC
 void LobbyServerSite::OnBadCRC(FedMessaging * pthis, CFMConnection & cnxn, BYTE * pMsg, DWORD cbMsg)
 {
-  assert(0); // we should never get a bad crc from one of our own servers.
+  // Our own servers shouldn't send a bad packet, but anyone can run a server (possibly of another version, whose
+  // messages may not fit ours). The receive loop has stopped reading this packet, so drop the server: it can log on again.
+  FEDMESSAGE * pfm = (FEDMESSAGE *) pMsg;
+  debugf("Corrupt or unexpected message from server %s(%d): cbmsg=%d, fmid=%d, total packet size=%d. Dropping it.\n",
+         cnxn.GetName(), cnxn.GetID(),
+         cbMsg >= 2 ? pfm->cbmsg : 0, cbMsg >= 4 ? pfm->fmid : 0, cbMsg);
+  pthis->DeleteConnection(cnxn);
 }
 #endif
 

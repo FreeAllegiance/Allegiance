@@ -1,76 +1,85 @@
 #include "pch.h"
 
+// The MSAlleg Steam Group ID. // TODO - Move this into the config file.
+static const uint64 c_moderatorsGroupID = 103582791460031578ull;
 
-CSteamUserGroupStatus::CSteamUserGroupStatus(CSteamID userID, CSteamID groupID)
-{
-	m_groupID = groupID;
-	m_userID = userID;
-}
+// The MSAllegDev Steam Group ID. // TODO - Move this into the config file.
+static const uint64 c_developersGroupID = 103582791460166537ull;
 
-// Returns true if the user is a member of the group.
-void CSteamUserGroupStatus::GetUserGroupStatus(bool &isMember, bool &isOfficer)
+// Returns true if the user is a member of the group. If the answer is not cached yet, a request is sent and this
+// waits up to maxWaitMs for it (pumping Steam only if this is the receive thread); otherwise it answers false.
+bool CSteamUserGroupStatus::IsMemberOfGroup(CSteamID userID, CSteamID groupID, DWORD maxWaitMs)
 {
-	if (SteamGameServer()->RequestUserGroupStatus(m_userID, m_groupID) == true)
+	bool isMember = false;
+	bool isOfficer = false;
+
+	if (userID.IsValid() == false)
+		return false;
+
+	if (SteamDispatcher::TryGetGroupStatus(userID, groupID, isMember, isOfficer) == true)
+		return isMember;
+
+	// No request on its way means no reply is coming: don't wait for one.
+	if (SteamDispatcher::RequestGroupStatus(userID, groupID) == false)
+		return false;
+
+	DWORD dwStart = GetTickCount();
+	while (GetTickCount() - dwStart < maxWaitMs && SteamDispatcher::IsShuttingDown() == false)
 	{
-		// A spin lock here isn't the greatest way to pull this off. If it causes issues, this could move to a thread.
-		for (int i = 0; i < 200 && m_requestComplete == false; i++)
-		{
-			SteamGameServer_RunCallbacks();
-			Sleep(50);
-		}
+		SteamDispatcher::WaitStep(50);
+
+		// Checked before the cache, so a reply that lands in between is still seen below.
+		bool pending = SteamDispatcher::IsGroupStatusPending(userID, groupID);
+
+		if (SteamDispatcher::TryGetGroupStatus(userID, groupID, isMember, isOfficer) == true)
+			return isMember;
+
+		if (pending == false)
+			break;
 	}
 
-	isMember = m_isMember;
-	isOfficer = m_isOfficer;
+	return false;
 }
 
-void CSteamUserGroupStatus::OnUserGroupStatus(GSClientGroupStatus_t *clientGroupStatus)
+void CSteamUserGroupStatus::PrefetchStaffStatus(CSteamID steamID)
 {
-	// Must make sure the message is for us.
-	if (m_groupID == clientGroupStatus->m_SteamIDGroup && m_userID == clientGroupStatus->m_SteamIDUser)
+	if (steamID.IsValid() == false)
+		return;
+
+	SteamDispatcher::RequestGroupStatus(steamID, CSteamID(c_moderatorsGroupID));
+	SteamDispatcher::RequestGroupStatus(steamID, CSteamID(c_developersGroupID));
+}
+
+bool CSteamUserGroupStatus::TryGetStaffStatus(CSteamID steamID, bool &isStaff)
+{
+	isStaff = false;
+	if (steamID.IsValid() == false)
+		return true;
+
+	bool isModerator = false, isDeveloper = false, isOfficer = false;
+	bool knowModerator = SteamDispatcher::TryGetGroupStatus(steamID, CSteamID(c_moderatorsGroupID), isModerator, isOfficer);
+	bool knowDeveloper = SteamDispatcher::TryGetGroupStatus(steamID, CSteamID(c_developersGroupID), isDeveloper, isOfficer);
+
+	// Either one being a member is enough to know.
+	if ((knowModerator && isModerator) || (knowDeveloper && isDeveloper))
 	{
-		m_isMember = clientGroupStatus->m_bMember;
-		m_isOfficer = clientGroupStatus->m_bOfficer;
-		m_requestComplete = true;
+		isStaff = true;
+		return true;
 	}
+
+	if (knowModerator && knowDeveloper)
+		return true;
+
+	PrefetchStaffStatus(steamID);
+	return false;
 }
 
-
-bool CSteamUserGroupStatus::IsMemberOfModeratorsGroup(const char *strSteamID)
+bool CSteamUserGroupStatus::IsMemberOfModeratorsGroup(CSteamID steamID, DWORD maxWaitMs)
 {
-	uint64 steamUID = strtoull(strSteamID, NULL, 0);
-	CSteamID steamID(steamUID);
-
-	// The MSAlleg Steam Group ID. // TODO - Move this into the config file.
-	CSteamID groupID((uint64)103582791460031578);
-
-	CSteamUserGroupStatus userGroupStatus(steamID, groupID);
-	bool isMember;
-	bool isOfficer;
-	userGroupStatus.GetUserGroupStatus(isMember, isOfficer);
-
-	return isMember;
+	return IsMemberOfGroup(steamID, CSteamID(c_moderatorsGroupID), maxWaitMs);
 }
 
-bool CSteamUserGroupStatus::IsMemberOfDevelopersGroup(const char *strSteamID)
+bool CSteamUserGroupStatus::IsMemberOfDevelopersGroup(CSteamID steamID, DWORD maxWaitMs)
 {
-	uint64 steamUID = strtoull(strSteamID, NULL, 0);
-	CSteamID steamID(steamUID);
-
-	return IsMemberOfDevelopersGroup(steamID);
+	return IsMemberOfGroup(steamID, CSteamID(c_developersGroupID), maxWaitMs);
 }
-
-bool CSteamUserGroupStatus::IsMemberOfDevelopersGroup(CSteamID steamID)
-{
-	// The MSAllegDev Steam Group ID. // TODO - Move this into the config file.
-	CSteamID groupID((uint64)103582791460166537);
-
-	CSteamUserGroupStatus userGroupStatus(steamID, groupID);
-	bool isMember;
-	bool isOfficer;
-	userGroupStatus.GetUserGroupStatus(isMember, isOfficer);
-
-	return isMember;
-}
-
-
