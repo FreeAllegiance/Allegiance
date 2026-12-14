@@ -963,8 +963,9 @@ CFSPlayer::CFSPlayer(CFMConnection * pcnxn, int characterID, const char * szCDKe
 	m_pSteamAchievements.InitiateStatsRequest();
 
 	// Ask Steam now, so moderator checks later (team / game changes) are answered from cache
-	// instead of making the receive thread wait for Steam.
-	CSteamUserGroupStatus::PrefetchStaffStatus(szCDKey);
+	// instead of making the receive thread wait for Steam. Only for a Steam ID that Steam authenticated.
+	if (g.bUseSteamAuthentication == true)
+		CSteamUserGroupStatus::PrefetchStaffStatus(steamID);
 
   m_pcnxn->SetPrivateData((DWORD) this); // set up two-way link between connection and this
   m_dwStartTime = m_timeUpdate = g.timeNow;

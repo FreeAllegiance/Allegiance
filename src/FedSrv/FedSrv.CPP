@@ -4779,8 +4779,25 @@ static DWORD WINAPI LogonThread(LPVOID threadData)
 	// When it completes, it calls PostThreadMessage to complete the login.
 
 	delete steamValidation;
-	SteamGameServer_ReleaseCurrentThreadMemory(); 
+	SteamGameServer_ReleaseCurrentThreadMemory();
 	return 0;
+}
+
+// The Steam ID to check staff (moderator / developer) rights against. Only one that Steam authenticated counts: the
+// CD key, and a Steam ID that was never authenticated, are whatever the client sent.
+static CSteamID GetStaffSteamID(CFSPlayer * pfsPlayer)
+{
+	if (g.bUseSteamAuthentication == false)
+		return CSteamID();
+
+	return CSteamID(pfsPlayer->GetConnection()->GetSteamID());
+}
+
+static bool IsStaff(CFSPlayer * pfsPlayer)
+{
+	CSteamID steamID = GetStaffSteamID(pfsPlayer);
+	return CSteamUserGroupStatus::IsMemberOfModeratorsGroup(steamID)
+		|| CSteamUserGroupStatus::IsMemberOfDevelopersGroup(steamID);
 }
 
 
@@ -5921,6 +5938,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         pqd->fValid = fValid;
         pqd->dwConnectionID = cnxnFrom.GetID();
         pqd->fDrmFailed = false;
+        pqd->steamID = 0; // set below only from a Steam logon; bypass logons have none
 
 		// BT - STEAM
 		if (g.bEnforceSteamDRM == true && strcmp(pqd->szCDKey, g.szBotAuthenticationGuid) != 0)
@@ -6814,7 +6832,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         break;
 
 	  // BT - STEAM - Enable moderators to ban players by context menu.
-	  bool isModerator = CSteamUserGroupStatus::IsMemberOfModeratorsGroup(pfsPlayer->GetCDKey()) || CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pfsPlayer->GetCDKey());
+	  bool isModerator = IsStaff(pfsPlayer);
 
 
       IsideIGC* pside = pfsPlayer->GetSide(); // player's side
@@ -6896,8 +6914,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         break;
 
 	  // BT - STEAM - Enable moderators to ban players by context menu.
-	  bool isModerator = CSteamUserGroupStatus::IsMemberOfModeratorsGroup(pfsPlayer->GetCDKey()) 
-		  || CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pfsPlayer->GetCDKey()) 
+	  bool isModerator = IsStaff(pfsPlayer)
 		  || strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0; // BT - WOPR
 
       IsideIGC* pside = pfsPlayer->GetSide(); // player's side
@@ -6918,8 +6935,13 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 	  if (isModerator == true && pfssAck->IsPlayer())
 	  {
 		  char szMessageParam[1024];
+		  szMessageParam[0] = '\0';
+
+		  // The message comes from the client: it must fit the buffer and be terminated before it is copied.
+		  TrapHackBoot(FM_VAR_STRING_OK(pfmQuitSide, szMessageParam, sizeof(szMessageParam)));
+
 		  if (FM_VAR_REF(pfmQuitSide, szMessageParam))
-			  lstrcpy(szMessageParam, FM_VAR_REF(pfmQuitSide, szMessageParam));
+			  Strcpy(szMessageParam, FM_VAR_REF(pfmQuitSide, szMessageParam));
 
 		  pfsMission->RemovePlayerFromSide(pfspAck, pfmQuitSide->reason, szMessageParam);
 		  break;

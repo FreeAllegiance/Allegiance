@@ -315,9 +315,12 @@ HRESULT FedSrvLobbySite::OnSessionLost(FedMessaging * pthis)
 #ifndef NO_MSG_CRC
 void FedSrvLobbySite::OnBadCRC(FedMessaging * pthis, CFMConnection & cnxn, BYTE * pMsg, DWORD cbMsg)
 {
-  assert(0); // we should never get a bad crc from one of our own servers.
-  // todo: something better for people running their own servers, but sufficient for our servers, 
-  // since they communicate on a back channel
+  // The lobby shouldn't send a bad packet, but it may be another version than this server, whose messages
+  // don't fit ours. Don't assert on it; the receive loop has already stopped reading the packet. The connection
+  // is kept: shutting it down from inside the receive loop would free the message list the loop is walking.
+  FEDMESSAGE * pfm = (FEDMESSAGE *) pMsg;
+  debugf("Corrupt or unexpected message from the lobby: cbmsg=%d, fmid=%d, total packet size=%d. Ignoring it.\n",
+         cbMsg >= 2 ? pfm->cbmsg : 0, cbMsg >= 4 ? pfm->fmid : 0, cbMsg);
 }
 #endif
 

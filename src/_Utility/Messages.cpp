@@ -1079,8 +1079,8 @@ HRESULT FedMessaging::ReceiveMessages()
                 // we'll just call it a bad crc, even though it's not quite the same thing
                 m_pfmSite->OnBadCRC(this, *pcnxnFrom, m_rgbbuffInPacket, m_dwcbPacket);
 #endif
-                // pfm hasn't moved, and not every OnBadCRC deletes the connection (the lobby
-                // ones only assert), so stop here instead of looping on the same message.
+                // pfm hasn't moved, and not every OnBadCRC deletes the connection (the game
+                // server's, for its lobby, only logs), so stop here instead of looping on the same message.
                 break;
               }
             }

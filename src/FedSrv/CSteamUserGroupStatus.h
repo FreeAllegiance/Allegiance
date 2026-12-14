@@ -12,11 +12,12 @@ private:
 	static bool IsMemberOfGroup(CSteamID userID, CSteamID groupID, DWORD maxWaitMs);
 
 public:
+	// All of these take a Steam ID that Steam has authenticated, never one taken from what a client sent
+	// (such as its CD key): the cached answers would let anyone claim another user's group membership.
+
 	// Starts the moderator and developer group requests for this player, so later checks are answered from cache.
-	static void PrefetchStaffStatus(const char *strSteamID);
+	static void PrefetchStaffStatus(CSteamID steamID);
 
-	static bool IsMemberOfModeratorsGroup(const char *strSteamID, DWORD maxWaitMs = 0);
-
-	static bool IsMemberOfDevelopersGroup(const char *strSteamID, DWORD maxWaitMs = 0);
+	static bool IsMemberOfModeratorsGroup(CSteamID steamID, DWORD maxWaitMs = 0);
 	static bool IsMemberOfDevelopersGroup(CSteamID steamID, DWORD maxWaitMs = 0);
 };
