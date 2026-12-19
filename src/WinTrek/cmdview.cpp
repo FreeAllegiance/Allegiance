@@ -376,6 +376,16 @@ void CommandGeo::DrawSelectedPaths(Context* pcontext)
 
     while (pshipLink != NULL) {
         IshipIGC* pship = pshipLink->data();
+
+        // The chat subjects keep a reference to a ship that is gone - a constructor that
+        // has built its station, a drone that has died - until the console resets them.
+        // A terminated ship has no position (its hit test is released), so skip it.
+        if (pship->GetMission() == NULL)
+        {
+            pshipLink = pshipLink->next();
+            continue;
+        }
+
         IsideIGC* pside = pship->GetSide();
 
         bool bAllied = (pside == psideMine) || IsideIGC::AlliedSides(pside, psideMine);
@@ -396,7 +406,7 @@ void CommandGeo::DrawSelectedPaths(Context* pcontext)
             if (!ptarget)
                 ptarget = pship->GetCommandTarget(c_cmdAccepted);
 
-            if (!ptarget)
+            if (!ptarget || (ptarget->GetMission() == NULL))
             {
                 pshipLink = pshipLink->next();
                 continue;
@@ -405,6 +415,12 @@ void CommandGeo::DrawSelectedPaths(Context* pcontext)
             // Determine origin model based on ripcord state
             ImodelIGC* poriginModel = pship->fRipcordActive() ? pship->GetRipcordModel() : pship;
             assert(poriginModel);
+
+            if (poriginModel->GetMission() == NULL)
+            {
+                pshipLink = pshipLink->next();
+                continue;
+            }
 
             // A ripcording ship whose model is the ship itself is the stand-in the client
             // falls back to when it was not told what the ship is ripcording to (an enemy
