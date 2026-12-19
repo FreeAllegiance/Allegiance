@@ -54,18 +54,24 @@ unsigned CALLBACK SQLQueueProc(void * pvSQLQueueThread)
 
 unsigned CALLBACK SQLThreadProc(void * pvsqlThread)
 {
+  // Uses CSQLCore only while holding the core gate (see CSQLThread::EnterCore), so ~CSQLCore can
+  // abandon this thread safely if it is stuck in OLE DB at shutdown.
   CSQLThread * pSqlThread = (CSQLThread *) pvsqlThread;
   CSQLCore * psql = pSqlThread->GetSQLCore();
   HRESULT hr = E_FAIL;
 
+  // These handles stay open while any SQL thread is still running (see ~CSQLCore).
+  HANDLE rgeventHandles[2];
+  if (!pSqlThread->EnterCore())
+    return 0;
+  rgeventHandles[0] = pSqlThread->GetEventDie();
+  rgeventHandles[1] = pSqlThread->GetNotify() ? psql->GetNotifySemaphore() : psql->GetSilentSemaphore();
+  pSqlThread->LeaveCore();
+  DWORD cHandles = sizeof(rgeventHandles) / sizeof(rgeventHandles[0]);
+
   hr = pSqlThread->Open();
   if (FAILED(hr))
     return hr;
-  
-  HANDLE rgeventHandles[2];
-  rgeventHandles[0] = pSqlThread->GetEventDie();
-  rgeventHandles[1] = pSqlThread->GetNotify() ? psql->GetNotifySemaphore() : psql->GetSilentSemaphore();
-  DWORD cHandles = sizeof(rgeventHandles) / sizeof(rgeventHandles[0]);
   DWORD dwWait = WAIT_TIMEOUT;
 
   do
@@ -80,7 +86,10 @@ unsigned CALLBACK SQLThreadProc(void * pvsqlThread)
 
       case WAIT_OBJECT_0 + 1: // spemaphore for the queue we're servicing
         // We may not actually get the query that we were signaled for, but that doesn't matter
-        hr = pSqlThread->ServiceQuery(pSqlThread->GetNotify() ? psql->GetNotifyQuery() : psql->GetSilentQuery());
+        if (!pSqlThread->EnterCore())
+          return 0;
+        if (!pSqlThread->ServiceQuery(pSqlThread->GetNotify() ? psql->GetNotifyQuery() : psql->GetSilentQuery()))
+          return 0; // shutting down
         break;
 
       default:
@@ -141,25 +150,85 @@ HRESULT CSQLCore::Init(LPCOLESTR strSQLConfig, DWORD nThreadIDNotify, DWORD cSil
 }
 
 
+// Milliseconds left of a timeout that started at dwStart (GetTickCount), or 0.
+static DWORD RemainingMs(DWORD dwStart, DWORD msTotal)
+{
+  DWORD msElapsed = GetTickCount() - dwStart;
+  return msElapsed < msTotal ? msTotal - msElapsed : 0;
+}
+
+
 CSQLCore::~CSQLCore()
 {
-  DWORD i = 0;
-  for (i = 0; i < m_cNotifyThreads && m_pargNotifyThreads; i++)
+  // R6: signal ALL sql threads (queue + workers) to exit. m_hKillSQLEvent is a
+  // manual-reset event, so a single SetEvent wakes every waiter and stays
+  // signaled. Each wrapper's destructor then waits for its own thread to exit
+  // before it is freed (see StartOwnedSQLThread / JoinOwnedSQLThread), so a
+  // worker still in ServiceQuery can't touch a deleted CSQLThread or CSession.
+  // ServiceQuery stops retrying once this event is set, so the joins finish.
+  //
+  // A worker blocked inside OLE DB (the SQL server stopped answering) can't see
+  // the event, so the worker joins share one time limit. A worker that doesn't
+  // exit in time is abandoned. We wait until it is not using this object (its
+  // core gate, see CSQLThread::EnterCore). After that it never touches this
+  // object, the app or its query again: when its OLE DB call returns, it sees the
+  // kill event and exits. Its wrapper (which holds the gate and its session) is not
+  // deleted, and the handles it waits on are not closed. The process is shutting
+  // down, so that small leak doesn't matter.
+  if (m_hKillSQLEvent)
+    SetEvent(m_hKillSQLEvent);
+
+  bool fAllExited = true;
+
+  // The queue thread never calls into OLE DB; it only waits for messages or the
+  // kill event, so it always exits and can be waited for without a limit.
+  if (m_pthdQueue)
   {
+    m_pthdQueue->Join(INFINITE);
+    delete m_pthdQueue;
+    m_pthdQueue = NULL;
+  }
+
+  DWORD dwJoinStart = GetTickCount(); // one shared limit, so many stuck threads don't add up
+  DWORD i = 0;
+  for (i = 0; i < m_cNotifyThreads + m_cSilentThreads; i++)
+  {
+    CSQLThread ** ppthd = i < m_cNotifyThreads
+      ? (m_pargNotifyThreads ? &m_pargNotifyThreads[i] : NULL)
+      : (m_pargSilentThreads ? &m_pargSilentThreads[i - m_cNotifyThreads] : NULL);
+    if (!ppthd || !*ppthd)
+      continue;
+
     // TODO: cleanup m_listQuries
-    delete m_pargNotifyThreads[i];
+    if ((*ppthd)->Join(RemainingMs(dwJoinStart, c_msSQLThreadJoinTimeout)))
+      delete *ppthd;
+    else
+    {
+      (*ppthd)->WaitUntilOutOfCore();
+      fAllExited = false;
+    }
+    *ppthd = NULL;
   }
   delete [] m_pargNotifyThreads;
-
-  for (i = 0; i < m_cSilentThreads && m_pargSilentThreads; i++)
-  {
-    // TODO: cleanup m_listQuries
-    delete m_pargSilentThreads[i];
-  }
+  m_pargNotifyThreads = NULL;
   delete [] m_pargSilentThreads;
+  m_pargSilentThreads = NULL;
+
+  if (!fAllExited)
+  {
+    debugf("~CSQLCore: some SQL threads did not exit; leaving their handles open.\n");
+    return;
+  }
 
   CloseHandle(m_hQueryNotify);
   CloseHandle(m_hQuerySilent);
+
+  // All threads that waited on the kill event have now been released; close it.
+  if (m_hKillSQLEvent)
+  {
+    CloseHandle(m_hKillSQLEvent);
+    m_hKillSQLEvent = NULL;
+  }
 }
 
 
@@ -186,8 +255,10 @@ void CSQLCore::PostQuery(CSQLQuery * pquery)
 }
 
 
-HRESULT CSQLThread::ServiceQuery(CSQLQuery * pqueryNew)
+bool CSQLThread::ServiceQuery(CSQLQuery * pqueryNew)
 {
+  // Called holding the core gate. It lets go only around OnPrepare and OnExecute,
+  // which can block in OLE DB and use only this thread's session and cached copy.
   CSQLQuery * pqueryCache = NULL;
   REFGUID guid = pqueryNew->GetGuid();
   HRESULT hrQuery = E_FAIL; // it is important that ONLY results from calls to pqueryCache be assigned here
@@ -209,7 +280,10 @@ HRESULT CSQLThread::ServiceQuery(CSQLQuery * pqueryNew)
     //pqueryCache = pqueryNew;
     pqueryCache = pqueryNew->Copy(NULL);
     m_listQueries.first(pqueryCache);
+    LeaveCore();
     hrQuery = pqueryCache->OnPrepare(m_session);
+    if (!EnterCore())
+      return false;
   }
   else
   {
@@ -221,7 +295,10 @@ HRESULT CSQLThread::ServiceQuery(CSQLQuery * pqueryNew)
   int cRetries = 0;
   while (fRetry)
   {
+    LeaveCore();
     hrQuery = pqueryCache->OnExecute();
+    if (!EnterCore())
+      return false;
     if (SUCCEEDED(hrQuery))
     {
       fRetry = false;
@@ -232,7 +309,15 @@ HRESULT CSQLThread::ServiceQuery(CSQLQuery * pqueryNew)
       if (fRetry)
       {
         debugf("Query deadlocked or timed-out. Retry #%d\n", ++cRetries);
-        Sleep(50 * cRetries);
+        // Back off before retrying, but stop at once if we're shutting down:
+        // ~CSQLCore waits for this thread to exit. The query is dropped then.
+        // It must not go down the failure path below: DumpErrorInfo
+        // deliberately faults on a failure it isn't told to retry.
+        if (WaitForSingleObject(m_hEventDie, 50 * cRetries) == WAIT_OBJECT_0)
+        {
+          LeaveCore();
+          return false;
+        }
       }
     }
   }
@@ -260,7 +345,8 @@ HRESULT CSQLThread::ServiceQuery(CSQLQuery * pqueryNew)
     pqueryNew->DataReady();
   }
 
-  return hrQuery;
+  LeaveCore();
+  return true;
 }
 
 

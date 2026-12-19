@@ -49,6 +49,9 @@ DEFINE_FEDMSG(C, LOGONREQ, 1)   // First message the client sends to the server.
   char		drmHash[50]; // BT - STEAM
 #endif
 END_FEDMSG
+// Older clients and NO_STEAM builds send a shorter LOGONREQ. Accept it up to fedsrvVer
+// so the server can reply "wrong version" instead of dropping it as corrupt.
+FEDMSG_MIN_SIZE_THROUGH(C, LOGONREQ, fedsrvVer)
 
 DEFINE_FEDMSG(S, LOGONACK, 2) // sent when the server recives FM_C_LOGONREQ
   FM_VAR_ITEM(CharName_OR_FailureReason);

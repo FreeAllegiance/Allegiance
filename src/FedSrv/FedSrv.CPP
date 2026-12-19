@@ -4791,8 +4791,39 @@ static DWORD WINAPI LogonThread(LPVOID threadData)
 	// When it completes, it calls PostThreadMessage to complete the login.
 
 	delete steamValidation;
-	SteamGameServer_ReleaseCurrentThreadMemory(); 
+
+	// Free Steam's per-thread data for this thread, unless Steam is shutting down: the scope keeps Steam up until
+	// the call returns, and once shutdown has begun Steam may already be gone.
+	{
+		SteamDispatcher::CSteamCallScope steamCall;
+		if (steamCall.Entered())
+			SteamGameServer_ReleaseCurrentThreadMemory();
+	}
 	return 0;
+}
+
+// The Steam ID to check staff (moderator / developer) rights against. Only one that Steam authenticated counts: the
+// CD key, and a Steam ID that was never authenticated, are whatever the client sent.
+static CSteamID GetStaffSteamID(CFSPlayer * pfsPlayer)
+{
+	if (g.bUseSteamAuthentication == false)
+		return CSteamID();
+
+	return CSteamID(pfsPlayer->GetConnection()->GetSteamID());
+}
+
+// Never waits for Steam (receive thread). Returns false while Steam's answer isn't cached yet (just after joining,
+// or if refreshing it has failed): the player may be a moderator, so their moderator actions must not be treated
+// as a normal player's, which could boot them as a hacker.
+static bool TryGetStaffStatus(CFSPlayer * pfsPlayer, bool &isStaff)
+{
+	return CSteamUserGroupStatus::TryGetStaffStatus(GetStaffSteamID(pfsPlayer), isStaff);
+}
+
+static void SendStaffStatusPending(CFSMission * pfsMission, CFSPlayer * pfsPlayer)
+{
+	pfsMission->GetSite()->SendChat(NULL, CHAT_INDIVIDUAL, pfsPlayer->GetIGCShip()->GetObjectID(), NA,
+		"Your permissions are still being checked with Steam. Please try again in a moment.");
 }
 
 
@@ -5008,14 +5039,14 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       pMission   = pfsMission->GetIGCMission();
   }
 
-  ttPreHandler.Stop("...for message type %s from %s", g_rgszMsgNames[pfm->fmid],
+  ttPreHandler.Stop("...for message type %s from %s", SafeMsgName(pfm->fmid),
                     pfsPlayer ? pfsPlayer->GetName() : "<unknown>");
 
   if (!pfsPlayer && (pfm->fmid != FM_C_LOGONREQ))
   {
     _AGCModule.TriggerEvent(NULL, AllsrvEventID_MsgFromUnknownPlayer, "", -1, -1, -1, 2,
         "DPNID", VT_I4, cnxnFrom.GetID(), // pkk - Returns DPNID (DirectPlay network identifier)
-        "MsgName", VT_LPSTR, g_rgszMsgNames[pfm->fmid]); // pkk - This should return FedSrvMsgID text, but somehow it doesn't
+        "MsgName", VT_LPSTR, SafeMsgName(pfm->fmid)); // pkk - This should return FedSrvMsgID text, but somehow it doesn't
   }
   else
   switch(pfm->fmid)
@@ -5092,6 +5123,17 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
       TrapHackBoot(pfmChat->cbMessage >= 0);
       TrapHackBoot(pfmChat->ibMessage == sizeof(FMD_CS_CHATMESSAGE));
+
+      // R3 #3 / M5 - The Message var-length field is consumed by _strnicmp/_stricmp/
+      // lstrcpy/lstrcmpi as a NUL-terminated C string below. Confirm the field lies
+      // wholly within the received bytes (ibMessage + cbMessage <= cbmsg) AND that its
+      // last in-bounds byte is '\0' before any string op. cbMessage==0 is allowed (no
+      // string; downstream code NULL-checks FM_VAR_REF/pszMsg). ibMessage and cbMessage
+      // are unsigned short (IB/CB); the (int) cast forces signed arithmetic so the sum
+      // cannot wrap, and the cbMessage==0 short-circuit prevents the -1 underflow.
+      TrapHackBoot(pfmChat->ibMessage + (int)pfmChat->cbMessage <= pfmChat->cbmsg);
+      TrapHackBoot(pfmChat->cbMessage == 0 ||
+                   ((char*)pfmChat)[pfmChat->ibMessage + pfmChat->cbMessage - 1] == '\0');
 
 	  // BT - STEAM - Send the message up to the lobby for logging.
 	  ZString targetName;
@@ -5987,8 +6029,6 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
     case FM_C_LOGONREQ:
     {
-      CQLogonStats * pquery = new CQLogonStats(GotLogonDetails);
-      CQLogonStatsData * pqd = pquery->GetData();
       if (NULL != g.pServerCounters)
         g.pServerCounters->cLoginAttempts++;
 
@@ -5996,15 +6036,23 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       char * szReason = "Sorry Charlie. Something \"weird\" happened."; // default failure message
       bool fRetry = false;
 
-      // sanity check the message
+      // sanity check the message (before allocating pquery, so a TrapHackBootNoPlayer break cannot leak it)
+      // Each string field must lie inside the message and end within its destination buffer,
+      // since it is lstrcpy'd below.
       TrapHackBootNoPlayer(NULL != FM_VAR_REF(pfmLogon, CharacterName)
-          && NULL != memchr(FM_VAR_REF(pfmLogon, CharacterName), 0, c_cbName));
-      TrapHackBootNoPlayer(NULL == FM_VAR_REF(pfmLogon, MissionPassword)
-          || NULL != memchr(FM_VAR_REF(pfmLogon, MissionPassword), 0, c_cbGamePassword));
+          && FM_VAR_STRING_OK(pfmLogon, CharacterName, c_cbName));
+      TrapHackBootNoPlayer(FM_VAR_STRING_OK(pfmLogon, MissionPassword, c_cbGamePassword));
       TrapHackBootNoPlayer(NULL != FM_VAR_REF(pfmLogon, CDKey)
-          && NULL != memchr(FM_VAR_REF(pfmLogon, CDKey), 0, c_cbCDKey));
+          && FM_VAR_STRING_OK(pfmLogon, CDKey, c_cbCDKey));
 
-      if (pfmLogon->fedsrvVer == MSGVER)
+      // The receive loop accepts a LOGONREQ that ends at fedsrvVer (older or NO_STEAM clients),
+      // so fields after it are only read when the whole struct is present.
+      bool fFullLogon = pfmLogon->cbmsg >= sizeof(FMD_C_LOGONREQ);
+
+      CQLogonStats * pquery = new CQLogonStats(GotLogonDetails);
+      CQLogonStatsData * pqd = pquery->GetData();
+
+      if (pfmLogon->fedsrvVer == MSGVER && fFullLogon)
       { // ok, they have the right version of the client
         // Now we need to look them up to make sure they logged in
 
@@ -6086,11 +6134,20 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         lstrcpy(pqd->szCDKey, FM_VAR_REF(pfmLogon, CDKey));
         pqd->fValid = fValid;
         pqd->dwConnectionID = cnxnFrom.GetID();
+        pqd->fDrmFailed = false;
+        pqd->steamID = 0; // set below only from a Steam logon; bypass logons have none
 
 		// BT - STEAM
 		if (g.bEnforceSteamDRM == true && strcmp(pqd->szCDKey, g.szBotAuthenticationGuid) != 0)
 		{
-			Strcpy(pqd->szDrmHash, pfmLogon->drmHash);
+			// Clients without Steam leave drmHash uninitialized, so it is only read here, where DRM is enforced and
+			// the bot bypass does not apply. One that is not NUL-terminated is no valid hash: treat it as empty, so
+			// it fails the DRM check below (the developer bypass still applies).
+			if (NULL != memchr(pfmLogon->drmHash, 0, sizeof(pfmLogon->drmHash)))
+				Strcpy(pqd->szDrmHash, pfmLogon->drmHash);
+			else
+				pqd->szDrmHash[0] = '\0';
+
 			pqd->steamID = pfmLogon->steamID;
 
 			int tokenCRC = 0;
@@ -6099,10 +6156,15 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 				tokenCRC = MemoryCRC(pfmLogon->steamAuthTicket, pfmLogon->steamAuthTicketLength);
 
 			// BT - STEAM - Enable anyone in the Microsoft Allegiance - Developer group to connect to the game server with any client.
-			if (CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pqd->steamID) == false)
+			// This is the receive thread, so it never waits for Steam here. With Steam authentication on, the logon
+			// thread checks the developer group once the user is authenticated (Steam only answers group requests
+			// for authenticated users anyway). Without it, only an answer that is already cached counts.
+			DrmVerifier drmVerifier;
+			if (drmVerifier.CheckDrm(tokenCRC, pqd->szDrmHash) == false)
 			{
-				DrmVerifier drmVerifier;
-				if (drmVerifier.CheckDrm(tokenCRC, pqd->szDrmHash) == false)
+				pqd->fDrmFailed = true;
+
+				if (g.bUseSteamAuthentication == false && CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pqd->steamID) == false)
 				{
 					debugf("steam DRM check failed: %s\n", pqd->szDrmHash);
 
@@ -6129,13 +6191,31 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 			// the steam security.
 			&& strcmp(pqd->szCDKey, g.szBotAuthenticationGuid) != 0)
 		{
+			if (pfmLogon->steamAuthTicketLength > sizeof(pqd->steamAuthTicket))
+			{
+				debugf("steam auth ticket length out of range: %u\n", pfmLogon->steamAuthTicketLength);
+
+				pqd->fValid = false;
+				pqd->fRetry = false;
+				Strcpy(pqd->szReason, "Your client sent an invalid Steam authentication ticket. This action has been logged.");
+				PostThreadMessage(g.idReceiveThread, wm_sql_querydone, (WPARAM)NULL, (LPARAM)pquery);
+				break;
+			}
+
 			memcpy(pqd->steamAuthTicket, pfmLogon->steamAuthTicket, pfmLogon->steamAuthTicketLength);
 			pqd->steamAuthTicketLength = pfmLogon->steamAuthTicketLength;
 			pqd->steamID = pfmLogon->steamID;
 
 			CSteamValidation *steamValidation = new CSteamValidation(g.idReceiveThread, pqd->characterID, pquery, pqd);
 			DWORD threadID;
-			CreateThread(NULL, 0, LogonThread, steamValidation, 0, &threadID);
+			HANDLE hLogonThread = CreateThread(NULL, 0, LogonThread, steamValidation, 0, &threadID);
+			if (hLogonThread != NULL)
+			{
+				// LogonThread is fire-and-forget (it deletes steamValidation itself and posts wm_sql_querydone
+				// to dispose pquery); closing the handle now does not stop the thread, it just releases the
+				// kernel handle so it is not leaked once the thread eventually exits.
+				CloseHandle(hLogonThread);
+			}
 		}
 		else
 		{
@@ -6189,6 +6269,13 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
 				PostThreadMessage(g.idReceiveThread, wm_sql_querydone, (WPARAM)NULL, (LPARAM)logonDetailsQuery);
 			}
+
+#if defined(ALLSRV_STANDALONE)
+			// This (non-Steam / bot / steam-auth-disabled) path never hands pquery to CSteamValidation and,
+			// in ALLSRV_STANDALONE builds, the g.sql.PostQuery(pquery) call below is compiled out, so dispose pquery here.
+			delete pquery;
+			pquery = NULL;
+#endif
 		}
 
 		//DWORD threadID;
@@ -6233,11 +6320,18 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       } // if correct messaging version
       else
       {
+        // client version mismatch: the version-ok block above (which owns/disposes pquery) was skipped, so free it here to avoid a leak.
+        delete pquery;
+        pquery = NULL;
+
         if (NULL != g.pServerCounters)
           g.pServerCounters->cLoginsFailed++;
         char szVerError[350];
 
-        if (pfmLogon->fedsrvVer < MSGVER)
+        if (pfmLogon->fedsrvVer == MSGVER) // same version but a short message: built without the steam fields
+          wsprintf(szVerError, "Your client was built differently from this server and can't connect to it.  "
+            "Please use the official release of the game.");
+        else if (pfmLogon->fedsrvVer < MSGVER)
           wsprintf(szVerError, "The server you are trying to play on has a newer version than you.  "
             "Please go play online to get the latest auto-update.  If this doesn't work, try deleting "
             "the file 'filelist.txt' from the install directory and restarting the application.");
@@ -6935,29 +7029,57 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         break;
 
 	  // BT - STEAM - Enable moderators to ban players by context menu.
-	  bool isModerator = CSteamUserGroupStatus::IsMemberOfModeratorsGroup(pfsPlayer->GetCDKey()) || CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pfsPlayer->GetCDKey());
+	  bool isModerator = false;
+	  bool staffKnown = TryGetStaffStatus(pfsPlayer, isModerator);
 
 
       IsideIGC* pside = pfsPlayer->GetSide(); // player's side
       assert (pside);
       SideID    sideID = pside->GetObjectID();
       if (sideID < 0 && sideID != SIDE_TEAMLOBBY && isModerator == false)
+      {
+          if (staffKnown == false)
+              SendStaffStatusPending(pfsMission, pfsPlayer);
           break;
+      }
 
       CASTPFM(pfmQuitMission, CS, QUIT_MISSION, pfm);
 
       CFSShip * pfssAck = CFSShip::GetShipFromID(pfmQuitMission->shipID);
+
+      // Player already went away, so do nothing. Only players can be removed from a mission:
+      // GetPlayer() is just a cast, so a drone's ship must not get past here.
+      if (!pfssAck || !pfssAck->IsPlayer())
+        break;
+
 	  CFSPlayer * pfspAck = pfssAck->GetPlayer();
 
-      if (!pfssAck) // player already went away, so do nothing
-        break;
-	  
+	  // Until Steam says whether this player is a moderator, only do what any player may: quit, or (as leader)
+	  // boot a teammate. Anything else may be a moderator's action, so refuse it rather than boot them as a hacker.
+	  if (isModerator == false && staffKnown == false)
+	  {
+		  bool fBoot = (pfsPlayer->GetShipID() != pfmQuitMission->shipID);
+		  bool fPlayerRequest = ((pfsPlayer == pfssAck) ||
+		                         ((pfsPlayer == pfsMission->GetLeader(sideID)) && (pfssAck->GetSide() == pside)))
+		                        && pfmQuitMission->reason == (fBoot ? QSR_LeaderBooted : QSR_Quit);
+		  if (fPlayerRequest == false)
+		  {
+			  SendStaffStatusPending(pfsMission, pfsPlayer);
+			  break;
+		  }
+	  }
+
 	  // BT - STEAM - Enable moderators to ban players by context menu.
-	  if (isModerator == true && pfspAck->IsPlayer())
+	  if (isModerator == true)
 	  {
 		  char szMessageParam[1024];
+		  szMessageParam[0] = '\0';
+
+		  // The message comes from the client: it must fit the buffer and be terminated before it is copied.
+		  TrapHackBoot(FM_VAR_STRING_OK(pfmQuitMission, szMessageParam, sizeof(szMessageParam)));
+
 		  if (FM_VAR_REF(pfmQuitMission, szMessageParam))
-			  lstrcpy(szMessageParam, FM_VAR_REF(pfmQuitMission, szMessageParam));
+			  Strcpy(szMessageParam, FM_VAR_REF(pfmQuitMission, szMessageParam));
 
 		  try {
 			  pfsMission->RemovePlayerFromMission(pfspAck, pfmQuitMission->reason, szMessageParam);
@@ -7009,15 +7131,20 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         break;
 
 	  // BT - STEAM - Enable moderators to ban players by context menu.
-	  bool isModerator = CSteamUserGroupStatus::IsMemberOfModeratorsGroup(pfsPlayer->GetCDKey()) 
-		  || CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pfsPlayer->GetCDKey()) 
-		  || strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0; // BT - WOPR
+	  bool isModerator = strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0; // BT - WOPR
+	  bool staffKnown = true;
+	  if (isModerator == false)
+		  staffKnown = TryGetStaffStatus(pfsPlayer, isModerator);
 
       IsideIGC* pside = pfsPlayer->GetSide(); // player's side
       assert (pside);
       SideID    sideID = pside->GetObjectID();
       if (sideID < 0 && isModerator == false)
+      {
+        if (staffKnown == false)
+          SendStaffStatusPending(pfsMission, pfsPlayer);
         break;
+      }
 
       CASTPFM(pfmQuitSide, CS, QUIT_SIDE, pfm);
 
@@ -7031,14 +7158,33 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 	  if (isModerator == true && pfssAck->IsPlayer())
 	  {
 		  char szMessageParam[1024];
+		  szMessageParam[0] = '\0';
+
+		  // The message comes from the client: it must fit the buffer and be terminated before it is copied.
+		  TrapHackBoot(FM_VAR_STRING_OK(pfmQuitSide, szMessageParam, sizeof(szMessageParam)));
+
 		  if (FM_VAR_REF(pfmQuitSide, szMessageParam))
-			  lstrcpy(szMessageParam, FM_VAR_REF(pfmQuitSide, szMessageParam));
+			  Strcpy(szMessageParam, FM_VAR_REF(pfmQuitSide, szMessageParam));
 
 		  pfsMission->RemovePlayerFromSide(pfspAck, pfmQuitSide->reason, szMessageParam);
 		  break;
 	  }
 
       TrapHackBoot(pfssAck->IsPlayer());
+
+	  // As in QUIT_MISSION: until Steam says whether this player is a moderator, only do what any player may.
+	  if (isModerator == false && staffKnown == false)
+	  {
+		  bool fBoot = (pfsPlayer->GetShipID() != pfmQuitSide->shipID);
+		  bool fPlayerRequest = ((pfsPlayer == pfssAck) ||
+		                         ((pfsPlayer == pfsMission->GetLeader(sideID)) && (pfssAck->GetSide() == pside)))
+		                        && pfmQuitSide->reason == (fBoot ? QSR_LeaderBooted : QSR_Quit);
+		  if (fPlayerRequest == false)
+		  {
+			  SendStaffStatusPending(pfsMission, pfsPlayer);
+			  break;
+		  }
+	  }
 
       // the player must be the team leader or be booting themselves
       // (but the client might mistakenly think it's the team leader)
@@ -8063,7 +8209,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
   assert(0 == g.fm.CbUsedSpaceInOutbox());
   //g.fm.SetPriority(c_mcpDefault);
 
-  timerOnAppMessage.Stop("...for message type %s\n", g_rgszMsgNames[pfm->fmid]);
+  timerOnAppMessage.Stop("...for message type %s\n", SafeMsgName(pfm->fmid));
 
   return(S_OK);
 }
@@ -8224,6 +8370,11 @@ void ProcessNetworkMessages()
 	  // w0dk4 join-drop bug fix (allow more time when joining)
 	  int cMsgPayload;
 	  CFSPlayer * pfsPlayer = CFSPlayer::GetPlayerFromConnection(cnxn);
+
+	  // Grant and store the achievements and stats that were waiting for Steam to load this player's stats.
+	  if (pfsPlayer)
+		  pfsPlayer->GetSteamAchievements()->FlushPendingStats();
+
 	  if (pfsPlayer && pfsPlayer->GetJustJoined() == true) {
 		  cMsgPayload = cMsgs;
 		  cnxn.SetQueuePayload(cMsgPayload);
@@ -9603,6 +9754,9 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
   Time timeStartIteration = Time::Now();
   Time timeEndIteration = timeStartIteration;
   Time timeLastSteamCallback = Time::Now();
+
+  // From here on, only this thread may pump Steam or own Steam callback objects.
+  SteamDispatcher::Startup();
   DWORD dwWait = WAIT_TIMEOUT;
   while (dwWait != WAIT_OBJECT_0)
   {
@@ -9627,9 +9781,12 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
                       : 0;
 
 	// BT - STEAM
-	if (Time::Now().clock() - timeLastSteamCallback.clock() > 200) {
+	// This is the only place Steam is pumped (see CSteamDispatcher.h). Logon threads wait on
+	// replies delivered here, so pump often enough that logins are not slowed down. Note that catch(...)
+	// does not catch an access violation inside steamclient.dll; it only covers C++ exceptions.
+	if (Time::Now().clock() - timeLastSteamCallback.clock() > 100) {
 		try {
-			SteamGameServer_RunCallbacks();
+			SteamDispatcher::RunCallbacks();
 		}
 		catch(...) {
 			debugf("SteamGameServer_RunCallbacks() threw an exception of some kind!\n");
@@ -9656,6 +9813,8 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
   printf("Shutting down server...\n");
 
   // BT - STEAM
+  // Destroy the Steam callback objects on the thread that owns them, before Steam goes away.
+  SteamDispatcher::Shutdown();
   SteamGameServer_Shutdown();
 
   // Suspend creation of any objects
