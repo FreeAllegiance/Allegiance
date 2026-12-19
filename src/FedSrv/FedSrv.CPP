@@ -4860,8 +4860,9 @@ static IclusterIGC* FirstMarkedCluster(PathList* ppath, IsideIGC* pside, Icluste
 //Called whenever a drone commits to an aleph, which covers every new order and every leg,
 //and for all of the side's drones when a sector is marked. The route looked at is the one
 //GotoPlan flies (FindRouteList from where the ship is), and "would otherwise have crossed"
-//is the same search with the marks ignored. The sector the drone is going to does not
-//count: being sent somewhere is an instruction to arrive there.
+//is the same search with the marks ignored. The sector the drone is going to is not avoided,
+//since being sent somewhere is an instruction to arrive there, but if it is marked the drone
+//says so, with a voice line, before anything about the route.
 static void AnnounceDangerRoute(IshipIGC* pship)
 {
     if (pship->GetPilotType() >= c_ptPlayer)
@@ -4883,6 +4884,19 @@ static void AnnounceDangerRoute(IshipIGC* pship)
     if ((pclusterTarget == NULL) || (pclusterTarget == pcluster))
     {
         pfsShip->SetDangerRouteNotice(CFSShip::drnNone, NULL, NULL);
+        return;
+    }
+
+    char    szMessage[128];
+
+    if (pclusterTarget->GetHighlight(pside->GetObjectID()) == c_chDanger)
+    {
+        if (!pfsShip->SetDangerRouteNotice(CFSShip::drnDestination, pmodelPlan, pclusterTarget))
+            return;
+
+        sprintf_s(szMessage, "Heading into %s - it is a marked sector.", pclusterTarget->GetName());
+        pship->GetMission()->GetIgcSite()->SendChat(pship, CHAT_TEAM, pside->GetObjectID(),
+                                                     droneAintGonnaWorkSound, szMessage);
         return;
     }
 
@@ -4908,7 +4922,6 @@ static void AnnounceDangerRoute(IshipIGC* pship)
         delete ppathUnmarked;
     }
 
-    char    szMessage[128];
     if (pclusterForced)
     {
         if (!pfsShip->SetDangerRouteNotice(CFSShip::drnForced, pmodelPlan, pclusterForced))

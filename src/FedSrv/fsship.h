@@ -205,7 +205,8 @@ public:
     {
         drnNone,
         drnRerouted,        //Its route avoids a marked sector it would otherwise have crossed
-        drnForced           //There is no way round: its route crosses a marked sector
+        drnForced,          //There is no way round: its route crosses a marked sector
+        drnDestination      //The sector it was sent to is itself marked
     };
 
     bool                SetDangerRouteNotice(DangerRouteNotice drn, ImodelIGC* pmodelPlan, IclusterIGC* pcluster)
