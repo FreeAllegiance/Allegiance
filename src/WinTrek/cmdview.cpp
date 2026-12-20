@@ -310,15 +310,28 @@ static PathList* BuildRoute(IshipIGC*    pship,
                             ImodelIGC*   ptarget,
                             bool         bCoward)
 {
-    const Vector& positionOrigin = poriginModel->GetPosition();
-
     IwarpIGC* pwarpCommitted = pship->GetWaypointWarp();
 
     // Only meaningful for the ship itself (not a ripcord model), and only while it is
     // still in the cluster that warp leaves from - once through, the server picks again.
-    if ((poriginModel != (ImodelIGC*)pship) ||
-        (pwarpCommitted == NULL) ||
-        (pwarpCommitted->GetCluster() != pclusterOrigin))
+    bool bCommitted = (poriginModel == (ImodelIGC*)pship) &&
+                      (pwarpCommitted != NULL) &&
+                      (pwarpCommitted->GetCluster() == pclusterOrigin);
+
+    // A ship the client only knows from its PlayerInfo - one that has never been in our
+    // sector - has no hull and so no hit test: GetPosition() would read through NULL.
+    // We still know its sector (LastSeenSector) and, if it has committed to an aleph,
+    // where it is heading, which is all the first hop needs. Without that there is no
+    // honest place to search from, so draw nothing.
+    Vector positionOrigin;
+    if (poriginModel->GetThingSite() != NULL)
+        positionOrigin = poriginModel->GetPosition();
+    else if (bCommitted)
+        positionOrigin = pwarpCommitted->GetPosition();
+    else
+        return NULL;
+
+    if (!bCommitted)
     {
         return FindPathFrom(pclusterOrigin, positionOrigin, pside, ptarget, bCoward);
     }
@@ -380,6 +393,9 @@ void CommandGeo::DrawSelectedPaths(Context* pcontext)
         // The chat subjects keep a reference to a ship that is gone - a constructor that
         // has built its station, a drone that has died - until the console resets them.
         // A terminated ship has no position (its hit test is released), so skip it.
+        // A ship we only know from its PlayerInfo has no hit test either (it gets no hull
+        // until it turns up in our sector), but it can still be drawn from - BuildRoute
+        // deals with that.
         if (pship->GetMission() == NULL)
         {
             pshipLink = pshipLink->next();
@@ -406,7 +422,9 @@ void CommandGeo::DrawSelectedPaths(Context* pcontext)
             if (!ptarget)
                 ptarget = pship->GetCommandTarget(c_cmdAccepted);
 
-            if (!ptarget || (ptarget->GetMission() == NULL))
+            // A target without a thing site has no position to draw to: a ship we have
+            // never seen has no hit test (see BuildRoute).
+            if (!ptarget || (ptarget->GetMission() == NULL) || (ptarget->GetThingSite() == NULL))
             {
                 pshipLink = pshipLink->next();
                 continue;
@@ -554,7 +572,10 @@ void CommandGeo::DrawSelectedPaths(Context* pcontext)
             }
 
             // ===== DRAW THE PATH =====
-            if (pmodelOrigin && pmodelDest && pmodelOrigin != pmodelDest)
+            // Both ends need a position. A ship we only know by its PlayerInfo can be
+            // "in our cluster" by its last seen sector and still have no hit test.
+            if (pmodelOrigin && pmodelDest && pmodelOrigin != pmodelDest &&
+                pmodelOrigin->GetThingSite() && pmodelDest->GetThingSite())
             {
                 Vector vOriginPos = pmodelOrigin->GetPosition();
                 Vector vDestPos = pmodelDest->GetPosition();
