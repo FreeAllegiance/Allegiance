@@ -954,6 +954,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             {
                 //Someone else is ripcording.
                 IshipIGC*   pship = m_pCoreIGC->GetShip(pfmRipcordActivate->shipidRipcord);
+                if (pship == NULL)
+                    break;
 
                 //Use the real target where we know it: the command view draws this ship's
                 //route from the teleport it is heading for, and cannot do that if all it has
@@ -973,9 +975,17 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
                 pship->SetRipcordModel(pmodelRipcord);
 
-                // set up the ripcord effect
-                pship->ResetRipcordTimeLeft ();
-                pship->GetThingSite ()->SetTimeUntilRipcord (pship->GetRipcordTimeLeft ());
+                //This now reaches the whole side wherever they are, so the ship may be one we
+                //only know from its PlayerInfo: no hull, no side and no thing site until it
+                //turns up in our sector (and a player who is still joining does not even know
+                //its side yet). The countdown needs the hull's ripcord speed and the effect
+                //needs the thing site, so all such a ship gets is the model, for the route.
+                if (pship->GetBaseHullType() && pship->GetSide() && pship->GetThingSite())
+                {
+                    // set up the ripcord effect
+                    pship->ResetRipcordTimeLeft ();
+                    pship->GetThingSite ()->SetTimeUntilRipcord (pship->GetRipcordTimeLeft ());
+                }
             }
         }
         break;
@@ -1008,8 +1018,9 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             if (!pfmRipcordAborted->bLanded && (pship == m_ship->GetSourceShip()))
                 PlayNotificationSound(salRipcordAbortedSound, pship);
 
-            // clear the ripcord effect
-            pship->GetThingSite ()->SetTimeUntilRipcord (-1.0f);
+            // clear the ripcord effect, if the ship has one (see FM_S_RIPCORD_ACTIVATE)
+            if (pship->GetThingSite())
+                pship->GetThingSite ()->SetTimeUntilRipcord (-1.0f);
         }
         break;
 
