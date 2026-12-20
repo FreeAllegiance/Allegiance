@@ -1111,6 +1111,12 @@ PathList* FindPathList(
     const Path* pbestPath = NULL;
     float       bestTotal = 0.0f;
 
+    //An order to go to a sector (a minimap click, say) is a marker at the sector centre,
+    //but the order is done on arrival: nobody flies on to the centre. So there is no
+    //final leg, and the shortest way in is simply the nearest aleph into the sector.
+    const bool bAnyEntry = (pmodelTarget->GetObjectType() == OT_buoy) &&
+                           (((IbuoyIGC*)pmodelTarget)->GetBuoyType() == c_buoyCluster);
+
     // Dijkstra's algorithm search
     while (true)
     {
@@ -1148,8 +1154,9 @@ PathList* FindPathList(
         //on the frontier, so each gets weighed in turn.
         if (pclusterNext == pclusterTarget)
         {
-            const float total = path.distance +
-                (pmodelTarget->GetPosition() - pwarpExit->GetPosition()).Length();
+            const float total = bAnyEntry
+                ? path.distance
+                : path.distance + (pmodelTarget->GetPosition() - pwarpExit->GetPosition()).Length();
 
             if ((pbestPath == NULL) || (total < bestTotal))
             {
