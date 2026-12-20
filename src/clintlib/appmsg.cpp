@@ -945,7 +945,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 PostText(true, bfr);
 
                 pshipSource->SetRipcordModel(pmodelRipcord);
-                pshipSource->ResetRipcordTimeLeft();
+                pshipSource->SetRipcordTimeLeft(pfmRipcordActivate->dtRipcordLeft);
 
                 // set up the ripcord effect
                 pshipSource->GetThingSite ()->SetTimeUntilRipcord (pshipSource->GetRipcordTimeLeft ());
@@ -975,17 +975,15 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
                 pship->SetRipcordModel(pmodelRipcord);
 
-                //This now reaches the whole side wherever they are, so the ship may be one we
-                //only know from its PlayerInfo: no hull, no side and no thing site until it
-                //turns up in our sector (and a player who is still joining does not even know
-                //its side yet). The countdown needs the hull's ripcord speed and the effect
-                //needs the thing site, so all such a ship gets is the model, for the route.
-                if (pship->GetBaseHullType() && pship->GetSide() && pship->GetThingSite())
-                {
-                    // set up the ripcord effect
-                    pship->ResetRipcordTimeLeft ();
+                //The server's countdown, not one worked out here: that needs the hull's
+                //ripcord speed, and this now reaches the whole side wherever they are, so the
+                //ship may be one we only know from its PlayerInfo - no hull, no side and no
+                //thing site until it turns up in our sector.
+                pship->SetRipcordTimeLeft(pfmRipcordActivate->dtRipcordLeft);
+
+                // set up the ripcord effect, if the ship has one to show it on
+                if (pship->GetThingSite())
                     pship->GetThingSite ()->SetTimeUntilRipcord (pship->GetRipcordTimeLeft ());
-                }
             }
         }
         break;
@@ -1267,6 +1265,19 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                             //have already had is better than a snapshot that could not name it.
                             if ((pmodelRipcord != ship) || (ship->GetRipcordModel() == NULL))
                                 ship->SetRipcordModel(pmodelRipcord);
+
+                            //And how long it has left, which nothing else tells a client that
+                            //has just come into the sector: the activation was sent before we
+                            //were here, or while the ship was somewhere its countdown does not
+                            //run for us. The server's figure is as of the snapshot; the ship
+                            //counts down from its last update, so take off the time between.
+                            float   dtLeft = pfmSSU->dtRipcordLeft;
+                            float   dtSince = time - pfmSSU->shipupdate.time;
+                            if (dtSince > 0.0f)
+                                dtLeft -= dtSince;
+
+                            ship->SetRipcordTimeLeft(dtLeft);
+                            ship->GetThingSite()->SetTimeUntilRipcord(ship->GetRipcordTimeLeft());
                         }
                     }
                 }

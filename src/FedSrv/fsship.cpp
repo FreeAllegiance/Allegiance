@@ -645,6 +645,7 @@ void CFSShip::SetCluster(IclusterIGC * pcluster, bool   bViewOnly)
             ImodelIGC*  pmodelRipcord = m_pShip->fRipcordActive() ? m_pShip->GetRipcordModel() : NULL;
             pfmSSU->otRipcord  = pmodelRipcord ? pmodelRipcord->GetObjectType() : NA;
             pfmSSU->oidRipcord = pmodelRipcord ? pmodelRipcord->GetObjectID()   : NA;
+            pfmSSU->dtRipcordLeft = m_pShip->fRipcordActive() ? m_pShip->GetRipcordTimeLeft() : 0.0f;
 
             g.fm.SendMessages(GetGroupSectorFlying(pcluster), FM_GUARANTEED, FM_FLUSH);
 
@@ -961,6 +962,8 @@ void CFSPlayer::SetCluster(IclusterIGC* pcluster, bool bViewOnly)
                                                 ? pshipExist->GetRipcordModel() : NULL;
                     pfmSSU->otRipcord  = pmodelRipcord ? pmodelRipcord->GetObjectType() : NA;
                     pfmSSU->oidRipcord = pmodelRipcord ? pmodelRipcord->GetObjectID()   : NA;
+                    pfmSSU->dtRipcordLeft = pshipExist->fRipcordActive()
+                                            ? pshipExist->GetRipcordTimeLeft() : 0.0f;
                   }
                 }
             }

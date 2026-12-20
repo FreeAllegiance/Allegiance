@@ -1570,6 +1570,10 @@ class       CshipIGC : public TmodelIGC<IshipIGC>
             assert (m_myHullType.GetHullType());
             m_dtRipcordCountdown = m_myHullType.GetRipcordSpeed();
         }
+        virtual void                SetRipcordTimeLeft(float dt)
+        {
+            m_dtRipcordCountdown = (dt > 0.0f) ? dt : 0.0f;
+        }
 
         virtual PilotType           GetPilotType(void) const
         {

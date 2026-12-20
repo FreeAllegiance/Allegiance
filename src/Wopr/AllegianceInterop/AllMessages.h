@@ -3890,8 +3890,9 @@ namespace AllegianceInterop
                         ServerSingleShipUpdate shipupdate,
                         bool bIsRipcording,
                         ObjectType otRipcord,
-                        ObjectID oidRipcord
-            ) 
+                        ObjectID oidRipcord,
+                        float dtRipcordLeft
+            )
 		{
             SimpleClient sc;
 			FedMessaging fm(&sc);
@@ -3912,6 +3913,7 @@ namespace AllegianceInterop
              pfm->bIsRipcording = bIsRipcording;
              pfm->otRipcord = otRipcord;
              pfm->oidRipcord = oidRipcord;
+             pfm->dtRipcordLeft = dtRipcordLeft;
 
 			 this->m_Instance = pfm;
         }
@@ -4030,7 +4032,16 @@ namespace AllegianceInterop
 		public:
 			ObjectID get()
 			{
-				return m_Instance->oidRipcord; 
+				return m_Instance->oidRipcord;
+			}
+		}
+
+        property float dtRipcordLeft
+		{
+		public:
+			float get()
+			{
+				return m_Instance->dtRipcordLeft;
 			}
 		}
 
@@ -7104,8 +7115,9 @@ namespace AllegianceInterop
                         ShipID shipidRipcord,
                         ObjectType otRipcord,
                         ObjectID oidRipcord,
-                        SectorID sidRipcord
-            ) 
+                        SectorID sidRipcord,
+                        float dtRipcordLeft
+            )
 		{
             SimpleClient sc;
 			FedMessaging fm(&sc);
@@ -7117,6 +7129,7 @@ namespace AllegianceInterop
              pfm->otRipcord = otRipcord;
              pfm->oidRipcord = oidRipcord;
              pfm->sidRipcord = sidRipcord;
+             pfm->dtRipcordLeft = dtRipcordLeft;
 
 			 this->m_Instance = pfm;
         }
@@ -7154,7 +7167,16 @@ namespace AllegianceInterop
 		public:
 			SectorID get()
 			{
-				return m_Instance->sidRipcord; 
+				return m_Instance->sidRipcord;
+			}
+		}
+
+        property float dtRipcordLeft
+		{
+		public:
+			float get()
+			{
+				return m_Instance->dtRipcordLeft;
 			}
 		}
 

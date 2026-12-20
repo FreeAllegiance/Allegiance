@@ -3254,6 +3254,7 @@ class IshipIGC : public IscannerIGC
         virtual bool                 fRipcordActive(void) const = 0;
         virtual float                GetRipcordTimeLeft(void) const = 0;
         virtual void                 ResetRipcordTimeLeft(void) = 0;
+        virtual void                 SetRipcordTimeLeft(float dt) = 0;  //Clients: the server's countdown
 
         virtual const Vector&        GetEngineVector(void) const = 0;
 

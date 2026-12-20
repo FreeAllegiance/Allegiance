@@ -13587,6 +13587,7 @@ static void SendRipcordActivated(IshipIGC*      pship,
     pfmRA->otRipcord = pmodel->GetObjectType();
     pfmRA->oidRipcord = pmodel->GetObjectID();
     pfmRA->sidRipcord = pcluster->GetObjectID();
+    pfmRA->dtRipcordLeft = pship->GetRipcordTimeLeft();
 
     g.fm.SendMessages(precipient, FM_GUARANTEED, FM_FLUSH);
 }

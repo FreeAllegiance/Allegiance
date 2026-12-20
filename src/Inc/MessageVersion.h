@@ -18,7 +18,7 @@
    one server, and many clients, the server is always up to date by definition.
    ***Also gets incremented for changes to parts.h***
 */
-const int MSGVER = 219; // KGJV updated for R5 - 203 Imago R5Contrib 7/11/09 (missionparam.bAllowAllied*) - 204 Imago FAZR6 (wing behavior), + #2 6/10
+const int MSGVER = 220; // KGJV updated for R5 - 203 Imago R5Contrib 7/11/09 (missionparam.bAllowAllied*) - 204 Imago FAZR6 (wing behavior), + #2 6/10
 						// 206 Imago, #62 (remote version) 7/10
 						// 207 roid info (#100)  //208 #132 more He3 updates //#121 viz
 						// 210 Xynth #163 Optimize msg  //211 Xynth #156 miner ore
@@ -30,5 +30,6 @@ const int MSGVER = 219; // KGJV updated for R5 - 203 Imago R5Contrib 7/11/09 (mi
 						// 219 Student - RIPCORD_REQUEST carries a goal point, RIPCORD_ABORTED says
 						//               whether the rip landed, SINGLE_SHIP_UPDATE carries the plan
 						//               slot and the ripcord target
+						// 220 Student - RIPCORD_ACTIVATE and SINGLE_SHIP_UPDATE carry the time the rip has left
 
 #endif

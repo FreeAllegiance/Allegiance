@@ -606,6 +606,10 @@ DEFINE_FEDMSG(S, SINGLE_SHIP_UPDATE, 78)
   //cannot draw the route the ship will fly out of the teleport it is heading for.
   ObjectType                otRipcord;      //NA when not ripcording, or when we cannot name it
   ObjectID                  oidRipcord;
+  //How long the rip has left, as of shipupdate.time. A client arriving mid-rip cannot
+  //work this out: it never saw the rip start, and the countdown only runs on ships in
+  //the client's own sector.
+  float                     dtRipcordLeft;
 END_FEDMSG
 
 //A ship has committed to a warp out of its cluster, or given one up. The AI picks
@@ -996,6 +1000,7 @@ DEFINE_FEDMSG(S, RIPCORD_ACTIVATE, 185)
     ObjectType    otRipcord;
     ObjectID      oidRipcord;
     SectorID      sidRipcord;
+    float         dtRipcordLeft;    //The server's countdown: the client may not know the ship's hull
 END_FEDMSG
 
 DEFINE_FEDMSG(S, RIPCORD_DENIED, 186)
