@@ -70,6 +70,7 @@ public:
         AddEventTarget(&LogonPopup::OnPasswordClick, m_peditPassword->GetClickEvent());
         m_peditPassword->SetType(EditPane::Password);
         m_peditPassword->SetString(ZString());
+        m_peditPassword->SetMaxLength(c_cbName - 1); // OnLogon copies it into a c_cbName buffer
 
         m_peditName->SetString(ZString());
 
