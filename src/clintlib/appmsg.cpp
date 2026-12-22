@@ -485,7 +485,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                             // by getting a docked or set cluster message for
                             // the parent.
                             if (m_ship->GetParentShip() != ship)
-                                ship->SetCluster(NULL);
+                                SetShipClusterKeepRipcord(ship, NULL);
                         }
                     }
                 }
@@ -926,6 +926,13 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
    	                assert (pclusterRipcord); 
                 }
 
+                //Nothing new. We are told a rip has started once for our own side and again
+                //for everyone flying in the sector we are leaving, and we are in both groups,
+                //so the same activation arrives twice: without this the pilot reads
+                //"Ripcording to X" twice for one keypress.
+                if (pmodelRipcord == pshipSource->GetRipcordModel())
+                    break;
+
                 const char*     name = pclusterRipcord->GetName();
 
                 char    bfr[100];
@@ -937,28 +944,46 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
                 PostText(true, bfr);
 
-                if (pmodelRipcord != pshipSource->GetRipcordModel())
-                {
-                    pshipSource->SetRipcordModel(pmodelRipcord);
-                    pshipSource->ResetRipcordTimeLeft();
-                }
+                pshipSource->SetRipcordModel(pmodelRipcord);
+                pshipSource->SetRipcordTimeLeft(pfmRipcordActivate->dtRipcordLeft);
 
                 // set up the ripcord effect
                 pshipSource->GetThingSite ()->SetTimeUntilRipcord (pshipSource->GetRipcordTimeLeft ());
             }
             else
             {
-                //Someone else is ripcording ... just set the model cause we
-                //really don't care
+                //Someone else is ripcording.
                 IshipIGC*   pship = m_pCoreIGC->GetShip(pfmRipcordActivate->shipidRipcord);
+                if (pship == NULL)
+                    break;
 
-                //We need a valid model that will stick around at least as long as the
-                //ship. Hmmm ... lets see.
-                pship->SetRipcordModel(pship);
+                //Use the real target where we know it: the command view draws this ship's
+                //route from the teleport it is heading for, and cannot do that if all it has
+                //is the ship itself. A model we have never been told about (an enemy's
+                //teleport we have not scouted) leaves us with the old stand-in, which is
+                //enough to say "ripcording" and nothing more.
+                ImodelIGC*  pmodelRipcord = m_pCoreIGC->GetModel(pfmRipcordActivate->otRipcord,
+                                                                 pfmRipcordActivate->oidRipcord);
+                if (pmodelRipcord == NULL)
+                    pmodelRipcord = pship;
 
-                // set up the ripcord effect
-                pship->ResetRipcordTimeLeft ();
-                pship->GetThingSite ()->SetTimeUntilRipcord (pship->GetRipcordTimeLeft ());
+                //The same activation reaches us once as a member of the ship's side and again
+                //as somebody flying in its sector. Restarting the countdown on the second copy
+                //would show the ship taking longer to arrive than it does.
+                if (pmodelRipcord == pship->GetRipcordModel())
+                    break;
+
+                pship->SetRipcordModel(pmodelRipcord);
+
+                //The server's countdown, not one worked out here: that needs the hull's
+                //ripcord speed, and this now reaches the whole side wherever they are, so the
+                //ship may be one we only know from its PlayerInfo - no hull, no side and no
+                //thing site until it turns up in our sector.
+                pship->SetRipcordTimeLeft(pfmRipcordActivate->dtRipcordLeft);
+
+                // set up the ripcord effect, if the ship has one to show it on
+                if (pship->GetThingSite())
+                    pship->GetThingSite ()->SetTimeUntilRipcord (pship->GetRipcordTimeLeft ());
             }
         }
         break;
@@ -978,13 +1003,22 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             CASTPFM(pfmRipcordAborted, S, RIPCORD_ABORTED, pfm);
             IshipIGC*   pship = m_pCoreIGC->GetShip(pfmRipcordAborted->shipidRipcord);
             assert (pship);
+
+            //Sent to the ship's side and to its sector both, and we can be in both. The
+            //second copy has nothing left to end, and acting on it would play the abort
+            //sound a second time.
+            if (pship->GetRipcordModel() == NULL)
+                break;
+
             pship->SetRipcordModel(NULL);
 
-            if (pship == m_ship->GetSourceShip())
+            //A rip that landed is not an abort - the pilot got where they were going.
+            if (!pfmRipcordAborted->bLanded && (pship == m_ship->GetSourceShip()))
                 PlayNotificationSound(salRipcordAbortedSound, pship);
 
-            // clear the ripcord effect
-            pship->GetThingSite ()->SetTimeUntilRipcord (-1.0f);
+            // clear the ripcord effect, if the ship has one (see FM_S_RIPCORD_ACTIVATE)
+            if (pship->GetThingSite())
+                pship->GetThingSite ()->SetTimeUntilRipcord (-1.0f);
         }
         break;
 
@@ -1018,7 +1052,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 {
                     IshipIGC*  s = l->data();
                     if ((s != pship) && (s != m_ship))
-                        s->SetCluster(NULL);
+                        SetShipClusterKeepRipcord(s, NULL);
                 }
             }
 
@@ -1106,7 +1140,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 {
                     IshipIGC*  s = l->data();
                     if (s != m_ship)
-                        s->SetCluster(NULL);
+                        SetShipClusterKeepRipcord(s, NULL);
                 }
             }
 			m_ship->SetLastTimeDocked(Time::Now());
@@ -1151,11 +1185,36 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                         pfmSSU->shipupdate.time = ClientTimeFromServerTime(pfmSSU->shipupdate.time);
                         ship->ProcessShipUpdate(pfmSSU->shipupdate);
 
-                        ship->SetRipcordModel(pfmSSU->bIsRipcording ? ship : NULL); //Just has to be a valid pointer
-
                         {
-                            ImodelIGC*  pmodel = m_pCoreIGC->GetModel(pfmSSU->otTarget, pfmSSU->oidTarget);
-                            ship->SetCommand(c_cmdCurrent, pmodel, c_cidNone);
+                            //The standing order first: the server keeps this slot in sync from
+                            //here on via ORDER_CHANGE. If it names a buoy, the consumer
+                            //reference taken here is released by the matching ORDER_CHANGE when
+                            //the order is cleared, which is what lets the waypoint disappear.
+                            ImodelIGC*  pmodelAccepted = m_pCoreIGC->GetModel(pfmSSU->otAccepted, pfmSSU->oidAccepted);
+                            ship->SetCommand(c_cmdAccepted, pmodelAccepted, pfmSSU->cidAccepted);
+
+                            //The plan: what the ship is actually flying, which the command
+                            //view draws. Safe to hold a buoy named here - c_cmdPlan changes
+                            //are broadcast as ORDER_CHANGE just as c_cmdAccepted's are, so
+                            //the consumer reference taken here gets released again.
+                            ImodelIGC*  pmodelPlan = m_pCoreIGC->GetModel(pfmSSU->otPlan, pfmSSU->oidPlan);
+                            ship->SetCommand(c_cmdPlan, pmodelPlan, pfmSSU->cidPlan);
+
+                            //c_cmdCurrent is a snapshot: the server does not broadcast changes to
+                            //it for a drone, so nothing would ever tell us to let go of a buoy
+                            //named here and the waypoint would outlive the order. Ships are safe
+                            //to hold - they are not consumer-counted - and that is all this slot
+                            //is read for on the client (who is shooting at whom).
+                            ImodelIGC*  pmodelCurrent = m_pCoreIGC->GetModel(pfmSSU->otTarget, pfmSSU->oidTarget);
+                            if (pmodelCurrent && (pmodelCurrent->GetObjectType() == OT_buoy))
+                                pmodelCurrent = NULL;
+                            ship->SetCommand(c_cmdCurrent, pmodelCurrent, c_cidNone);
+
+                            //Which aleph it has committed to, if any. Changes after this
+                            //arrive as FM_S_WARP_WAYPOINT.
+                            ship->SetWaypointWarp((pfmSSU->oidWaypointWarp == NA)
+                                ? NULL
+                                : (IwarpIGC*)m_pCoreIGC->GetModel(OT_warp, pfmSSU->oidWaypointWarp));
                         }
 
                         if (ship->GetCluster() == NULL)
@@ -1165,11 +1224,61 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                                 ship->GetName(), ship->GetObjectID(),
                                 pcluster->GetName());
 
-                            ship->SetCluster(pcluster);
+                            //Keeps a rip we were told about while the ship was out of view;
+                            //the snapshot below then has the last word either way.
+                            SetShipClusterKeepRipcord(ship, pcluster);
                             ship->SetLastUpdate(time);
                         }
                         else
                             assert (m_allowClientToReceiveClusterUpdatesForAllClusters == true || ship->GetCluster() == pcluster); // BT - WOPR - Enable bot clients to receive updates for clusters they are not currently in. This allows bots to track asteroids and warps that they have already seen.
+
+                        //After the ship is placed, not before: placing a ship in a cluster
+                        //ends its ripcord (CshipIGC::SetCluster), which threw away what this
+                        //update had just said and left the command view drawing a ripping
+                        //miner's flight to its aleph instead of its route out of the teleport.
+                        //
+                        //The teleport itself where the server could name it: this is the only
+                        //word a client arriving after the rip started ever gets, and the
+                        //command view has to have the model to draw the route from. Failing
+                        //that, the ship stands in for it, which says "ripcording" and no more.
+                        if (!pfmSSU->bIsRipcording)
+                        {
+                            //The countdown effect goes with the model. A rip that landed
+                            //sends this update from SetCluster and the RIPCORD_ABORTED that
+                            //ends it afterwards, and that handler returns early once the
+                            //model is gone - so clearing only the model here would leave the
+                            //ship counting down forever.
+                            if (ship->GetRipcordModel() != NULL)
+                            {
+                                ship->SetRipcordModel(NULL);
+                                ship->GetThingSite()->SetTimeUntilRipcord(-1.0f);
+                            }
+                        }
+                        else
+                        {
+                            ImodelIGC*  pmodelRipcord = m_pCoreIGC->GetModel(pfmSSU->otRipcord,
+                                                                             pfmSSU->oidRipcord);
+                            if (pmodelRipcord == NULL)
+                                pmodelRipcord = ship;
+
+                            //Do not trade a known teleport for the stand-in: an activation we
+                            //have already had is better than a snapshot that could not name it.
+                            if ((pmodelRipcord != ship) || (ship->GetRipcordModel() == NULL))
+                                ship->SetRipcordModel(pmodelRipcord);
+
+                            //And how long it has left, which nothing else tells a client that
+                            //has just come into the sector: the activation was sent before we
+                            //were here, or while the ship was somewhere its countdown does not
+                            //run for us. The server's figure is as of the snapshot; the ship
+                            //counts down from its last update, so take off the time between.
+                            float   dtLeft = pfmSSU->dtRipcordLeft;
+                            float   dtSince = time - pfmSSU->shipupdate.time;
+                            if (dtSince > 0.0f)
+                                dtLeft -= dtSince;
+
+                            ship->SetRipcordTimeLeft(dtLeft);
+                            ship->GetThingSite()->SetTimeUntilRipcord(ship->GetRipcordTimeLeft());
+                        }
                     }
                 }
             }
@@ -1753,8 +1862,9 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
 			CASTPFM(pfmAD, CS, HIGHLIGHT_CLUSTER, pfm);
 			IclusterIGC*    pcluster = m_pCoreIGC->GetCluster(pfmAD->clusterID);
-			pcluster->SetHighlight(pfmAD->highlight);
-			if (pfmAD->highlight) PlaySoundEffect(newCommandMsgSound); //play sound on activate
+			//The server only forwards this to the marking side, so it is always our own mark
+			pcluster->SetHighlight(GetSideID(), pfmAD->highlight);
+			if (pfmAD->highlight != c_chNone) PlaySoundEffect(newCommandMsgSound); //play sound on activate
 		}
 		break;
 
@@ -1816,6 +1926,26 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             ImineIGC*   pmine = pcluster->GetMine(pfmMD->mineID);
             if (pmine)
                 pmine->Terminate();
+        }
+        break;
+
+        case FM_S_WARP_WAYPOINT:
+        {
+            if (!IsInGame())
+                break;
+
+            CASTPFM(pfmWW, S, WARP_WAYPOINT, pfm);
+
+            IshipIGC*   pship = m_pCoreIGC->GetShip(pfmWW->shipID);
+            if (pship)
+            {
+                //The server has decided which way this ship leaves its cluster. Take it as
+                //given rather than working one out: the command view draws the leg the ship
+                //is flying, not the one that looks cheapest from where it happens to be now.
+                pship->SetWaypointWarp((pfmWW->oidWarp == NA)
+                    ? NULL
+                    : (IwarpIGC*)m_pCoreIGC->GetModel(OT_warp, pfmWW->oidWarp));
+            }
         }
         break;
 
@@ -2666,9 +2796,19 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             if (pfmBuoy->cd.sidSender != m_ship->GetObjectID())
             {
-                //Create a buoy for this chat message
+                //Create a buoy for this chat message. A buoy we already hold is not built
+                //a second time (CbuoyIGC::Initialize returns E_ABORT and this comes back
+                //NULL) - that existing buoy is the one the message names.
                 IbaseIGC*   b = m_pCoreIGC->CreateObject(lastUpdate, OT_buoy, &(pfmBuoy->db), sizeof(pfmBuoy->db));
-                assert (b);
+                if (!b && (pfmBuoy->db.buoyID != NA))
+                {
+                    b = m_pCoreIGC->GetBuoy(pfmBuoy->db.buoyID);
+                    if (b)
+                        b->AddRef();        //Match the reference CreateObject would have returned
+                }
+
+                if (!b)
+                    break;
 
                 ((IbuoyIGC*)b)->AddConsumer();
 
