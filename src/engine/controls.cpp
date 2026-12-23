@@ -1,6 +1,7 @@
 #include "controls.h"
 
 #include <event.h>
+#include <string>
 
 #include "button.h"
 #include "font.h"
@@ -602,9 +603,69 @@ void StringPane::UpdateLayout()
 
 /////////////////////////////////////////////////////////////////////////////
 //
+// Text entry helpers
+//
+/////////////////////////////////////////////////////////////////////////////
+
+bool IsTextCharacter(char ch)
+{
+    // char is signed, so accented letters are negative
+
+    unsigned char uch = (unsigned char)ch;
+
+    return uch >= 32 && uch != 127;
+}
+
+static ZString GetFirstLine(const char* pch, size_t size)
+{
+    std::string str;
+
+    for (size_t index = 0; index < size; index++) {
+        char ch = pch[index];
+
+        if (ch == '\0' || ch == '\r' || ch == '\n') {
+            break;
+        }
+
+        if (IsTextCharacter(ch)) {
+            str += ch;
+        }
+    }
+
+    return ZString(str.c_str());
+}
+
+ZString GetClipboardLine()
+{
+    ZString str;
+
+    if (::OpenClipboard(NULL)) {
+        HANDLE hdata = ::GetClipboardData(CF_TEXT);
+
+        if (hdata != NULL) {
+            const char* pch = (const char*)::GlobalLock(hdata);
+
+            if (pch != NULL) {
+                str = GetFirstLine(pch, ::GlobalSize(hdata));
+                ::GlobalUnlock(hdata);
+            }
+        }
+
+        ::CloseClipboard();
+    }
+
+    return str;
+}
+
+/////////////////////////////////////////////////////////////////////////////
+//
 // EditPane
 //
 /////////////////////////////////////////////////////////////////////////////
+
+// The most text a paste can leave in an edit pane that has no maximum length.
+// The same as the limit on chat typed in flight.
+const int c_lengthMaxPaste = 255;
 
 class EditPaneImpl : 
     public EditPane, 
@@ -745,6 +806,43 @@ public:
         }
     }
 
+    // Can this character be added to a string of this length?
+    bool AcceptCharacter(char ch, int length, int lengthMax)
+    {
+        if (!IsTextCharacter(ch)) {
+            return false;
+        }
+
+        //
+        // Only allow numbers in a Numeric edit pane
+        //
+
+        if (m_type == Numeric && (ch < '0' || ch > '9' )) {
+            return false;
+        }
+
+        //
+        // Limit the length
+        //
+
+        return lengthMax == -1 || length < lengthMax;
+    }
+
+    void Paste()
+    {
+        ZString strPaste  = GetClipboardLine();
+        ZString str       = m_str;
+        int     lengthMax = (m_maxLength != -1) ? m_maxLength : c_lengthMaxPaste;
+
+        for (int index = 0; index < strPaste.GetLength() && str.GetLength() < lengthMax; index++) {
+            if (AcceptCharacter(strPaste[index], str.GetLength(), lengthMax)) {
+                str += ZString(strPaste[index], 1);
+            }
+        }
+
+        SetString(str);
+    }
+
     /////////////////////////////////////////////////////////////////////////////
     //
     // IKeyboardInput methods
@@ -778,28 +876,12 @@ public:
 
             m_timeLast = GetTime()->GetValue();
 
-            //
-            // Only allow numbers in a Numeric edit pane
-            //
-
-            if (m_type == Numeric && (ch < '0' || ch > '9' )) {
-                return true;
+            if (ks.vk == c_vkPaste) {
+                Paste();
+            } else if (AcceptCharacter(ch, m_str.GetLength(), m_maxLength)) {
+                SetString(m_str + ZString(ch, 1));
+                NeedPaint();
             }
-
-            //
-            // Limit the length
-            //
-
-            if (m_maxLength != -1 && m_str.GetLength() == m_maxLength) {
-                return true;
-            }
-
-            //
-            // Everythings ok add the character
-            //
-
-            SetString(m_str + ZString(ch, 1));
-            NeedPaint();
         }
 
         return true;
