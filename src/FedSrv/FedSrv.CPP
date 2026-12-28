@@ -3200,11 +3200,19 @@ bool CommandToDrone(CFSMission*         pfsMission,
             {
                 if (pshipTo->GetPilotType() == c_ptMiner && pdb->type == c_buoyCluster)
                     pminerCluster = pfsMission->GetIGCMission()->GetCluster(pdb->clusterID);
-                //Create a buoy for this chat message
+                //Create a buoy for this chat message. A buoy the mission already holds is
+                //not built a second time (CbuoyIGC::Initialize returns E_ABORT and this
+                //comes back NULL) - that existing buoy is the one the order names.
                 *ppmodelTarget = (ImodelIGC*)(pfsMission->GetIGCMission()->CreateObject(g.timeNow, OT_buoy, pdb, sizeof(*pdb)));
-                assert(*ppmodelTarget);
+                if (!*ppmodelTarget && (pdb->buoyID != NA))
+                {
+                    *ppmodelTarget = (ImodelIGC*)(pfsMission->GetIGCMission()->GetBuoy(pdb->buoyID));
+                    if (*ppmodelTarget)
+                        (*ppmodelTarget)->AddRef();     //Match the reference CreateObject would have returned
+                }
 
-                ((IbuoyIGC*)*ppmodelTarget)->AddConsumer();
+                if (*ppmodelTarget)
+                    ((IbuoyIGC*)*ppmodelTarget)->AddConsumer();
             }
             else
             {
@@ -3310,9 +3318,13 @@ bool CommandToDrone(CFSMission*         pfsMission,
                 CommandID cid = c_cidGoto;
                 if (pminerCluster)
                     cid = c_cidJoin;
+
+                //CreateObject returns NULL if it declined to build the buoy. The command
+                //is still worth remembering without one, but there is nothing to release.
                 pshipTo->SetCommand(c_cmdQueued, buoy, cid);
 
-                buoy->Release(); //SetCommand added the consumer needed
+                if (buoy)
+                    buoy->Release(); //SetCommand added the consumer needed
             }
             else {
                 // Remember that we just got a player command -> c_cidGoto instead of None
@@ -4779,11 +4791,215 @@ static DWORD WINAPI LogonThread(LPVOID threadData)
 	// When it completes, it calls PostThreadMessage to complete the login.
 
 	delete steamValidation;
-	SteamGameServer_ReleaseCurrentThreadMemory(); 
+
+	// Free Steam's per-thread data for this thread, unless Steam is shutting down: the scope keeps Steam up until
+	// the call returns, and once shutdown has begun Steam may already be gone.
+	{
+		SteamDispatcher::CSteamCallScope steamCall;
+		if (steamCall.Entered())
+			SteamGameServer_ReleaseCurrentThreadMemory();
+	}
 	return 0;
 }
 
+// The Steam ID to check staff (moderator / developer) rights against. Only one that Steam authenticated counts: the
+// CD key, and a Steam ID that was never authenticated, are whatever the client sent.
+static CSteamID GetStaffSteamID(CFSPlayer * pfsPlayer)
+{
+	if (g.bUseSteamAuthentication == false)
+		return CSteamID();
 
+	return CSteamID(pfsPlayer->GetConnection()->GetSteamID());
+}
+
+// Never waits for Steam (receive thread). Returns false while Steam's answer isn't cached yet (just after joining,
+// or if refreshing it has failed): the player may be a moderator, so their moderator actions must not be treated
+// as a normal player's, which could boot them as a hacker.
+static bool TryGetStaffStatus(CFSPlayer * pfsPlayer, bool &isStaff)
+{
+	return CSteamUserGroupStatus::TryGetStaffStatus(GetStaffSteamID(pfsPlayer), isStaff);
+}
+
+static void SendStaffStatusPending(CFSMission * pfsMission, CFSPlayer * pfsPlayer)
+{
+	pfsMission->GetSite()->SendChat(NULL, CHAT_INDIVIDUAL, pfsPlayer->GetIGCShip()->GetObjectID(), NA,
+		"Your permissions are still being checked with Steam. Please try again in a moment.");
+}
+
+
+
+//Does the route pship is flying pass through pclusterMarked?
+//
+//The first leg is already committed - the ship picked one aleph when the plan was set and
+//flies it to the end (GetWaypointWarp) - and the rest of the trip is whatever the search
+//returns from where that aleph comes out, which is exactly what GotoPlan will ask for when
+//it arrives. So looking at the first hop alone is not enough: a sector three hops along is
+//still a sector this ship is on its way to.
+static bool RouteCrossesCluster(IshipIGC* pship, ImodelIGC* pmodelPlan, IclusterIGC* pclusterMarked)
+{
+    IwarpIGC*    pwarpExit = pship->GetWaypointWarp()->GetDestination();
+    IclusterIGC* pclusterNext = pwarpExit->GetCluster();
+
+    if (pclusterNext == pclusterMarked)
+        return true;
+
+    IclusterIGC* pclusterTarget = pship->GetMission()->GetIgcSite()->GetCluster(pship, pmodelPlan);
+
+    //Where it is going is not somewhere it can be routed around, and once it is there the
+    //rest of the trip takes no more alephs.
+    if ((pclusterTarget == NULL) || (pclusterTarget == pclusterMarked) || (pclusterNext == pclusterTarget))
+        return false;
+
+    PathList* ppath = FindRouteList(pclusterNext,
+                                    pwarpExit->GetPosition(),
+                                    pship->GetSide(),
+                                    pmodelPlan,
+                                    pship->GetPilotType() < c_ptCarrier);
+    if (!ppath)
+        return false;
+
+    bool bCrosses = false;
+    for (PathLink* pl = ppath->first(); (pl != NULL) && !bCrosses; pl = pl->next())
+        bCrosses = (pl->data().pwarp->GetDestination()->GetCluster() == pclusterMarked);
+
+    delete ppath;
+    return bCrosses;
+}
+
+//The first sector along ppath, other than the one it is going to, that pside has marked
+//dangerous - or NULL if it crosses none.
+static IclusterIGC* FirstMarkedCluster(PathList* ppath, IsideIGC* pside, IclusterIGC* pclusterTarget)
+{
+    if (ppath == NULL)
+        return NULL;
+
+    for (PathLink* pl = ppath->first(); (pl != NULL); pl = pl->next())
+    {
+        IclusterIGC*    pcluster = pl->data().pwarp->GetDestination()->GetCluster();
+
+        if ((pcluster != pclusterTarget) && (pcluster->GetHighlight(pside->GetObjectID()) == c_chDanger))
+            return pcluster;
+    }
+
+    return NULL;
+}
+
+//Have a drone say what the side's danger marks are doing to its route, if that is news:
+//that it is going round a marked sector, or - with a voice line, since the chat alone is
+//easy to miss - that there is no way round one and it is about to fly through.
+//
+//Called whenever a drone commits to an aleph, which covers every new order and every leg,
+//and for all of the side's drones when a sector is marked. The route looked at is the one
+//GotoPlan flies (FindRouteList from where the ship is), and "would otherwise have crossed"
+//is the same search with the marks ignored. The sector the drone is going to is not avoided,
+//since being sent somewhere is an instruction to arrive there, but if it is marked the drone
+//says so, with a voice line, before anything about the route.
+static void AnnounceDangerRoute(IshipIGC* pship)
+{
+    if (pship->GetPilotType() >= c_ptPlayer)
+        return;
+
+    CFSShip*        pfsShip  = (CFSShip*)(pship->GetPrivateData());
+    IsideIGC*       pside    = pship->GetSide();
+    IclusterIGC*    pcluster = pship->GetCluster();
+    ImodelIGC*      pmodelPlan = pship->GetCommandTarget(c_cmdPlan);
+
+    if ((pfsShip == NULL) || (pside == NULL))
+        return;
+
+    //A rip does not fly the route, so nothing on it matters.
+    IclusterIGC*    pclusterTarget = (pcluster && pmodelPlan && !pship->fRipcordActive())
+                                     ? pship->GetMission()->GetIgcSite()->GetCluster(pship, pmodelPlan)
+                                     : NULL;
+
+    if ((pclusterTarget == NULL) || (pclusterTarget == pcluster))
+    {
+        pfsShip->SetDangerRouteNotice(CFSShip::drnNone, NULL, NULL);
+        return;
+    }
+
+    char    szMessage[128];
+
+    if (pclusterTarget->GetHighlight(pside->GetObjectID()) == c_chDanger)
+    {
+        if (!pfsShip->SetDangerRouteNotice(CFSShip::drnDestination, pmodelPlan, pclusterTarget))
+            return;
+
+        sprintf_s(szMessage, "Heading into %s - it is a marked sector.", pclusterTarget->GetName());
+        pship->GetMission()->GetIgcSite()->SendChat(pship, CHAT_TEAM, pside->GetObjectID(),
+                                                     droneAintGonnaWorkSound, szMessage);
+        return;
+    }
+
+    bool    bCoward = (pship->GetPilotType() < c_ptCarrier);
+    const Vector&   position = pship->GetPosition();
+
+    PathList*       ppath = FindRouteList(pcluster, position, pside, pmodelPlan, bCoward);
+    IclusterIGC*    pclusterForced = FirstMarkedCluster(ppath, pside, pclusterTarget);
+    delete ppath;
+
+    IclusterIGC*    pclusterAvoided = NULL;
+    if (pclusterForced == NULL)
+    {
+        //The route it would take if nothing were marked, by the same steps FindRouteList
+        //takes: friendly space first if it is a coward, then anywhere.
+        PathList*   ppathUnmarked = bCoward
+                                    ? FindPathList(pcluster, position, pside, pmodelPlan, true, false)
+                                    : NULL;
+        if (ppathUnmarked == NULL)
+            ppathUnmarked = FindPathList(pcluster, position, pside, pmodelPlan, false, false);
+
+        pclusterAvoided = FirstMarkedCluster(ppathUnmarked, pside, pclusterTarget);
+        delete ppathUnmarked;
+    }
+
+    if (pclusterForced)
+    {
+        if (!pfsShip->SetDangerRouteNotice(CFSShip::drnForced, pmodelPlan, pclusterForced))
+            return;
+
+        sprintf_s(szMessage, "No way around %s - going through the marked sector.", pclusterForced->GetName());
+        pship->GetMission()->GetIgcSite()->SendChat(pship, CHAT_TEAM, pside->GetObjectID(),
+                                                     droneAintGonnaWorkSound, szMessage);
+    }
+    else if (pclusterAvoided)
+    {
+        if (!pfsShip->SetDangerRouteNotice(CFSShip::drnRerouted, pmodelPlan, pclusterAvoided))
+            return;
+
+        sprintf_s(szMessage, "Rerouting around %s (marked sector).", pclusterAvoided->GetName());
+        pship->GetMission()->GetIgcSite()->SendChat(pship, CHAT_TEAM, pside->GetObjectID(),
+                                                     droneEnemyOnScopeSound, szMessage);
+    }
+    else
+        pfsShip->SetDangerRouteNotice(CFSShip::drnNone, NULL, NULL);
+}
+
+//Tell every drone of pside whose route runs through pclusterMarked to choose a new one.
+//Players route themselves and are left alone. What the drones say about it is
+//AnnounceDangerRoute's, once the mark is in place.
+static void ReplanRoutesThrough(IsideIGC* pside, IclusterIGC* pclusterMarked)
+{
+    for (ShipLinkIGC* psl = pside->GetShips()->first(); (psl != NULL); psl = psl->next())
+    {
+        IshipIGC* pshipDrone = psl->data();
+
+        if (pshipDrone->GetPilotType() >= c_ptPlayer)
+            continue;
+
+        ImodelIGC* pmodelPlan = pshipDrone->GetCommandTarget(c_cmdPlan);
+
+        //No committed aleph means it is not partway along a route between sectors: there
+        //is no decision here for the mark to overturn.
+        if (!pmodelPlan || !pshipDrone->GetWaypointWarp() || !pshipDrone->GetCluster())
+            continue;
+
+        if (!RouteCrossesCluster(pshipDrone, pmodelPlan, pclusterMarked))
+            continue;
+
+        pshipDrone->ReplanRoute();
+    }
+}
 
 /*-------------------------------------------------------------------------
  * OnAppMessage
@@ -4836,14 +5052,14 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       pMission   = pfsMission->GetIGCMission();
   }
 
-  ttPreHandler.Stop("...for message type %s from %s", g_rgszMsgNames[pfm->fmid],
+  ttPreHandler.Stop("...for message type %s from %s", SafeMsgName(pfm->fmid),
                     pfsPlayer ? pfsPlayer->GetName() : "<unknown>");
 
   if (!pfsPlayer && (pfm->fmid != FM_C_LOGONREQ))
   {
     _AGCModule.TriggerEvent(NULL, AllsrvEventID_MsgFromUnknownPlayer, "", -1, -1, -1, 2,
         "DPNID", VT_I4, cnxnFrom.GetID(), // pkk - Returns DPNID (DirectPlay network identifier)
-        "MsgName", VT_LPSTR, g_rgszMsgNames[pfm->fmid]); // pkk - This should return FedSrvMsgID text, but somehow it doesn't
+        "MsgName", VT_LPSTR, SafeMsgName(pfm->fmid)); // pkk - This should return FedSrvMsgID text, but somehow it doesn't
   }
   else
   switch(pfm->fmid)
@@ -4920,6 +5136,17 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
       TrapHackBoot(pfmChat->cbMessage >= 0);
       TrapHackBoot(pfmChat->ibMessage == sizeof(FMD_CS_CHATMESSAGE));
+
+      // R3 #3 / M5 - The Message var-length field is consumed by _strnicmp/_stricmp/
+      // lstrcpy/lstrcmpi as a NUL-terminated C string below. Confirm the field lies
+      // wholly within the received bytes (ibMessage + cbMessage <= cbmsg) AND that its
+      // last in-bounds byte is '\0' before any string op. cbMessage==0 is allowed (no
+      // string; downstream code NULL-checks FM_VAR_REF/pszMsg). ibMessage and cbMessage
+      // are unsigned short (IB/CB); the (int) cast forces signed arithmetic so the sum
+      // cannot wrap, and the cbMessage==0 short-circuit prevents the -1 underflow.
+      TrapHackBoot(pfmChat->ibMessage + (int)pfmChat->cbMessage <= pfmChat->cbmsg);
+      TrapHackBoot(pfmChat->cbMessage == 0 ||
+                   ((char*)pfmChat)[pfmChat->ibMessage + pfmChat->cbMessage - 1] == '\0');
 
 	  // BT - STEAM - Send the message up to the lobby for logging.
 	  ZString targetName;
@@ -5299,6 +5526,17 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
       CASTPFM(pfmBuoy, CS, CHATBUOY, pfm);
       pfmBuoy->cd.sidSender = pfsPlayer->GetIGCShip()->GetObjectID();
+
+      //Buoy IDs are the server's to hand out, because an ID has to name the same buoy
+      //here and on every client. A client can name a buoy this mission already holds -
+      //re-issuing an order against a waypoint that is already up - and that one keeps its
+      //ID, since it is that same buoy. Anything else was minted from the sender's own
+      //provisional range (ImissionIGC::GenerateProvisionalBuoyID) and gets a real ID
+      //stamped on it here, before the message is read or passed on, so that the buoy the
+      //server builds, the one echoed to the rest of the side, and the one the following
+      //ORDER_CHANGE names are all the same buoy.
+      if (pfsMission->GetIGCMission()->GetBuoy(pfmBuoy->db.buoyID) == NULL)
+          pfmBuoy->db.buoyID = pfsMission->GetIGCMission()->GenerateNewBuoyID();
 
       ForwardChatMessage(pfsMission, pfsPlayer, pfm,
                          &(pfmBuoy->cd),
@@ -5804,8 +6042,6 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
     case FM_C_LOGONREQ:
     {
-      CQLogonStats * pquery = new CQLogonStats(GotLogonDetails);
-      CQLogonStatsData * pqd = pquery->GetData();
       if (NULL != g.pServerCounters)
         g.pServerCounters->cLoginAttempts++;
 
@@ -5813,15 +6049,23 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       char * szReason = "Sorry Charlie. Something \"weird\" happened."; // default failure message
       bool fRetry = false;
 
-      // sanity check the message
+      // sanity check the message (before allocating pquery, so a TrapHackBootNoPlayer break cannot leak it)
+      // Each string field must lie inside the message and end within its destination buffer,
+      // since it is lstrcpy'd below.
       TrapHackBootNoPlayer(NULL != FM_VAR_REF(pfmLogon, CharacterName)
-          && NULL != memchr(FM_VAR_REF(pfmLogon, CharacterName), 0, c_cbName));
-      TrapHackBootNoPlayer(NULL == FM_VAR_REF(pfmLogon, MissionPassword)
-          || NULL != memchr(FM_VAR_REF(pfmLogon, MissionPassword), 0, c_cbGamePassword));
+          && FM_VAR_STRING_OK(pfmLogon, CharacterName, c_cbName));
+      TrapHackBootNoPlayer(FM_VAR_STRING_OK(pfmLogon, MissionPassword, c_cbGamePassword));
       TrapHackBootNoPlayer(NULL != FM_VAR_REF(pfmLogon, CDKey)
-          && NULL != memchr(FM_VAR_REF(pfmLogon, CDKey), 0, c_cbCDKey));
+          && FM_VAR_STRING_OK(pfmLogon, CDKey, c_cbCDKey));
 
-      if (pfmLogon->fedsrvVer == MSGVER)
+      // The receive loop accepts a LOGONREQ that ends at fedsrvVer (older or NO_STEAM clients),
+      // so fields after it are only read when the whole struct is present.
+      bool fFullLogon = pfmLogon->cbmsg >= sizeof(FMD_C_LOGONREQ);
+
+      CQLogonStats * pquery = new CQLogonStats(GotLogonDetails);
+      CQLogonStatsData * pqd = pquery->GetData();
+
+      if (pfmLogon->fedsrvVer == MSGVER && fFullLogon)
       { // ok, they have the right version of the client
         // Now we need to look them up to make sure they logged in
 
@@ -5903,11 +6147,20 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         lstrcpy(pqd->szCDKey, FM_VAR_REF(pfmLogon, CDKey));
         pqd->fValid = fValid;
         pqd->dwConnectionID = cnxnFrom.GetID();
+        pqd->fDrmFailed = false;
+        pqd->steamID = 0; // set below only from a Steam logon; bypass logons have none
 
 		// BT - STEAM
 		if (g.bEnforceSteamDRM == true && strcmp(pqd->szCDKey, g.szBotAuthenticationGuid) != 0)
 		{
-			Strcpy(pqd->szDrmHash, pfmLogon->drmHash);
+			// Clients without Steam leave drmHash uninitialized, so it is only read here, where DRM is enforced and
+			// the bot bypass does not apply. One that is not NUL-terminated is no valid hash: treat it as empty, so
+			// it fails the DRM check below (the developer bypass still applies).
+			if (NULL != memchr(pfmLogon->drmHash, 0, sizeof(pfmLogon->drmHash)))
+				Strcpy(pqd->szDrmHash, pfmLogon->drmHash);
+			else
+				pqd->szDrmHash[0] = '\0';
+
 			pqd->steamID = pfmLogon->steamID;
 
 			int tokenCRC = 0;
@@ -5916,10 +6169,15 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 				tokenCRC = MemoryCRC(pfmLogon->steamAuthTicket, pfmLogon->steamAuthTicketLength);
 
 			// BT - STEAM - Enable anyone in the Microsoft Allegiance - Developer group to connect to the game server with any client.
-			if (CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pqd->steamID) == false)
+			// This is the receive thread, so it never waits for Steam here. With Steam authentication on, the logon
+			// thread checks the developer group once the user is authenticated (Steam only answers group requests
+			// for authenticated users anyway). Without it, only an answer that is already cached counts.
+			DrmVerifier drmVerifier;
+			if (drmVerifier.CheckDrm(tokenCRC, pqd->szDrmHash) == false)
 			{
-				DrmVerifier drmVerifier;
-				if (drmVerifier.CheckDrm(tokenCRC, pqd->szDrmHash) == false)
+				pqd->fDrmFailed = true;
+
+				if (g.bUseSteamAuthentication == false && CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pqd->steamID) == false)
 				{
 					debugf("steam DRM check failed: %s\n", pqd->szDrmHash);
 
@@ -5946,13 +6204,31 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 			// the steam security.
 			&& strcmp(pqd->szCDKey, g.szBotAuthenticationGuid) != 0)
 		{
+			if (pfmLogon->steamAuthTicketLength > sizeof(pqd->steamAuthTicket))
+			{
+				debugf("steam auth ticket length out of range: %u\n", pfmLogon->steamAuthTicketLength);
+
+				pqd->fValid = false;
+				pqd->fRetry = false;
+				Strcpy(pqd->szReason, "Your client sent an invalid Steam authentication ticket. This action has been logged.");
+				PostThreadMessage(g.idReceiveThread, wm_sql_querydone, (WPARAM)NULL, (LPARAM)pquery);
+				break;
+			}
+
 			memcpy(pqd->steamAuthTicket, pfmLogon->steamAuthTicket, pfmLogon->steamAuthTicketLength);
 			pqd->steamAuthTicketLength = pfmLogon->steamAuthTicketLength;
 			pqd->steamID = pfmLogon->steamID;
 
 			CSteamValidation *steamValidation = new CSteamValidation(g.idReceiveThread, pqd->characterID, pquery, pqd);
 			DWORD threadID;
-			CreateThread(NULL, 0, LogonThread, steamValidation, 0, &threadID);
+			HANDLE hLogonThread = CreateThread(NULL, 0, LogonThread, steamValidation, 0, &threadID);
+			if (hLogonThread != NULL)
+			{
+				// LogonThread is fire-and-forget (it deletes steamValidation itself and posts wm_sql_querydone
+				// to dispose pquery); closing the handle now does not stop the thread, it just releases the
+				// kernel handle so it is not leaked once the thread eventually exits.
+				CloseHandle(hLogonThread);
+			}
 		}
 		else
 		{
@@ -6006,6 +6282,13 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
 				PostThreadMessage(g.idReceiveThread, wm_sql_querydone, (WPARAM)NULL, (LPARAM)logonDetailsQuery);
 			}
+
+#if defined(ALLSRV_STANDALONE)
+			// This (non-Steam / bot / steam-auth-disabled) path never hands pquery to CSteamValidation and,
+			// in ALLSRV_STANDALONE builds, the g.sql.PostQuery(pquery) call below is compiled out, so dispose pquery here.
+			delete pquery;
+			pquery = NULL;
+#endif
 		}
 
 		//DWORD threadID;
@@ -6050,11 +6333,18 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       } // if correct messaging version
       else
       {
+        // client version mismatch: the version-ok block above (which owns/disposes pquery) was skipped, so free it here to avoid a leak.
+        delete pquery;
+        pquery = NULL;
+
         if (NULL != g.pServerCounters)
           g.pServerCounters->cLoginsFailed++;
         char szVerError[350];
 
-        if (pfmLogon->fedsrvVer < MSGVER)
+        if (pfmLogon->fedsrvVer == MSGVER) // same version but a short message: built without the steam fields
+          wsprintf(szVerError, "Your client was built differently from this server and can't connect to it.  "
+            "Please use the official release of the game.");
+        else if (pfmLogon->fedsrvVer < MSGVER)
           wsprintf(szVerError, "The server you are trying to play on has a newer version than you.  "
             "Please go play online to get the latest auto-update.  If this doesn't work, try deleting "
             "the file 'filelist.txt' from the install directory and restarting the application.");
@@ -6752,29 +7042,57 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         break;
 
 	  // BT - STEAM - Enable moderators to ban players by context menu.
-	  bool isModerator = CSteamUserGroupStatus::IsMemberOfModeratorsGroup(pfsPlayer->GetCDKey()) || CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pfsPlayer->GetCDKey());
+	  bool isModerator = false;
+	  bool staffKnown = TryGetStaffStatus(pfsPlayer, isModerator);
 
 
       IsideIGC* pside = pfsPlayer->GetSide(); // player's side
       assert (pside);
       SideID    sideID = pside->GetObjectID();
       if (sideID < 0 && sideID != SIDE_TEAMLOBBY && isModerator == false)
+      {
+          if (staffKnown == false)
+              SendStaffStatusPending(pfsMission, pfsPlayer);
           break;
+      }
 
       CASTPFM(pfmQuitMission, CS, QUIT_MISSION, pfm);
 
       CFSShip * pfssAck = CFSShip::GetShipFromID(pfmQuitMission->shipID);
+
+      // Player already went away, so do nothing. Only players can be removed from a mission:
+      // GetPlayer() is just a cast, so a drone's ship must not get past here.
+      if (!pfssAck || !pfssAck->IsPlayer())
+        break;
+
 	  CFSPlayer * pfspAck = pfssAck->GetPlayer();
 
-      if (!pfssAck) // player already went away, so do nothing
-        break;
-	  
+	  // Until Steam says whether this player is a moderator, only do what any player may: quit, or (as leader)
+	  // boot a teammate. Anything else may be a moderator's action, so refuse it rather than boot them as a hacker.
+	  if (isModerator == false && staffKnown == false)
+	  {
+		  bool fBoot = (pfsPlayer->GetShipID() != pfmQuitMission->shipID);
+		  bool fPlayerRequest = ((pfsPlayer == pfssAck) ||
+		                         ((pfsPlayer == pfsMission->GetLeader(sideID)) && (pfssAck->GetSide() == pside)))
+		                        && pfmQuitMission->reason == (fBoot ? QSR_LeaderBooted : QSR_Quit);
+		  if (fPlayerRequest == false)
+		  {
+			  SendStaffStatusPending(pfsMission, pfsPlayer);
+			  break;
+		  }
+	  }
+
 	  // BT - STEAM - Enable moderators to ban players by context menu.
-	  if (isModerator == true && pfspAck->IsPlayer())
+	  if (isModerator == true)
 	  {
 		  char szMessageParam[1024];
+		  szMessageParam[0] = '\0';
+
+		  // The message comes from the client: it must fit the buffer and be terminated before it is copied.
+		  TrapHackBoot(FM_VAR_STRING_OK(pfmQuitMission, szMessageParam, sizeof(szMessageParam)));
+
 		  if (FM_VAR_REF(pfmQuitMission, szMessageParam))
-			  lstrcpy(szMessageParam, FM_VAR_REF(pfmQuitMission, szMessageParam));
+			  Strcpy(szMessageParam, FM_VAR_REF(pfmQuitMission, szMessageParam));
 
 		  try {
 			  pfsMission->RemovePlayerFromMission(pfspAck, pfmQuitMission->reason, szMessageParam);
@@ -6826,15 +7144,20 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         break;
 
 	  // BT - STEAM - Enable moderators to ban players by context menu.
-	  bool isModerator = CSteamUserGroupStatus::IsMemberOfModeratorsGroup(pfsPlayer->GetCDKey()) 
-		  || CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pfsPlayer->GetCDKey()) 
-		  || strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0; // BT - WOPR
+	  bool isModerator = strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0; // BT - WOPR
+	  bool staffKnown = true;
+	  if (isModerator == false)
+		  staffKnown = TryGetStaffStatus(pfsPlayer, isModerator);
 
       IsideIGC* pside = pfsPlayer->GetSide(); // player's side
       assert (pside);
       SideID    sideID = pside->GetObjectID();
       if (sideID < 0 && isModerator == false)
+      {
+        if (staffKnown == false)
+          SendStaffStatusPending(pfsMission, pfsPlayer);
         break;
+      }
 
       CASTPFM(pfmQuitSide, CS, QUIT_SIDE, pfm);
 
@@ -6848,14 +7171,33 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 	  if (isModerator == true && pfssAck->IsPlayer())
 	  {
 		  char szMessageParam[1024];
+		  szMessageParam[0] = '\0';
+
+		  // The message comes from the client: it must fit the buffer and be terminated before it is copied.
+		  TrapHackBoot(FM_VAR_STRING_OK(pfmQuitSide, szMessageParam, sizeof(szMessageParam)));
+
 		  if (FM_VAR_REF(pfmQuitSide, szMessageParam))
-			  lstrcpy(szMessageParam, FM_VAR_REF(pfmQuitSide, szMessageParam));
+			  Strcpy(szMessageParam, FM_VAR_REF(pfmQuitSide, szMessageParam));
 
 		  pfsMission->RemovePlayerFromSide(pfspAck, pfmQuitSide->reason, szMessageParam);
 		  break;
 	  }
 
       TrapHackBoot(pfssAck->IsPlayer());
+
+	  // As in QUIT_MISSION: until Steam says whether this player is a moderator, only do what any player may.
+	  if (isModerator == false && staffKnown == false)
+	  {
+		  bool fBoot = (pfsPlayer->GetShipID() != pfmQuitSide->shipID);
+		  bool fPlayerRequest = ((pfsPlayer == pfssAck) ||
+		                         ((pfsPlayer == pfsMission->GetLeader(sideID)) && (pfssAck->GetSide() == pside)))
+		                        && pfmQuitSide->reason == (fBoot ? QSR_LeaderBooted : QSR_Quit);
+		  if (fPlayerRequest == false)
+		  {
+			  SendStaffStatusPending(pfsMission, pfsPlayer);
+			  break;
+		  }
+	  }
 
       // the player must be the team leader or be booting themselves
       // (but the client might mistakenly think it's the team leader)
@@ -7370,8 +7712,65 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 	case FM_CS_HIGHLIGHT_CLUSTER:
 	{
 		CASTPFM(pfmHC, CS, HIGHLIGHT_CLUSTER, pfm);
-		
-		g.fm.ForwardMessage(CFSSide::FromIGC(pfsPlayer->GetSide())->GetGroup(),pfmHC, FM_GUARANTEED);
+
+		IsideIGC* pside = pfsPlayer->GetSide();
+		TrapHackBoot(pside);
+		TrapHackBoot(pfmHC->highlight < c_chMax);
+		TrapHackBoot(pfsMission->GetLeader(pside->GetObjectID()) == pfsPlayer);
+
+		//The server needs the mark too: a sector marked dangerous is routed around by the
+		//side's drones, and their orders are pathed here.
+		IclusterIGC* pcluster = pfsMission->GetIGCMission()->GetCluster(pfmHC->clusterID);
+		TrapHackBoot(pcluster);
+
+		const SideID           sid = pside->GetObjectID();
+		const ClusterHighlight highlightOld = pcluster->GetHighlight(sid);
+
+		//A mark changes the map under ships that are already on their way, and the search
+		//that chose their route only runs when a plan is set or its target moves sector.
+		//So the ships whose route runs through this sector are found here and told to
+		//choose again.
+		//
+		//This has to happen before the mark is applied: afterwards the search keeps out of
+		//the sector, so a route that used to go through it can no longer be recognised.
+		//Replanning early is safe - ReplanRoute only throws the flown leg away, and the
+		//search that replaces it does not run until the next Execute, by which time the
+		//mark is set.
+		if ((pfmHC->highlight == c_chDanger) && (highlightOld != c_chDanger))
+			ReplanRoutesThrough(pside, pcluster);
+
+		pcluster->SetHighlight(sid, pfmHC->highlight);
+
+		//Clearing a mark opens the sector back up, and the routes that gain by it are the
+		//ones that now want to go through it - which is the search after the mark is gone.
+		if ((highlightOld == c_chDanger) && (pfmHC->highlight != c_chDanger))
+			ReplanRoutesThrough(pside, pcluster);
+
+		//Now that the mark is in place, each drone says what it does to its route: going
+		//round it, or no way round. Done for every drone, not just those replanned above,
+		//because a drone that has not yet committed to an aleph is affected just the same.
+		//Clearing a mark is not announced; it only forgets what was said, so a later mark is
+		//announced again. The next aleph each drone commits to re-checks its route anyway.
+		if ((pfmHC->highlight == c_chDanger) != (highlightOld == c_chDanger))
+		{
+			bool bMarked = (pfmHC->highlight == c_chDanger);
+
+			for (ShipLinkIGC* psl = pside->GetShips()->first(); (psl != NULL); psl = psl->next())
+			{
+				IshipIGC*   pshipSide = psl->data();
+
+				if (bMarked)
+					AnnounceDangerRoute(pshipSide);
+				else if (pshipSide->GetPilotType() < c_ptPlayer)
+				{
+					CFSShip* pfsShipSide = (CFSShip*)(pshipSide->GetPrivateData());
+					if (pfsShipSide)
+						pfsShipSide->SetDangerRouteNotice(CFSShip::drnNone, NULL, NULL);
+				}
+			}
+		}
+
+		g.fm.ForwardMessage(CFSSide::FromIGC(pside)->GetGroup(),pfmHC, FM_GUARANTEED);
 	}
 	break;
 
@@ -7724,7 +8123,9 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       }
 
       CASTPFM(pfmRipcord, C, RIPCORD_REQUEST, pfm);
-      RequestRipcord(pfsPlayer->GetIGCShip(), pfsMission->GetIGCMission()->GetCluster(pfmRipcord->sidRipcord));
+      RequestRipcord(pfsPlayer->GetIGCShip(),
+                     pfsMission->GetIGCMission()->GetCluster(pfmRipcord->sidRipcord),
+                     pfmRipcord->bHasGoal ? &(pfmRipcord->positionGoal) : NULL);
     }
     break;
 
@@ -7821,7 +8222,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
   assert(0 == g.fm.CbUsedSpaceInOutbox());
   //g.fm.SetPriority(c_mcpDefault);
 
-  timerOnAppMessage.Stop("...for message type %s\n", g_rgszMsgNames[pfm->fmid]);
+  timerOnAppMessage.Stop("...for message type %s\n", SafeMsgName(pfm->fmid));
 
   return(S_OK);
 }
@@ -7982,6 +8383,11 @@ void ProcessNetworkMessages()
 	  // w0dk4 join-drop bug fix (allow more time when joining)
 	  int cMsgPayload;
 	  CFSPlayer * pfsPlayer = CFSPlayer::GetPlayerFromConnection(cnxn);
+
+	  // Grant and store the achievements and stats that were waiting for Steam to load this player's stats.
+	  if (pfsPlayer)
+		  pfsPlayer->GetSteamAchievements()->FlushPendingStats();
+
 	  if (pfsPlayer && pfsPlayer->GetJustJoined() == true) {
 		  cMsgPayload = cMsgs;
 		  cnxn.SetQueuePayload(cMsgPayload);
@@ -9361,6 +9767,9 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
   Time timeStartIteration = Time::Now();
   Time timeEndIteration = timeStartIteration;
   Time timeLastSteamCallback = Time::Now();
+
+  // From here on, only this thread may pump Steam or own Steam callback objects.
+  SteamDispatcher::Startup();
   DWORD dwWait = WAIT_TIMEOUT;
   while (dwWait != WAIT_OBJECT_0)
   {
@@ -9385,9 +9794,12 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
                       : 0;
 
 	// BT - STEAM
-	if (Time::Now().clock() - timeLastSteamCallback.clock() > 200) {
+	// This is the only place Steam is pumped (see CSteamDispatcher.h). Logon threads wait on
+	// replies delivered here, so pump often enough that logins are not slowed down. Note that catch(...)
+	// does not catch an access violation inside steamclient.dll; it only covers C++ exceptions.
+	if (Time::Now().clock() - timeLastSteamCallback.clock() > 100) {
 		try {
-			SteamGameServer_RunCallbacks();
+			SteamDispatcher::RunCallbacks();
 		}
 		catch(...) {
 			debugf("SteamGameServer_RunCallbacks() threw an exception of some kind!\n");
@@ -9414,6 +9826,8 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
   printf("Shutting down server...\n");
 
   // BT - STEAM
+  // Destroy the Steam callback objects on the thread that owns them, before Steam goes away.
+  SteamDispatcher::Shutdown();
   SteamGameServer_Shutdown();
 
   // Suspend creation of any objects
@@ -13316,7 +13730,57 @@ void * FedSrvSiteBase::GetDroneFromShip(IshipIGC * pship) // return value is rea
   return pfsShip->IsPlayer() ? NULL : (void *) pfsShip->GetDrone()->GetDrone();
 }
 
+//Tell a set of clients that pship is now ripcording to pmodel, aiming at pcluster.
+static void SendRipcordActivated(IshipIGC*      pship,
+                                 ImodelIGC*     pmodel,
+                                 IclusterIGC*   pcluster,
+                                 CFMRecipient*  precipient)
+{
+    if (precipient == NULL)
+        return;
+
+    BEGIN_PFM_CREATE(g.fm, pfmRA, S, RIPCORD_ACTIVATE)
+    END_PFM_CREATE
+    pfmRA->shipidRipcord = pship->GetObjectID();
+
+    pfmRA->otRipcord = pmodel->GetObjectType();
+    pfmRA->oidRipcord = pmodel->GetObjectID();
+    pfmRA->sidRipcord = pcluster->GetObjectID();
+
+    g.fm.SendMessages(precipient, FM_GUARANTEED, FM_FLUSH);
+}
+
+//Tell everyone who was told about the rip that it is over, either way it ended. The side
+//group is the one that matters: it reaches the ship's own side wherever they are, which is
+//who draws its route. bLanded keeps the "ripcord aborted" sound for an actual abort.
+static void SendRipcordEnded(IshipIGC* pship, bool bLanded)
+{
+    IclusterIGC*    pcluster = pship->GetCluster();
+    CFSSide*        pfsSide  = CFSSide::FromIGC(pship->GetSide());
+
+    for (int i = 0; i < 2; i++)
+    {
+        CFMRecipient*   precipient = (i == 0)
+                                     ? (CFMRecipient*)(pfsSide ? pfsSide->GetGroup() : NULL)
+                                     : (CFMRecipient*)(pcluster ? GetGroupSectorFlying(pcluster) : NULL);
+        if (precipient == NULL)
+            continue;
+
+        BEGIN_PFM_CREATE(g.fm, pfmRipcordAborted, S, RIPCORD_ABORTED)
+        END_PFM_CREATE
+        pfmRipcordAborted->shipidRipcord = pship->GetObjectID();
+        pfmRipcordAborted->bLanded = bLanded;
+
+        g.fm.SendMessages(precipient, FM_GUARANTEED, FM_FLUSH);
+    }
+}
+
 void FedSrvSiteBase::RequestRipcord(IshipIGC* pship, IclusterIGC* pcluster)
+{
+    RequestRipcord(pship, pcluster, NULL);
+}
+
+void FedSrvSiteBase::RequestRipcord(IshipIGC* pship, IclusterIGC* pcluster, const Vector* ppositionGoal)
 {
     IclusterIGC*    pclusterShip = pship->GetCluster();
 
@@ -13332,10 +13796,7 @@ void FedSrvSiteBase::RequestRipcord(IshipIGC* pship, IclusterIGC* pcluster)
 
             pship->SetRipcordModel(NULL);
 			pship->SetStateBits(droneRipMaskIGC, 0);  //Xynth #188 7/2010
-            BEGIN_PFM_CREATE(g.fm, pfmRipcordAborted, S, RIPCORD_ABORTED)
-            END_PFM_CREATE
-            pfmRipcordAborted->shipidRipcord = pship->GetObjectID();
-            g.fm.SendMessages(GetGroupSectorFlying(pclusterShip), FM_GUARANTEED, FM_FLUSH);
+            SendRipcordEnded(pship, false);
         }
     }
     else if ((pmodelRipcord == NULL) ||
@@ -13343,7 +13804,7 @@ void FedSrvSiteBase::RequestRipcord(IshipIGC* pship, IclusterIGC* pcluster)
     {
         assert (pclusterShip);
 
-        ImodelIGC*    pmodelNew = pship->FindRipcordModel(pcluster);
+        ImodelIGC*    pmodelNew = pship->FindRipcordModel(pcluster, ppositionGoal);
         if (pmodelNew)
         {
             ImodelIGC*  pmodelOld = pship->GetRipcordModel();
@@ -13353,19 +13814,22 @@ void FedSrvSiteBase::RequestRipcord(IshipIGC* pship, IclusterIGC* pcluster)
                 pship->ResetRipcordTimeLeft();
             }
 
-            if ((pmodelNew != pmodelOld) && pfsShip->IsPlayer())
+            if (pmodelNew != pmodelOld)
             {
-                BEGIN_PFM_CREATE(g.fm, pfmRA, S, RIPCORD_ACTIVATE)
-                END_PFM_CREATE
-                pfmRA->shipidRipcord = pship->GetObjectID();
+                //The side always has to be told, and told which model: the command view draws
+                //a ripcording ship's route from the teleport it is heading for, so a client
+                //that only knows "it is ripcording" draws the flight the pilot has already
+                //given up on. Drones were never announced at all, which is why an auto-
+                //teleporting miner's line came off the aleph it was flying to.
+                CFSSide*    pfsSide = CFSSide::FromIGC(pship->GetSide());
+                SendRipcordActivated(pship, pmodelNew, pcluster,
+                                     pfsSide ? pfsSide->GetGroup() : NULL);
 
-                pfmRA->otRipcord = pmodelNew->GetObjectType();
-                pfmRA->oidRipcord = pmodelNew->GetObjectID();
-                pfmRA->sidRipcord = pcluster->GetObjectID();
-
-                g.fm.SendMessages((pmodelOld == NULL)
-                                  ? (CFMRecipient*)(GetGroupSectorFlying(pclusterShip))
-                                  : (CFMRecipient*)(pfsShip->GetPlayer()->GetConnection()), FM_GUARANTEED, FM_FLUSH);
+                //And, as before, everyone in the sector sees a player's rip start, so that
+                //the ripcord effect plays for them too.
+                if (pfsShip->IsPlayer() && (pmodelOld == NULL))
+                    SendRipcordActivated(pship, pmodelNew, pcluster,
+                                         GetGroupSectorFlying(pclusterShip));
             }
         }
         else if (pfsShip->IsPlayer())
@@ -13427,11 +13891,7 @@ bool FedSrvSiteBase::ContinueRipcord(IshipIGC* pship, ImodelIGC* pmodel)
     if (!rc)
     {
 		pship->SetStateBits(droneRipMaskIGC, 0);  //Xynth #188 7/2010
-        BEGIN_PFM_CREATE(g.fm, pfmRipcordAborted, S, RIPCORD_ABORTED)
-        END_PFM_CREATE
-        pfmRipcordAborted->shipidRipcord = pship->GetObjectID();
-        g.fm.SendMessages(GetGroupSectorFlying(pship->GetCluster()), FM_GUARANTEED, FM_FLUSH);
-
+        SendRipcordEnded(pship, false);
     }
 
     return rc;
@@ -13454,10 +13914,7 @@ bool FedSrvSiteBase::UseRipcord(IshipIGC* pship, ImodelIGC* pmodel)
             {
 				pship->SetStateBits(droneRipMaskIGC, 0); //Xynth #188 7/2010
                 //No energy for ripcord
-                BEGIN_PFM_CREATE(g.fm, pfmRipcordAborted, S, RIPCORD_ABORTED)
-                END_PFM_CREATE
-                pfmRipcordAborted->shipidRipcord = pship->GetObjectID();
-                g.fm.SendMessages(GetGroupSectorFlying(pship->GetCluster()), FM_GUARANTEED, FM_FLUSH);
+                SendRipcordEnded(pship, false);
 
                 return true;
             }
@@ -13500,6 +13957,12 @@ bool FedSrvSiteBase::UseRipcord(IshipIGC* pship, ImodelIGC* pmodel)
 
     CFSShip* pfsShip = (CFSShip*)pship->GetPrivateData();
     pfsShip->ShipStatusSpotted(pship->GetSide());
+
+    //The rip landed. CshipIGC::Update drops the ripcord model as soon as we return, but only
+    //here - the ship update that goes out with the cluster change is built while it is still
+    //set, so without this the client would be left holding a teleport the ship has already
+    //arrived at, and would draw its route from there for the rest of the game.
+    SendRipcordEnded(pship, true);
 
     return true;
 }
@@ -13699,17 +14162,50 @@ void FedSrvSiteBase::ClusterUpdateEvent(IclusterIGC* c)
 void FedSrvSiteBase::CommandChangedEvent(Command i, IshipIGC * pship, ImodelIGC* ptarget, CommandID cid)
 {
     // forward the command change to everyone on the side.
-    IclusterIGC*    pcluster;
+    IclusterIGC*    pcluster = NULL;
 
     if ((i == c_cmdAccepted) ||
-        ((i == c_cmdCurrent) &&
-         (pship->GetPilotType() >= c_ptPlayer) &&
-         (pcluster = pship->GetCluster()) && //intentional =
-         (pship->IsUsingAreaOfEffectWeapon())))
+        (i == c_cmdPlan) ||
+        (
+            (i == c_cmdCurrent) &&
+            (pship->GetPilotType() >= c_ptPlayer) &&
+            (pcluster = pship->GetCluster()) && //intentional =
+            (pship->IsUsingAreaOfEffectWeapon())
+            )
+        )
     {
+        //A client cannot be told an order naming an object it does not have - the lookup
+        //fails, the order lands as NULL, and nothing ever restates it, so the ship keeps the
+        //route it had before. A drone only ever commits to a target one of our own ships can
+        //already see (CshipIGC::CanSee), but that includes what a single ship has in scanner
+        //range, which can be ahead of what the side has been shown: a miner arriving in a
+        //sector picks a rock its own scanner found before the spotting pass reveals it.
+        //Revealing it here is what that pass would do a moment later anyway, and it marks the
+        //object seen, so the later pass then does nothing.
+        IsideIGC*   psideShip = pship->GetSide();
+        if (ptarget && psideShip && !ptarget->SeenBySide(psideShip))
+        {
+            ObjectType  otTarget = ptarget->GetObjectType();
+            if ((otTarget == OT_asteroid) || (otTarget == OT_station) || (otTarget == OT_warp))
+                ptarget->SetSideVisibility(psideShip, true);
+        }
+
+        //If the target is a buoy, export it to the side first. Only to the side: a waypoint
+        //is that side's own, and c_cmdCurrent goes out to the whole sector, enemies included.
+        //The client never holds a buoy named in c_cmdCurrent anyway (it drops one on arrival).
+        if (ptarget && (ptarget->GetObjectType() == OT_buoy) && (i != c_cmdCurrent) &&
+            psideShip && CFSSide::FromIGC(psideShip))
+        {
+            CFMRecipient* precipBuoy = CFSSide::FromIGC(psideShip)->GetGroup();
+
+            g.fm.SetDefaultRecipient(precipBuoy, FM_GUARANTEED);
+            ExportObj(ptarget, OT_buoy, NULL);
+            g.fm.SendMessages(precipBuoy, FM_GUARANTEED, FM_FLUSH);
+        }
+
         BEGIN_PFM_CREATE(g.fm, pfmOC, CS, ORDER_CHANGE)
-        END_PFM_CREATE
-        pfmOC->command = i;
+            END_PFM_CREATE
+            pfmOC->command = i;
         pfmOC->shipID = pship->GetObjectID();
         pfmOC->commandID = cid;
         if (ptarget)
@@ -13724,12 +14220,48 @@ void FedSrvSiteBase::CommandChangedEvent(Command i, IshipIGC * pship, ImodelIGC*
         }
 
         bool fCurrentTarget = (i == c_cmdCurrent);
-        g.fm.SendMessages(fCurrentTarget
-                              ? GetGroupSectorFlying(pcluster)
-                              : CFSSide::FromIGC(pship->GetSide())->GetGroup(),
-                          fCurrentTarget ? FM_NOT_GUARANTEED : FM_GUARANTEED, FM_FLUSH);
+        CFSSide*    pfsSide = CFSSide::FromIGC(pship->GetSide());
+        CFMRecipient*   precipient = fCurrentTarget
+            ? (CFMRecipient*)GetGroupSectorFlying(pcluster)
+            : (CFMRecipient*)(pfsSide ? pfsSide->GetGroup() : NULL);
+
+        g.fm.SendMessages(precipient,
+            fCurrentTarget ? FM_NOT_GUARANTEED : FM_GUARANTEED, FM_FLUSH);
     }
 }
+void FedSrvSiteBase::WarpWaypointChangedEvent(IshipIGC* pship, IwarpIGC* pwarp)
+{
+    //Only drones commit to a warp for a whole leg. A player can switch on autopilot, but
+    //that runs on their own client (BaseClient sets it; the server never calls
+    //SetAutopilot on a player's ship), so CshipIGC::PlotShipMove never runs GotoPlan for
+    //one here and this hook does not fire for them in the first place. The test is what
+    //says so, and matches how autopilot is filtered elsewhere in IGC
+    //(CclusterIGC::Update). Nothing repeats either way: SetWaypointWarp only raises the
+    //event when the warp actually changes, which is once per leg.
+    if (pship->GetPilotType() >= c_ptPlayer)
+        return;
+
+    IsideIGC*   pside = pship->GetSide();
+    if (pside == NULL)
+        return;
+
+    CFMRecipient*   precip = CFSSide::FromIGC(pside)->GetGroup();
+
+    BEGIN_PFM_CREATE(g.fm, pfmWW, S, WARP_WAYPOINT)
+    END_PFM_CREATE
+    pfmWW->shipID = pship->GetObjectID();
+    pfmWW->oidWarp = pwarp ? pwarp->GetObjectID() : NA;
+
+    //Guaranteed: the client holds this until it is told otherwise, so a dropped
+    //message would leave it drawing a leg the ship gave up on.
+    g.fm.SendMessages(precip, FM_GUARANTEED, FM_FLUSH);
+
+    //A drone has just chosen which way to go, which is the moment to say whether a marked
+    //sector is in the way. Once per order (AnnounceDangerRoute keeps track), not per leg.
+    if (pwarp)
+        AnnounceDangerRoute(pship);
+}
+
 void     FedSrvSiteBase::CreateBuildingEffect(Time           now,
                                               IasteroidIGC*  pasteroid,
                                               IshipIGC*      pshipBuilder)
