@@ -1,0 +1,8 @@
+name: "Allegiance CodeQL Config"
+
+paths-ignore:
+  # Legacy Windows Script Host (JScript) files using COM/ActiveX syntax not valid in ECMAScript
+  - 'src/Pigs/Piglets/include/common.js'
+  - 'src/Pigs/Piglets/include/dijkstra.js'
+  - 'src/Pigs/Scripts/AllSrvVerInfo.js'
+  - 'src/Pigs/Scripts/DeployPigs.js'
