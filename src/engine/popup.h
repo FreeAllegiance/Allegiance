@@ -43,6 +43,12 @@ public:
     virtual TRef<Image> GetImage(Engine* pengine);
 
     virtual Pane*       GetPane() = 0;
+
+    // Its image is as large as the window and places itself in it, so it always opens at 0, 0
+    virtual bool        FillsWindow() { return false; }
+
+    // Clicks reach what is under it. The keys still go to the popup.
+    virtual bool        LetsClicksThrough() { return false; }
 };
 
 TRef<IPopup> CreatePanePopup(Pane* ppane);

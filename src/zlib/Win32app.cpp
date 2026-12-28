@@ -90,6 +90,53 @@ int GenerateDump(EXCEPTION_POINTERS* pExceptionPointers)
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+//////////////////////////////////////////////////////////////////////////////
+//
+// A C++ exception that nobody catches ends the program in WinMain, and Steam writes no file for it. So the log gets what it says and where it
+// was thrown: the places of the last one on this thread, as addresses inside the program (for its .pdb).
+//
+//////////////////////////////////////////////////////////////////////////////
+
+namespace {
+    const DWORD c_codeCppException = 0xE06D7363;
+
+    struct LastThrow {
+        void*   places[32];
+        USHORT  cPlaces;
+    };
+    thread_local LastThrow t_lastThrow = {};
+
+    LONG CALLBACK RememberThrow(EXCEPTION_POINTERS* pexception)
+    {
+        if (pexception->ExceptionRecord->ExceptionCode == c_codeCppException)
+            t_lastThrow.cPlaces = CaptureStackBackTrace(0, _countof(t_lastThrow.places), t_lastThrow.places, nullptr);
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+}
+
+void WatchForUncaught()
+{
+    AddVectoredExceptionHandler(1, RememberThrow);
+}
+
+void LogUncaught(const char* szWhat)
+{
+    MEMORYSTATUSEX memory = { sizeof(memory) };
+    GlobalMemoryStatusEx(&memory);
+    debugf("UNCAUGHT ERROR, the program ends: %s\n", szWhat);
+    debugf("UNCAUGHT ERROR: %u MB of %u MB of addresses are free\n", (unsigned)(memory.ullAvailVirtual >> 20), (unsigned)(memory.ullTotalVirtual >> 20));
+    for (USHORT i = 0; i < t_lastThrow.cPlaces; ++i) {
+        HMODULE hmodule = nullptr;
+        char szModule[MAX_PATH] = "";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                (LPCSTR)t_lastThrow.places[i], &hmodule))
+            GetModuleFileNameA(hmodule, szModule, MAX_PATH - 1);
+        const char* szName = strrchr(szModule, '\\');
+        debugf("UNCAUGHT ERROR, place %d: %s+%X\n", (int)i, szName ? szName + 1 : szModule,
+            (unsigned)((const char*)t_lastThrow.places[i] - (const char*)hmodule));
+    }
+}
+
 //Imago 6/10
 int Win32App::GenerateDump(EXCEPTION_POINTERS* pExceptionPointers)
 {

@@ -155,6 +155,8 @@ BOOL CServiceModule::IsInstalledAsService()
 {
     if (IsWin9x())
       return false;
+    if (IsBesideOtherServers())
+      return false; // Windows only knows whether the standard game's server is one
 
     // Are we Service or Local Server
     CRegKey keyAppID;
@@ -274,7 +276,7 @@ HRESULT CServiceModule::InitAGC()
 
   // Initialize the event logger object
   CComBSTR bstrEventSource(__MODULE__);
-  CComBSTR bstrRegKey("HKLM\\" HKLM_FedSrv);
+  CComBSTR bstrRegKey((std::string(GetServerSettingsPath()) + HKLM_FedSrv).c_str());
   IAGCEventLoggerPrivatePtr spPrivate(m_spEventLogger);
   hr = spPrivate->Initialize(bstrEventSource, bstrRegKey);
   ZSucceeded(hr);
@@ -1340,10 +1342,11 @@ void CServiceModule::MTAKeepAliveThread()
   TCCoInit init(COINIT_MULTITHREADED);
   m_hrMTAKeepAlive = init;
 
-  // Register the externally-creatable class objects
-  if (init.Succeeded())
-    m_hrMTAKeepAlive = _Module.RegisterClassObjects(CLSCTX_LOCAL_SERVER,
-      REGCLS_MULTIPLEUSE);
+  // Register the externally-creatable class objects. Not when the standard game's server may be here too: AllSrvUI has to find that one, and
+  // if that one is a Windows service, Windows can refuse to let another program register them.
+  const bool bRegister = !IsBesideOtherServers();
+  if (init.Succeeded() && bRegister)
+    m_hrMTAKeepAlive = _Module.RegisterClassObjects(CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE);
 
   // Signal the 'Ready' event
   assert(!m_shevtMTAReady.IsNull());
@@ -1360,7 +1363,8 @@ void CServiceModule::MTAKeepAliveThread()
   CAdminSession::DestroyAllSessions();
 
   // Revoke the class objects
-  _Module.RevokeClassObjects();
+  if (bRegister)
+    _Module.RevokeClassObjects();
 
   // CoUninitialize called automatically upon leaving scope (using TCCoInit)
 }

@@ -14,6 +14,313 @@
 
 //////////////////////////////////////////////////////////////////////////////
 //
+// The rules, for the pane below and the panel of the new hangar
+//
+//////////////////////////////////////////////////////////////////////////////
+
+// There is nothing to research in a waiting room, where everything is unlocked. That includes placeholders
+// which have no picture, such as the core's plain constructors, and loading one would end the game.
+bool IsNothingToResearch()
+{
+    return trekClient.MyMission() && trekClient.MyMission()->IsWaitingRoom();
+}
+
+bool IsInvestmentListed(IbucketIGC* pbucket, bool bShowAll, bool bShowCompleted)
+{
+    IsideIGC* pside = trekClient.GetSide();
+    return pside && (pside->CanBuy(pbucket) || bShowAll) && (bShowCompleted || !pbucket->GetCompleteF()) && !IsNothingToResearch();
+}
+
+bool IsInvestmentReached(IbucketIGC* pbucket, bool bShowAll)
+{
+    IbucketIGC* pbucketPredecessor = pbucket->GetPredecessor();
+    return pbucketPredecessor == NULL || pbucketPredecessor->GetCompleteF() || bShowAll;
+}
+
+bool IsInvestmentGroupAllowed(BuyableGroupID group)
+{
+    if (!trekClient.MyMission())
+        return true;
+    const MissionParams& params = trekClient.MyMission()->GetMissionParams();
+    return !((group == 2 && !params.bAllowSupremacyPath)
+        || (group == 3 && !params.bAllowTacticalPath)
+        || (group == 4 && !params.bAllowExpansionPath)
+        || (group == 5 && !params.bAllowShipyardPath));
+}
+
+bool HasInvestments(BuyableGroupID group, bool bShowAll)
+{
+    // don't 'show all' the path(s) not allowed in game settings.
+    if (IsNothingToResearch() || !IsInvestmentGroupAllowed(group))
+        return false;
+
+    if (IsideIGC* pside = trekClient.GetSide())
+    {
+        for (BucketLinkIGC* plink = pside->GetBuckets()->first(); plink != NULL; plink = plink->next())
+        {
+            IbucketIGC* pbucket = plink->data();
+            if (pbucket->GetGroupID() == group && (pside->CanBuy(pbucket) || bShowAll) && IsInvestmentReached(pbucket, bShowAll))
+                return true;
+        }
+    }
+    return false;
+}
+
+std::vector<IbucketIGC*> GetInvestmentNeeds(IbucketIGC* pbucketWanted)
+{
+    std::vector<IbucketIGC*> needs;
+    IsideIGC* pside = trekClient.GetSide();
+    if (!pside || pside->CanBuy(pbucketWanted))
+        return needs;
+
+    const TechTreeBitMask ttbmRequired = pbucketWanted->GetRequiredTechs();
+    const TechTreeBitMask ttbmMissing = ttbmRequired - pside->GetTechs();
+    TechTreeBitMask ttbmRemaining = ttbmMissing;
+
+    const BucketListIGC* pbuckets = pside->GetBuckets();
+    for (BucketLinkIGC* plink = pbuckets->first(); plink != NULL; plink = plink->next())
+    {
+        IbucketIGC* pbucket = plink->data();
+        if (pbucket->GetCompleteF() || !IsInvestmentReached(pbucket, false))
+            continue;
+        const TechTreeBitMask ttbmEffects = pbucket->GetEffectTechs();
+        if (!(ttbmEffects & ttbmMissing).GetAllZero())
+        {
+            ttbmRemaining -= ttbmEffects;
+            needs.push_back(pbucket);
+        }
+    }
+
+    // 2nd pass: remove prereq hierachy of stations (should we loop this till stable?)
+    for (int i = (int)needs.size() - 1; i >= 0; i--)
+    {
+        if (needs[i]->GetBucketType() != OT_stationType)
+            continue;
+        const TechTreeBitMask ttbmReason = ttbmRequired & needs[i]->GetEffectTechs();
+        for (int j = 0; j < (int)needs.size(); j++)
+        {
+            if (j == i || needs[j]->GetBucketType() != OT_stationType)
+                continue;
+            const TechTreeBitMask ttbmOther = ttbmRequired & needs[j]->GetEffectTechs();
+            if (ttbmReason >= ttbmOther && ttbmReason != ttbmOther)
+                continue; // it is here for more reason than the other one
+
+            // it can be removed if it depends on the other one
+            IstationTypeIGC* pst;
+            CastTo(pst, needs[i]->GetBuyable());
+            IstationTypeIGC* pstOther;
+            CastTo(pstOther, needs[j]->GetBuyable());
+            if (pstOther->GetDirectSuccessorStationType() != pst)
+                continue;
+            needs.erase(needs.begin() + i);
+            break;
+        }
+    }
+
+    // 3rd pass: nothing found, some bits remain and it isn't a dev
+    // then we're missing some local station bits or it's obsolete
+    IbuyableIGC* pbuyable = pbucketWanted->GetBuyable();
+    if (pbuyable && needs.empty() && !ttbmRemaining.GetAllZero() && pbuyable->GetObjectType() != OT_development)
+    {
+        if (pbuyable->GetObjectType() == OT_stationType)
+        {
+            IstationTypeIGC* pst;
+            CastTo(pst, pbuyable);
+            if (pst->GetSuccessorStationType(pside) != pst)
+                return needs; // it has a successor so it's obsolete
+        }
+        // find prereq stations
+        for (BucketLinkIGC* plink = pbuckets->first(); plink != NULL; plink = plink->next())
+        {
+            IbucketIGC* pbucket = plink->data();
+            if (pbucket == pbucketWanted || pbucket->GetBucketType() != OT_stationType)
+                continue;
+            const TechTreeBitMask ttbmLocal = ((IstationTypeIGC*)(pbucket->GetBuyable()))->GetLocalTechs();
+            if (!(ttbmLocal & ttbmRemaining).GetAllZero())
+                needs.push_back(pbucket);
+        }
+    }
+    return needs;
+}
+
+static int CountDronesOfType(IdroneTypeIGC* pDroneType)
+{
+    const DroneTypeID dtid = pDroneType->GetObjectID();
+    const SideID sid = trekClient.GetSideID();
+    int nCount = 0;
+    for (PlayerLink* ppl = trekClient.GetPlayerList()->first(); ppl != NULL; ppl = ppl->next())
+    {
+        //We only know about drones in our mission so only check the side
+        const PlayerInfo& pi = ppl->data();
+        if (pi.GetDroneTypeID() == dtid && pi.SideID() == sid)
+            nCount++;
+    }
+    return nCount;
+}
+
+static int CountStationsOfType(IstationTypeIGC* pStationtypeTest)
+{
+    const StationListIGC* stationList = trekClient.GetSide()->GetStations();
+    const StationClassID classID = pStationtypeTest->GetClassID();
+    int nCount = 0;
+    for (StationLinkIGC* stationLink = (stationList ? stationList->first() : NULL); stationLink; stationLink = stationLink->next())
+    {
+        // if this station is in the same class of station
+        if (stationLink->data()->GetBaseStationType()->GetClassID() == classID)
+            nCount++;
+    }
+    return nCount;
+}
+
+static bool BuildSpotFoundForStationType(IstationTypeIGC* pStationtype)
+{
+    const AsteroidAbilityBitMask aabm = pStationtype->GetBuildAABM();
+    for (AsteroidLinkIGC* asteriodLink = trekClient.GetCore()->GetAsteroids()->first(); asteriodLink != NULL; asteriodLink = asteriodLink->next())
+    {
+        if (asteriodLink->data()->HasCapability(aabm))
+            return true;
+    }
+    return false;
+}
+
+static IshipIGC* FindBuilderForStationType(IstationTypeIGC* pStationtype)
+{
+    if (trekClient.GetSide())
+    {
+        for (ShipLinkIGC* shipLink = trekClient.GetSide()->GetShips()->first(); shipLink != NULL; shipLink = shipLink->next())
+        {
+            if (shipLink->data()->GetBaseData() == pStationtype)
+                return shipLink->data();
+        }
+    }
+    return NULL;
+}
+
+static int GetMaxDrones()
+{
+    return trekClient.MyMission()->GetMissionDef().misparms.nMaxDronesPerTeam;
+}
+
+static int CountDrones(IbucketIGC* pbucket)
+{
+    IdroneTypeIGC* pDronetype;
+    CastTo(pDronetype, pbucket->GetBuyable());
+    return CountDronesOfType(pDronetype);
+}
+
+ZString GetInvestmentName(IbucketIGC* pbucket)
+{
+    const ZString strName = pbucket->GetName();
+    switch (pbucket->GetBucketType())
+    {
+    case OT_stationType:
+    {
+        IstationTypeIGC* pStationtype;
+        CastTo(pStationtype, pbucket->GetBuyable());
+        return "Build " + strName + " (" + ZString(CountStationsOfType(pStationtype)) + ")";
+    }
+    case OT_droneType:
+        return "Build " + strName + " (" + ZString(CountDrones(pbucket)) + "/" + ZString(GetMaxDrones()) + ")";
+    case OT_partType:
+    case OT_hullType:
+        return "Build " + strName + " (" + ZString((int)pbucket->GetSide()->GetStockpile(pbucket->GetBuyable())) + ")";
+    default:
+        return strName;
+    }
+}
+
+Money GetInvestmentPriceLeft(IbucketIGC* pbucket)
+{
+    const int percent = pbucket->GetPercentBought();
+    return percent > 0 && percent < 100 ? pbucket->GetPrice() - pbucket->GetMoney() : pbucket->GetPrice();
+}
+
+ZString GetInvestmentTimeLeft(IbucketIGC* pbucket)
+{
+    if (pbucket->GetPercentComplete() == 0 || pbucket->GetPercentComplete() == 100)
+        return ZString();
+    int seconds = pbucket->GetTimeToBuild() - pbucket->GetTime()/1000;
+    const int minutes = seconds / 60;
+    seconds -= minutes * 60;
+    return ZString(minutes) + "m:" + ((seconds > 9) ? ZString(seconds) : ("0" + ZString(seconds))) + "s";
+}
+
+BuilderStatus GetBuilderStatus(IbucketIGC* pbucket)
+{
+    if (pbucket->GetBucketType() != OT_stationType)
+        return BuilderStatus::None;
+    if (pbucket->GetPercentBought() >= 100)
+        return BuilderStatus::Preparing;
+
+    IstationTypeIGC* pStationtype;
+    CastTo(pStationtype, pbucket->GetBuyable());
+    if (IshipIGC* pshipBuilder = FindBuilderForStationType(pStationtype))
+    {
+        return pshipBuilder->GetCommandTarget(c_cmdAccepted) && pshipBuilder->GetCommandID(c_cmdAccepted) == c_cidBuild
+            ? BuilderStatus::EnRoute
+            : BuilderStatus::Waiting;
+    }
+    return BuildSpotFoundForStationType(pStationtype) ? BuilderStatus::None : BuilderStatus::NoRock;
+}
+
+bool IsAtDroneMaximum(IbucketIGC* pbucket)
+{
+    return pbucket->GetBucketType() == OT_droneType && CountDrones(pbucket) >= GetMaxDrones();
+}
+
+AsteroidAbilityBitMask GetInvestmentAsteroid(IbucketIGC* pbucket)
+{
+    return pbucket->GetBucketType() == OT_stationType ? ((IstationTypeIGC*)pbucket->GetBuyable())->GetBuildAABM() : 0;
+}
+
+bool CanInvest(IbucketIGC* pbucket)
+{
+    // if the game has not started yet, don't let them invest
+    if (!trekClient.MyMissionInProgress() || IsNothingToResearch())
+        return false;
+
+    if (!trekClient.GetSide() || !trekClient.GetSide()->CanBuy(pbucket))
+        return false;
+
+    // if this is a drone, make sure that we have less than the maximum of that type of drone.
+    if (IsAtDroneMaximum(pbucket))
+        return false;
+
+    // if this is a station, make sure we have the appropriate rock and don't have a builder.
+    if (pbucket->GetBucketType() == OT_stationType)
+    {
+        IstationTypeIGC* pStationtype;
+        CastTo(pStationtype, pbucket->GetBuyable());
+        if (!BuildSpotFoundForStationType(pStationtype) || FindBuilderForStationType(pStationtype) != NULL)
+            return false;
+    }
+
+    // they need to have money to invest, and there needs to be something in which to invest
+    return trekClient.GetMoney() > 0 && pbucket->GetPercentBought() < 100;
+}
+
+Money GetInvestment(IbucketIGC* pbucket, bool bPart)
+{
+    if (!CanInvest(pbucket))
+        return 0;
+
+    const Money moneyLeft = pbucket->GetPrice() - pbucket->GetMoney();
+    if (!bPart)
+        return std::min(moneyLeft, trekClient.GetMoney());
+
+    const Money moneyTenth = pbucket->GetPrice() * 0.1;
+    return std::min(std::min(moneyTenth, trekClient.GetMoney()), moneyLeft - 1);
+}
+
+void Invest(IbucketIGC* pbucket, bool bPart)
+{
+    const Money money = GetInvestment(pbucket, bPart);
+    if (money > 0)
+        trekClient.AddMoneyToBucket(pbucket, money);
+}
+
+//////////////////////////////////////////////////////////////////////////////
+//
 // PartListItem
 //
 //////////////////////////////////////////////////////////////////////////////
@@ -32,7 +339,7 @@ private:
     TRef<Image>         m_pImageBkgnd;
     TRef<Image>         m_pImageSelect;
     TRef<Image>         m_pImageBrackets;
-	TList<IbucketIGC*>  m_pDepList; // EF5P
+    std::vector<IbucketIGC*> m_vDepList; // EF5P
 public:
     
     IbuyableIGC* GetBuyable()
@@ -57,219 +364,36 @@ public:
         m_pImageSelect = GetModeler()->LoadImage("investhighlightbmp", true);
         m_pImagePart = GetModeler()->LoadImage(
             (ZString("i") + ZString(m_szModel) + "bmp").ToLower(), 
-            false
+            false,
+            false   // no error box: a missing icon draws the plain item background (DrawItem)
             );
         
         BuildPrereqList();
     }
     
 	// EF5P begin
-    ~PartListItem()
-	{
-		m_pDepList.SetEmpty();
-	}
-
 	void BuildPrereqList()
 	{
-		m_pDepList.SetEmpty();
-		IsideIGC* pSide =  trekClient.GetSide();
-		if (!pSide) return;
-		if (pSide->CanBuy(m_pBuyable)) return;
-
-		TechTreeBitMask ttbside = pSide->GetTechs(); //GetDevelopmentTechs();
-		TechTreeBitMask ttbo =  m_pBuyable->GetRequiredTechs();
-		TechTreeBitMask ttdiff = ttbo - ttbside;
-		TechTreeBitMask ttremain = ttdiff;
-		debugf("%s red because:\n",m_pBuyable->GetName());
-
-		const BucketListIGC* pList = pSide->GetBuckets();
-		for (BucketLinkIGC* pBucketNode = pList->first();
-			pBucketNode != NULL; pBucketNode = pBucketNode->next())
-		{
-			IbucketIGC*   pBucket  = pBucketNode->data();
-			if (!pBucket->GetCompleteF())
-			{
-				if (pBucket->GetPredecessor())
-					if (!pBucket->GetPredecessor()->GetCompleteF()) continue;
-				TechTreeBitMask tteff = pBucket->GetEffectTechs();
-				if (!((tteff & ttdiff).GetAllZero()))
-				{
-					ttremain -= tteff;
-					m_pDepList.PushEnd(pBucket);
-					continue;
-					//debugf("  (%d)%s (pred=%s) type=%d\n",
-					//	pBucket->GetBucketType(),
-					//	pBucket->GetName(),
-					//	pBucket->GetPredecessor() ? pBucket->GetPredecessor()->GetName(): "none",
-					//	pBucket->GetBucketType());
-
-				}
-			}
-		} // for
-
-		// 2nd pass: remove prereq hierachy of stations (should we loop this till stable?)
-		for (int i=m_pDepList.GetCount()-1;i>=0;i--)
-		{
-			TechTreeBitMask ttbi = ttbo & m_pDepList[i]->GetEffectTechs(); // reason for @i to be a prereq 
-			if (m_pDepList[i]->GetBucketType() != OT_stationType) continue;
-			for (int j=0;j<m_pDepList.GetCount();j++)
-			{
-				if (m_pDepList[j]->GetBucketType() != OT_stationType) continue;
-				if (i==j) continue;
-
-				TechTreeBitMask ttbj = ttbo & m_pDepList[j]->GetEffectTechs(); // reason for @j to be a prereq
-
-				// is ttbi > ttbj ( '>' == '>=' then '!=')
-				if (ttbi >= ttbj)
-				if (ttbi != ttbj) continue; // @i is here for more reason than @j
-
-				//@i can be removed if it depends on @j
-				IstationTypeIGC* pStationtypeI; CastTo(pStationtypeI, m_pDepList[i]->GetBuyable());
-				IstationTypeIGC* pStationtypeJ; CastTo(pStationtypeJ, m_pDepList[j]->GetBuyable());
-				if (pStationtypeJ->GetDirectSuccessorStationType() != pStationtypeI) continue;
-
-				m_pDepList.Remove(m_pDepList[i]);
-				break;
-			}
-		}
-		// 3rd pass: deplist is empty, some bits remain and bucket isnt a dev
-		// then we're missing some local station bits or it's obsolete
-		IbuyableIGC* b = m_pBucket->GetBuyable(); // get the real buyable object
-		if (!b) return; // shouldnt happen but in case
-		if (m_pDepList.GetCount()==0 && !ttremain.GetAllZero() && b->GetObjectType() != OT_development)
-		{
-			debugf("3rd pass for %s %d\n",b->GetName(),b->GetObjectType());
-			// 1st check if this is an obsolete station
-			if (b->GetObjectType() == OT_stationType)
-			{
-				IstationTypeIGC* pstation;
-				CastTo(pstation,b);
-				if (pstation->GetSuccessorStationType(pSide) != pstation) return; // it has a successor so it's obsoloete
-			}
-			// find prereq stations
-			for (BucketLinkIGC* pBucketNode = pList->first();
-				pBucketNode != NULL; pBucketNode = pBucketNode->next())
-			{
-				IbucketIGC*   pBucket  = pBucketNode->data();
-				if (pBucket == m_pBucket) continue; // skip self
-
-				//only consider stations
-				if (pBucket->GetBucketType() != OT_stationType) continue;
-				// get the station local ttbm
-				TechTreeBitMask ttstation = ((IstationTypeIGC*)(pBucket->GetBuyable()))->GetLocalTechs();
-				if (!((ttstation & ttremain).GetAllZero()))
-				{
-					m_pDepList.PushEnd(pBucket);
-				}
-			}
-		}
+		m_vDepList = GetInvestmentNeeds(m_pBucket);
 	}
 	// -EF5P
 
-	static int CountDronesOfType(IdroneTypeIGC* pDroneType)
+    static ZString GetBuildingStatusText(IbucketIGC* pBucket)
     {
-        DroneTypeID dtid = pDroneType->GetObjectID();
-        SideID      sid = trekClient.GetSideID();
-        
-        int nCount = 0;
-        for (PlayerLink*    ppl = trekClient.GetPlayerList()->first();
-        (ppl != NULL);
-        ppl = ppl->next())
+        switch (GetBuilderStatus(pBucket))
         {
-            //We only know about drones in our mission so only check the side
-            const PlayerInfo& pi = ppl->data();
-            
-            if ((pi.GetDroneTypeID() == dtid) && (pi.SideID() == sid))
-            {
-                nCount++;
-            }
-            
-        }
-        
-        return nCount;
-    }
-    
-    static int CountStationsOfType(IstationTypeIGC* pStationtypeTest)
-    {
-        IsideIGC* pSide =  trekClient.GetSide();
-        const StationListIGC* stationList = pSide->GetStations();
-        StationClassID classID = pStationtypeTest->GetClassID();
-        int nCount = 0;
-        
-        for (StationLinkIGC* stationLink = (stationList ? stationList->first() : NULL); 
-        stationLink; stationLink=stationLink->next())
-        {
-            IstationTypeIGC* pstationtype = stationLink->data()->GetBaseStationType();
-            
-            // if this station is in the same class of station
-            if (pstationtype->GetClassID() == classID)
-                
-                nCount++;
-        }
-        
-        return nCount;
-    }
-    
-    static bool BuildSpotFoundForStationType(IstationTypeIGC* pStationtype)
-    {
-        AsteroidAbilityBitMask aabm = pStationtype->GetBuildAABM();
-        
-        for (AsteroidLinkIGC* asteriodLink = trekClient.GetCore()->GetAsteroids()->first(); 
-        asteriodLink != NULL; asteriodLink = asteriodLink->next())
-        {
-            if (asteriodLink->data()->HasCapability(aabm))
-                return true;
-        }
-        
-        return false;
-    }
-    
-    static IshipIGC* FindBuilderForStationType(IstationTypeIGC* pStationtype)
-    {
-        if (trekClient.GetSide())
-        {
-            for (ShipLinkIGC* shipLink = trekClient.GetSide()->GetShips()->first(); 
-            shipLink != NULL; shipLink = shipLink->next())
-            {
-                if (shipLink->data()->GetBaseData() == pStationtype)
-                    return shipLink->data();
-            }
-        }
-        
-        return NULL;
-    }
-    
-    ZString GetBuildingStatusText()
-    {
-        IstationTypeIGC* pStationtype;
-        CastTo(pStationtype, m_pBucket->GetBuyable());
-        IshipIGC* pshipBuilder = FindBuilderForStationType(pStationtype);
-        
-        if (m_pBucket->GetPercentBought() >= 100)
-        {
+        case BuilderStatus::Preparing:
             return "Preparing builder ...";
-        }
-        if (pshipBuilder)
-        {
-            if (pshipBuilder->GetCommandTarget(c_cmdAccepted) &&
-                (pshipBuilder->GetCommandID(c_cmdAccepted) == c_cidBuild))
-            {
-                return "Constructor en route ...";
-            }
-            else
-            {
-                return "Constructor waiting ...";
-            }
-        }
-        else if (BuildSpotFoundForStationType(pStationtype))
-        {
-            return "";
-        }
-        else
-        {
+        case BuilderStatus::EnRoute:
+            return "Constructor en route ...";
+        case BuilderStatus::Waiting:
+            return "Constructor waiting ...";
+        case BuilderStatus::NoRock:
             return ZString("no ") 
-                + IasteroidIGC::GetTypeName(pStationtype->GetBuildAABM()) 
+                + IasteroidIGC::GetTypeName(GetInvestmentAsteroid(pBucket)) 
                 + " asteroid available";
+        default:
+            return "";
         }
     }
     
@@ -279,12 +403,7 @@ public:
 
         char szPrice[20];
 		// EF5P - if partialled, displays residual cost instead of full cost
-		Money cost = m_moneyCost;
-		if (m_pBucket)
-		{
-			if (m_pBucket->GetPercentBought()>0 && m_pBucket->GetPercentBought() <100)
-				cost = cost - m_pBucket->GetMoney();
-		}
+		Money cost = m_pBucket ? GetInvestmentPriceLeft(m_pBucket) : m_moneyCost;
 		// -EF5P
 		sprintf(szPrice, "$ %d", cost); // EF5P
 
@@ -296,62 +415,22 @@ public:
             szPrice
         );
         
-        ZString strName = m_pBuyable->GetName();
+        ZString strName = m_pBucket ? GetInvestmentName(m_pBucket) : ZString(m_pBuyable->GetName());
         
         if (m_pBucket)
         {
-            ObjectType  otBucket = m_pBucket->GetBucketType();
-            if (otBucket != OT_development)
+            ZString strStatus = IsAtDroneMaximum(m_pBucket)
+                ? ZString("At maximum ") + m_pBuyable->GetName() + "s"
+                : GetBuildingStatusText(m_pBucket);
+            if (!strStatus.IsEmpty())
             {
-                int nTotalNumber;
-                switch (otBucket)
-                {
-                    case OT_stationType:
-                    {
-                        pSurface->DrawStringWithShadow(
-                            TrekResources::SmallFont(),
-                            Color::White(),
-                            colorShadow,
-                            rect.Min() + WinPoint(11,42), 
-                            GetBuildingStatusText()
-                        );
-                
-                        IstationTypeIGC* pStationtype;
-                        CastTo(pStationtype, m_pBucket->GetBuyable());
-                        nTotalNumber = CountStationsOfType(pStationtype);
-                        strName = "Build " + strName + " (" + ZString(nTotalNumber) + ")";
-                    }
-                    break;
-
-                    case OT_droneType:
-                    {
-                        IdroneTypeIGC* pDronetype;
-                        int nMaxDrones = trekClient.MyMission()->GetMissionDef().misparms.nMaxDronesPerTeam;
-                        CastTo(pDronetype, m_pBucket->GetBuyable());
-                        nTotalNumber = CountDronesOfType(pDronetype);
-
-                        if (nTotalNumber >= nMaxDrones){
-                            pSurface->DrawStringWithShadow(
-                                TrekResources::SmallFont(),
-                                Color::White(),
-                                colorShadow,
-                                rect.Min() + WinPoint(11,42), 
-                                "At maximum " + strName + "s"
-                           );
-                        }
-
-                        strName = "Build " + strName + " (" + ZString(nTotalNumber) 
-                            + "/" + ZString(nMaxDrones) + ")";
-                    }
-                    break;
-
-                    case OT_partType:
-                    case OT_hullType:
-                    {
-                        nTotalNumber = m_pBucket->GetSide()->GetStockpile(m_pBucket->GetBuyable());
-                        strName = "Build " + strName + " (" + ZString(nTotalNumber) + ")";
-                    }
-                }
+                pSurface->DrawStringWithShadow(
+                    TrekResources::SmallFont(),
+                    Color::White(),
+                    colorShadow,
+                    rect.Min() + WinPoint(11,42), 
+                    strStatus
+                );
             }
         }
         pSurface->DrawStringWithShadow(
@@ -363,7 +442,7 @@ public:
         );
 
 		// EF5P
-		if (m_pDepList.GetCount()==0) 
+		if (m_vDepList.empty()) 
 		{
 			if (!trekClient.GetSide()->CanBuy(m_pBucket->GetBuyable()))
 			{
@@ -377,23 +456,19 @@ public:
 				return;
 			}
 			// remaining time
-			if (m_pBucket->GetPercentComplete() == 0) return;
-			if (m_pBucket->GetPercentComplete() == 100) return;
-			int seconds = m_pBucket->GetTimeToBuild() - m_pBucket->GetTime()/1000;
-			int minutes = seconds / 60;
-            seconds -= minutes * 60;
+			ZString strTimeLeft = GetInvestmentTimeLeft(m_pBucket);
+			if (strTimeLeft.IsEmpty()) return;
 			pSurface->DrawStringWithShadow(
 					TrekResources::SmallFont(),
 					Color::White(),
 					colorShadow,
 					rect.Min() + WinPoint(11+5,1+9+9), 
-					ZString(minutes) + "m:" 
-                    + ((seconds > 9) ? ZString(seconds) : ("0" + ZString(seconds))) +"s"
+					strTimeLeft
 			   );
 			return;
 		}
 		int y = 1+9;
-		for (int i=0; i < m_pDepList.GetCount() ; i++)
+		for (int i=0; i < (int)m_vDepList.size() ; i++)
 		{
 			if (i>4) 
 			{
@@ -411,7 +486,7 @@ public:
 					Color::White(),
                     colorShadow,
                     rect.Min() + WinPoint(11+5,y), 
-					(m_pDepList[i])->GetName()
+					m_vDepList[i]->GetName()
                );
 			y+=9;
 		}
@@ -811,15 +886,7 @@ public:
               TRef<ListItem> pItem = m_pListPane->GetSelItem();
               if (pItem)
               {
-                  IbucketIGC* pBucket =  (IbucketIGC*)m_pListPane->GetSelItem()->GetItemData();
-
-                  if (CanInvest(pBucket))
-                  {
-                      Money bucketCost = pBucket->GetPrice() - pBucket->GetMoney();
-
-                      Money investmentAmount = std::min(bucketCost, trekClient.GetMoney());
-                      trekClient.AddMoneyToBucket(pBucket, investmentAmount);
-                  }
+                  Invest((IbucketIGC*)m_pListPane->GetSelItem()->GetItemData(), false);
               }                    
           }
           return true;
@@ -887,27 +954,7 @@ public:
               TRef<ListItem> pItem = m_pListPane->GetSelItem();
               if (pItem)
               {
-                  IbucketIGC* pBucket =  (IbucketIGC*)m_pListPane->GetSelItem()->GetItemData();
-
-                  if (CanInvest(pBucket))
-                  {
-                      Money bucketCost = pBucket->GetPrice() - pBucket->GetMoney();	// Get required money to finish development
-					  
-					  // Prevent finishing the development with the right-click
-					  if (bucketCost == 1)
-						  return true;
-
-                      Money TenPercent = pBucket->GetPrice() * 0.1;					// Get 10% of the total research cost
-
-					  Money investmentAmount = std::min(TenPercent, trekClient.GetMoney());	// Get what's less: Your money? or the reqdevcost
-
-					  // If we're about to finish this development, remove 1cr so we don't!!
-					  while (pBucket->GetMoney() + investmentAmount >= pBucket->GetPrice())
-						  investmentAmount -= 1;
-
-					  // Perform the investment
-					  trekClient.AddMoneyToBucket(pBucket, investmentAmount);
-                  }
+                  Invest((IbucketIGC*)m_pListPane->GetSelItem()->GetItemData(), true);
               }                    
           }
           return true;
@@ -1001,14 +1048,9 @@ public:
 
                   if (pBucket->GetGroupID() == group)
                   {
-					  bool bDisplay = pSide->CanBuy(pBucket) || bShowAll;
-
-					  if (bHideCompleted && pBucket->GetCompleteF()) bDisplay = false;
-                      if (bDisplay)
+                      if (IsInvestmentListed(pBucket, bShowAll, !bHideCompleted))
                       {
-                          IbucketIGC*   pbucketPredecessor = pBucket->GetPredecessor();
-                          if ((pbucketPredecessor == NULL) || pbucketPredecessor->GetCompleteF() || bShowAll) // EF5P
-
+                          if (IsInvestmentReached(pBucket, bShowAll)) // EF5P
                           {
                               int nExistingIndex = m_pListPane->GetItemIdxByData((long)pBucket);
                           
@@ -1041,46 +1083,7 @@ public:
 
       bool BuyableTechExistsInGroup(BuyableGroupID group)
       {
-		  // EF5P
-		  // dont 'show all' the path(s) not allowed in game settings.
-		  bool bShowAll = m_pButtonShowAll->GetChecked(); 
-		  if (trekClient.MyMission())
-		  {
-			  if (!trekClient.MyMission()->GetMissionParams().bAllowShipyardPath)
-				  if (group == 5) return false;
-			  if (!trekClient.MyMission()->GetMissionParams().bAllowSupremacyPath)
-				  if (group == 2) return false;
-			  if (!trekClient.MyMission()->GetMissionParams().bAllowTacticalPath)
-				  if (group == 3) return false;
-			  if (!trekClient.MyMission()->GetMissionParams().bAllowExpansionPath)
-				  if (group == 4) return false;
-
-		  }
-		  // end- EF5P
-
-          IsideIGC* pSide = trekClient.GetSide();
-          if (pSide)
-          {
-              const BucketListIGC* pList = pSide->GetBuckets();
-              for (BucketLinkIGC* pBucketNode = pList->first();
-              pBucketNode != NULL; pBucketNode = pBucketNode->next())
-              {
-                  IbucketIGC*  pBucket  = pBucketNode->data();
-                  if (pBucket->GetGroupID() == group)
-                  {
-                      if (pSide->CanBuy(pBucket) || bShowAll) // EF5P
-                      {
-                          IbucketIGC*   pbucketPredecessor = pBucket->GetPredecessor();
-                          if ((pbucketPredecessor == NULL) || pbucketPredecessor->GetCompleteF() || bShowAll) // EF5P
-                          {
-                              return true;
-                          }
-                      }
-                  }
-              }
-          }
-
-          return false;
+          return HasInvestments(group, m_pButtonShowAll->GetChecked());
       }
       
       void OnTechTreeChanged(SideID sid)
@@ -1092,55 +1095,6 @@ public:
           }
       }
       
-      bool CanInvest(IbucketIGC* pBucket)
-      {
-          // if the game has not started yet, don't let them invest
-          if (!trekClient.MyMissionInProgress())
-              return false;
-
-          if (!trekClient.GetSide())
-              return false;
-
-		  // EF5P:
-		  IsideIGC* pSide = trekClient.GetSide();
-		  if (!pSide->CanBuy(pBucket)) return false;
-
-		  //if (pside->CanBuy())
-          // if this is a drone, make sure that we have less than 
-          // 4 of that type of drone.
-          if (pBucket->GetBucketType() == OT_droneType)
-          {
-              IdroneTypeIGC* pDronetype; 
-              CastTo(pDronetype, pBucket->GetBuyable());
-              if (PartListItem::CountDronesOfType(pDronetype) 
-                  >= trekClient.MyMission()->GetMissionDef().misparms.nMaxDronesPerTeam)
-              {
-                  return false;
-              }
-          }
-          
-          // if this is a station, make sure we have the 
-          // appropriate rock and don't have a builder.
-          if (pBucket->GetBucketType() == OT_stationType)
-          {
-              IstationTypeIGC* pStationtype; 
-              CastTo(pStationtype, pBucket->GetBuyable());
-              if (!PartListItem::BuildSpotFoundForStationType(pStationtype)
-                  || PartListItem::FindBuilderForStationType(pStationtype) != NULL)
-                  return false;
-          }
-
-          // they need to have money to invest
-          if (trekClient.GetMoney() <= 0)
-              return false;
-
-          // there needs to be something in which to invest
-          if (pBucket->GetPercentBought() >= 100)
-              return false;
-
-          return true;
-      }
-
       void UpdateSpendButtons()
       {
           TRef<ListItem> pItem = m_pListPane->GetSelItem();
@@ -1393,15 +1347,7 @@ public:
           
           NeedPaint();
 
-          GetWindow()->SetInvestAsteroid(0);
-          IbuyableIGC*    pbuyable = pBucket->GetBuyable();
-          if (pbuyable->GetObjectType() == OT_stationType)
-          {
-              IstationTypeIGC*    pst = (IstationTypeIGC*)pbuyable;
-
-              AsteroidAbilityBitMask  aabm = pst->GetBuildAABM();
-              GetWindow()->SetInvestAsteroid(aabm);
-          } 
+          GetWindow()->SetInvestAsteroid(GetInvestmentAsteroid(pBucket));
       }
       
       void DisplayNothing()

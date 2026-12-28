@@ -1,5 +1,7 @@
 #include "pch.h"
 #include <zreg.h>
+#include "localtest.h"
+#include "lobbyfile.h"
 
 // BT - STEAM
 #include "atlenc.h"
@@ -23,7 +25,6 @@ bool g_fZoneAuth =
 extern bool    g_bDownloadZoneMessage;
 extern bool    g_bDownloadNewConfig;
 extern bool    g_bDisableZoneClub;
-extern bool    g_bSkipAutoUpdate;
 bool g_bAutomaticallySkipMotdScreen = false;
 
 const char * szValidCfg  = "THIS IS A VALID CONFIG FILE";
@@ -56,6 +57,7 @@ private:
     BOOL               m_fRememberPW;
 
     bool               m_bErrorOccured;
+    bool               m_bLocalTestGames = false;
     bool               m_bMessageStage; // if true then we are at the Message of the day stage, if false then we are at the Config download stage
     bool               m_bTriedCurrentLogin;
     IHTTPSession *     m_pSession;
@@ -284,6 +286,7 @@ public:
           if (!g_bAskForCallSign || isUserLoggedIntoSteamWithValidPlayerName == true) // BT - STEAM
 		  {
 			  // BT - STEAM - Add players callsign and token.
+			  GetWindow()->WaitForSteamGroup();
 			  CallsignTagInfo callSignTagInfo;
 
 			  ZString characterName = callSignTagInfo.Render(m_szName);
@@ -410,10 +413,7 @@ public:
 
     void BeginConfigDownload() 
     {
-        std::string configPath = GetConfiguration()->GetStringValue(
-            "Online.ConfigFile",
-            GetConfiguration()->GetStringValue("CfgFile", "http://allegiance.zaphop.com/allegiance.txt")
-        );
+        std::string configPath = GetLobbyConfigPath();
         lstrcpy(m_szConfig, configPath.c_str());
 
         if (!g_bDownloadNewConfig || g_bQuickstart)  //imago added quickstart and reordered 7/4/09
@@ -427,7 +427,8 @@ public:
         {
             debugf("Using local config file due to registry setting for ConfigFile because \"http://\" was missing from it. %s\n", m_szConfig);
 
-            if (!IsFileValid(m_szConfig))
+            // without the file, ConnectToLobby says what is wrong
+            if (GetFileAttributesA(m_szConfig) != INVALID_FILE_ATTRIBUTES && !IsFileValid(m_szConfig))
             {
                 #ifndef DEBUG // don't give warning twice for debug users
                 m_pmsgBox = CreateMessageBox("Warning, Local CFG missing validation string");
@@ -453,52 +454,10 @@ public:
         return;
     }
 
+    // Off until it's rebuilt safely: nothing is downloaded, and a message from before isn't shown.
     void BeginMessageOfDayDownload()
     {
-        if (!g_bDownloadZoneMessage || g_bQuickstart) //imago 7/4/09
-        {
-            debugf("Skipping download of Message Of the Day due to command-line switch.\n");
-            OnMessageOfDayDone(false);
-            return;
-        }
-
-        PCC szMessageOfTheDayFileName = trekClient.GetIsZoneClub() 
-            ? "clubmessageoftheday.mdl" : "publicmessageoftheday.mdl";
-
-        PathString path(trekClient.GetArtPath());
-        path = path + szMessageOfTheDayFileName;
-
-        int crc = FileCRC(PCC(path), NULL);
-
-        if (crc != 0 && crc == (trekClient.GetIsZoneClub() 
-            ? trekClient.GetCfgInfo().crcClubMessageFile 
-            : trekClient.GetCfgInfo().crcPublicMessageFile))
-        {
-            debugf("Existing messageoftheday file has the correct CRC, skipping download.\n");
-            OnMessageOfDayDone(true);
-            return;
-        }
-        else
-        {
-            debugf("Existing messageoftheday file has the wrong CRC (%X).\n", crc);
-        }
-
-        if (m_pSession)
-            return;
-
-        PCC szMessageOfTheDayURL = trekClient.GetIsZoneClub() 
-            ? PCC(trekClient.GetCfgInfo().strClubMessageURL) 
-            : PCC(trekClient.GetCfgInfo().strPublicMessageURL);
-
-        debugf("Beginning messageoftheday download: %s.\n", szMessageOfTheDayURL);
-
-        m_pSession = CreateHTTPSession(this);
-
-        const char * szFileList[3] = { szMessageOfTheDayURL, szMessageOfTheDayFileName, NULL };
-
-        m_pSession->InitiateDownload(szFileList, trekClient.GetArtPath());
-
-        return;
+        OnMessageOfDayDone(false);
     }
 
     void OnError(char * szErrorMessage) // on HTTP download error
@@ -578,6 +537,12 @@ public:
 
     void OnFrame()
     {
+        if (!m_bLocalTestGames && LocalTest::IsWaitingFor("games listed") && m_pbuttonGames->GetEnabled())
+        {
+            m_bLocalTestGames = true;
+            OnButtonGames();
+        }
+
         if (m_pSession)
         {
             if(m_bErrorOccured || !m_pSession->ContinueDownload())
@@ -632,63 +597,8 @@ public:
 
         if (!m_bErrorOccured || g_bQuickstart) //imago 7/4/09
         {
-            if(!g_bSkipAutoUpdate)
-            {
-                if (trekClient.GetCfgInfo().crcFileList != 0 && 
-                    trekClient.GetCfgInfo().nFilelistSize != 0 && 
-                    trekClient.GetCfgInfo().strFilelistSite != "" && 
-                    trekClient.GetCfgInfo().strFilelistDirectory != "")
-                {
-                    bool bForceFileCheck = trekClient.ShouldCheckFiles();
-
-                    if (bForceFileCheck || trekClient.GetCfgInfo().crcFileList != FileCRC("Filelist.txt", NULL))
-                    {
-						DeleteFile(trekClient.GetArtPath() + ZString("/CommonTextures.Pack")); //#142 Imago 7/10
-                        if (trekClient.m_pAutoDownload == NULL)
-                            trekClient.m_pAutoDownload = CreateAutoDownload();
-
-                        IAutoUpdateSink * pAutoUpdateSink = trekClient.OnBeginAutoUpdate(this, false);
-                        assert(pAutoUpdateSink);
-
-                        trekClient.m_pAutoDownload->SetFTPSite(PCC(trekClient.GetCfgInfo().strFilelistSite),
-                                                               PCC(trekClient.GetCfgInfo().strFilelistDirectory),
-                                                               "blah", // account
-                                                               "blah"); // pw
-
-                        trekClient.m_pAutoDownload->SetOfficialFileListAttributes(trekClient.GetCfgInfo().crcFileList, 
-                                                                                  trekClient.GetCfgInfo().nFilelistSize);
-
-                        trekClient.m_pAutoDownload->SetArtPath(trekClient.GetArtPath());
-
-                        //
-                        // Let's do it!
-                        //
-                        trekClient.m_pAutoDownload->BeginUpdate(pAutoUpdateSink, bForceFileCheck);
-                        // m_pAutoDownload could be NULL at this point, if the autodownload system decided
-                        // not to do a download after all.  This can happen if there is an error or if
-                        // the client was already up-to-date.
-                    }
-                    else
-                    {
-                        // signal successful update/version already up-to-date
-                        OnAutoUpdateSystemTermination(false, false);
-                    }
-                }
-                else
-                {
-                    debugf("Your cfg file is missing one or more of the following:\nFilelistCRC, FilelistSize, FilelistSite, FilelistDirectory\nSkipping AutoUpdate.\n");
-                    // signal successful update/version already up-to-date
-                    OnAutoUpdateSystemTermination(false, false);
-
-//                    m_pmsgBox = CreateMessageBox("Unable to connect to Zone.  CFG File is missing key components.  Please try again later.");
-//                    GetWindow()->GetPopupContainer()->OpenPopup(m_pmsgBox, false);
-                }
-            }
-            else
-            {
-                // signal successful update/version already up-to-date
-                OnAutoUpdateSystemTermination(false, false);
-            }
+            // The game doesn't update itself: Steam does. Carry on as when there was nothing to update.
+            OnAutoUpdateSystemTermination(false, false);
 
             BeginMessageOfDayDownload();
         }

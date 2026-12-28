@@ -71,6 +71,11 @@ public:
     TRef<IObject> Apply(ObjectStack& stack);
 };
 
+class ChatInfo;
+
+// Chat that the chat panes leave out, because it is shown as a tip instead.
+bool IsNonCriticalChat(const ChatInfo& chat);
+
 class ChatListPane : public ValuePane
 {
 public:

@@ -1,4 +1,340 @@
 #include "pch.h"
+#include "teleportpane.h"
+#include "load.h"
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// The rules, for the pane below and the panel of the new hangar
+//
+//////////////////////////////////////////////////////////////////////////////
+
+bool CanBoard(IshipIGC* pship)
+{
+    PlayerInfo* pPlayer = (PlayerInfo*)pship->GetPrivateData();
+
+    if (pship != trekClient.GetShip()
+        && pship->GetSide() == trekClient.GetSide()
+        && pPlayer->LastSeenState() == c_ssDocked
+        && pship->GetPilotType() >= c_ptPlayer)
+    {
+        HullID          hid = pPlayer->LastSeenShipType();
+        assert (hid != NA);
+        IhullTypeIGC*   pht = trekClient.m_pCoreIGC->GetHullType(hid);
+        assert (pht);
+
+        // the new panel asks every frame, so also while a ship is changing
+        if (pht == NULL)
+            return false;
+
+        if ((trekClient.GetShip()->GetPilotType() == c_ptCheatPlayer) ||
+            (pht->GetMaxFixedWeapons() != pht->GetMaxWeapons()))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+ZString GetTeleportHullName(ImodelIGC* pmodel)
+{
+    if (pmodel->GetObjectType() == OT_ship)
+    {
+        PlayerInfo* pPlayer = (PlayerInfo*)((IshipIGC*)pmodel)->GetPrivateData();
+
+        IhullTypeIGC* phull = trekClient.GetCore()->GetHullType(pPlayer->LastSeenShipType());
+
+        if (phull == NULL)
+            return "<bug>";
+        else
+            return phull->GetName();
+    }
+    else
+    {
+        return "";
+    }
+}
+
+bool CanKeepCurrentShip(ImodelIGC* pmodel)
+{
+    if (pmodel->GetObjectType() == OT_ship)
+    {
+        // they can keep their ship only if they don't have one or are in a lifepod
+        const IhullTypeIGC* pht = trekClient.GetShip()->GetBaseHullType();
+        return trekClient.GetShip()->GetParentShip() != NULL
+            || pht == NULL || pht->HasCapability(c_habmLifepod);
+    }
+    else
+    {
+        IstationIGC* pstation;
+        CastTo(pstation, pmodel);
+        IhullTypeIGC* pht = trekClient.GetShip()->GetBaseHullType();
+
+        // they can keep their current ship if they are already in this station or
+        // if the station can build the hull which they currently have.
+        return trekClient.GetShip()->GetStation() == pstation
+            ||  pht && pstation->CanBuy(pht);
+    }
+}
+
+bool HasShipToLose()
+{
+    const IhullTypeIGC* pht = trekClient.GetShip()->GetBaseHullType();
+    return pht != NULL && !pht->HasCapability(c_habmLifepod);
+}
+
+// What the base sells is asked last, because most bases keep our ship or have one of the first few. The money is what the game has for a
+// new ship right after such a move (ReplaceLoadout in clintlib.h), without what our own ship is worth. From the base that we are in, a ship
+// can always launch, also from a refinery: the server doesn't ask what kind of base it is.
+BaseShips GetBaseShips(IstationIGC* pstation)
+{
+    const bool bHasHangar = pstation == trekClient.GetShip()->GetStation() || pstation->GetStationType()->HasCapability(c_sabmRestart);
+    const bool bKeepsOwn = HasShipToLose() && CanKeepCurrentShip(pstation);
+
+    bool bSellsOne = false, bSellsOneInBudget = false;
+    if (bHasHangar && !bKeepsOwn) {
+        const Money money = trekClient.GetMoney();
+        for (HullTypeLinkIGC* plink = trekClient.m_pCoreIGC->GetHullTypes()->first(); plink != NULL && !bSellsOneInBudget; plink = plink->next()) {
+            IhullTypeIGC* phull = plink->data();
+            if (phull->HasCapability(c_habmLifepod) || !IsSoldAt(pstation, phull))
+                continue;
+            bSellsOne = true;
+            bSellsOneInBudget = phull->GetPrice() <= money;
+        }
+    }
+    return ChooseBaseShips(bHasHangar, bKeepsOwn, bSellsOne, bSellsOneInBudget);
+}
+
+bool CanLaunchFrom(IstationIGC* pstation)
+{
+    return CanLaunch(GetBaseShips(pstation));
+}
+
+ZString GetNoLaunchText(IstationIGC* pstation)
+{
+    return GetNoLaunchText(GetBaseShips(pstation), pstation->GetName()).c_str();
+}
+
+// The best base of ours in a sector, whether we can launch from it or not
+static IstationIGC* FindBestBase(IclusterIGC* pcluster, BaseShips& ships)
+{
+    std::vector<IstationIGC*> stations;
+    std::vector<BaseShips> bases;
+    for (StationLinkIGC* plink = pcluster->GetStations()->first(); plink != NULL; plink = plink->next()) {
+        IstationIGC* pstation = plink->data();
+        if (pstation->GetSide() != trekClient.GetSide() || pstation->GetStationType()->HasCapability(c_sabmPedestal))
+            continue;
+        stations.push_back(pstation);
+        bases.push_back(GetBaseShips(pstation));
+    }
+    const int iBest = FindBestBase(bases);
+    if (iBest == -1)
+        return NULL;
+    ships = bases[iBest];
+    return stations[iBest];
+}
+
+IstationIGC* FindLaunchBase(IclusterIGC* pcluster)
+{
+    BaseShips ships;
+    IstationIGC* pstation = FindBestBase(pcluster, ships);
+    return pstation && CanLaunch(ships) ? pstation : NULL;
+}
+
+ZString GetNoLaunchText(IclusterIGC* pcluster)
+{
+    IstationIGC* pstationOurs = trekClient.GetShip()->GetStation();
+    if (!pstationOurs || pstationOurs->GetCluster() == pcluster)
+        return ZString();
+    BaseShips ships;
+    IstationIGC* pstation = FindBestBase(pcluster, ships);
+    return pstation ? ZString(GetNoLaunchText(ships, pstation->GetName()).c_str()) : ZString();
+}
+
+ZString GetTeleportSectorName(ImodelIGC* pmodel)
+{
+    IclusterIGC* psector;
+
+    if (pmodel->GetObjectType() == OT_ship)
+    {
+        PlayerInfo* pplayer = (PlayerInfo*)((IshipIGC*)pmodel)->GetPrivateData();
+
+        psector = trekClient.GetCore()->GetCluster(pplayer->LastSeenSector());
+    }
+    else
+    {
+        psector = pmodel->GetCluster();
+    }
+
+
+    if (psector == NULL)
+        return "unknown";
+    else
+        return psector->GetName();
+}
+
+int MannedTurrets(IshipIGC* pshipParent)
+{
+    // loop through all of the ships on that side and count the ones
+    // that are turrets of this.
+    int cMannedTurrets = 0;
+
+    const ShipListIGC* shipList = pshipParent->GetSide()->GetShips();
+    for (const ShipLinkIGC* lShip = shipList->first(); lShip; lShip = lShip->next())
+    {
+        IshipIGC* pship = lShip->data();
+        PlayerInfo* pplayer = (PlayerInfo*)pship->GetPrivateData();
+
+        if (pplayer->LastSeenState() == c_ssTurret)
+        {
+            PlayerInfo* pplayerParent = trekClient.FindPlayer(pplayer->LastSeenParent());
+
+            if (pplayerParent && pplayerParent->GetShip() == pshipParent)
+                cMannedTurrets++;
+        }
+    }
+
+    return cMannedTurrets;
+}
+
+int NumTurrets(IshipIGC* pship)
+{
+    PlayerInfo* pPlayer = (PlayerInfo*)pship->GetPrivateData();
+    const IhullTypeIGC* pHullType = trekClient.GetCore()->GetHullType(pPlayer->LastSeenShipType());
+
+    // if we have a real ship...
+    if (pHullType)
+        return pHullType->GetMaxWeapons() - pHullType->GetMaxFixedWeapons();
+    else
+        return 0;
+}
+
+std::vector<ImodelIGC*> GetTeleportDestinations(ImodelIGC* pmodelExclude)
+{
+    std::vector<ImodelIGC*> destinations;
+    IsideIGC* pside = trekClient.GetSide();
+
+    if (pside && trekClient.GetSideID() != SIDE_TEAMLOBBY)
+    {
+        for (ShipLinkIGC* pshiplink = pside->GetShips()->first(); pshiplink != NULL; pshiplink = pshiplink->next())
+        {
+            IshipIGC* pship = pshiplink->data();
+
+            if (pship != pmodelExclude && CanBoard(pship))
+                destinations.push_back(pship);
+        }
+
+        for (StationLinkIGC* pstationlink = pside->GetStations()->first(); pstationlink != NULL; pstationlink = pstationlink->next())
+        {
+            IstationIGC* pstation = pstationlink->data();
+
+            if (pstation != pmodelExclude && !pstation->GetStationType()->HasCapability(c_sabmPedestal))
+                destinations.push_back(pstation);
+        }
+    }
+
+    return destinations;
+}
+
+bool IsTeleportLocation(ImodelIGC* pmodel)
+{
+    if (pmodel->GetObjectType() == OT_ship)
+        return pmodel == trekClient.GetShip()->GetParentShip();
+    else
+        return pmodel == trekClient.GetShip()->GetStation();
+}
+
+TeleportAction GetTeleportAction(ImodelIGC* pDestination)
+{
+    if (pDestination == NULL || trekClient.MyMission() == NULL || trekClient.GetShip()->GetCluster() != NULL)
+        return TeleportAction::None;
+
+    IshipIGC* pshipParent = trekClient.GetShip()->GetParentShip();
+
+    if (pDestination->GetObjectType() == OT_ship)
+        return pshipParent ? TeleportAction::DisembarkAndBoard : TeleportAction::Board;
+
+    // if they are already there, just get off of the ship
+    if (pshipParent)
+        return pDestination == pshipParent->GetStation() ? TeleportAction::Disembark : TeleportAction::DisembarkAndTeleport;
+
+    return pDestination == trekClient.GetShip()->GetStation() ? TeleportAction::Stay : TeleportAction::Teleport;
+}
+
+void TeleportTo(ImodelIGC* pDestination)
+{
+    const TeleportAction action = GetTeleportAction(pDestination);
+    IshipIGC* pship = NULL;
+    IstationIGC* pstation = NULL;
+
+    if (action == TeleportAction::None)
+        return;
+
+    if (pDestination->GetObjectType() == OT_ship)
+    {
+        CastTo(pship, pDestination);
+    }
+    else
+    {
+        CastTo(pstation, pDestination);
+    }
+
+    if (action == TeleportAction::Teleport && !trekClient.m_fm.IsConnected())
+    {
+        // nobody would answer, and the player would stay locked down
+        trekClient.PostText(false, "You can't teleport in a lesson.");
+        trekClient.PlaySoundEffect(errorSound);
+        return;
+    }
+
+    if ((action == TeleportAction::Teleport || action == TeleportAction::DisembarkAndTeleport) && !CanLaunchFrom(pstation))
+    {
+        trekClient.PostText(false, "%s.", (PCC)GetNoLaunchText(pstation));
+        trekClient.PlaySoundEffect(errorSound);
+        return;
+    }
+
+    switch (action)
+    {
+    case TeleportAction::Board:
+        trekClient.BoardShip(pship);
+        trekClient.PlaySoundEffect(personalJumpSound);
+        break;
+
+    case TeleportAction::DisembarkAndBoard:
+        trekClient.DisembarkAndBoard(pship);
+        trekClient.PlaySoundEffect(personalJumpSound);
+        break;
+
+    case TeleportAction::Disembark:
+        trekClient.BoardShip(NULL);
+        break;
+
+    case TeleportAction::DisembarkAndTeleport:
+        trekClient.DisembarkAndTeleport(pstation);
+        break;
+
+    case TeleportAction::Teleport:
+        {
+            trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+            BEGIN_PFM_CREATE(trekClient.m_fm, pfmDocked, C, DOCKED)
+            END_PFM_CREATE
+
+            pfmDocked->stationID = pstation->GetObjectID();
+
+            trekClient.StartLockDown(
+                "Teleporting to " + ZString(pstation->GetName()) + "....",
+                BaseClient::lockdownTeleporting);
+        }
+        break;
+
+    default: // they stay where they are
+        break;
+    }
+
+    // dismiss the teleport pane.
+    GetWindow()->TurnOffOverlayFlags(ofTeleportPane);
+}
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -23,7 +359,7 @@ protected:
 
     TRef<TListListWrapper<ImodelIGC*> > m_plistDestinations;
 
-    enum 
+    enum
     {
         sortName,
         sortType,
@@ -92,10 +428,12 @@ public:
             {
                 pfont = TrekResources::SmallFont();
             }
-         
+
             Color color;
 
-            if (CanKeepCurrentShip(pDestination))
+            const BaseShips ships = pstation && pstation != trekClient.GetShip()->GetStation() ? GetBaseShips(pstation) : BaseShips::OwnShip;
+            const bool bNoLaunch = !CanLaunch(ships);
+            if (CanKeepCurrentShip(pDestination) && !bNoLaunch)
             {
                 color = Color::White();
             }
@@ -107,7 +445,7 @@ public:
             // draw the name
 
             psurface->DrawString(
-                pfont, 
+                pfont,
                 color,
                 WinPoint(0, 0),
                 pship ? pship->GetName() : pstation->GetName()
@@ -118,19 +456,28 @@ public:
             if (pship)
             {
                 psurface->DrawString(
-                    pfont, 
+                    pfont,
                     color,
                     WinPoint(m_viColumns[0], 0),
-                    HullName(pDestination)
+                    GetTeleportHullName(pDestination)
                 );
             }
-            
+            else if (bNoLaunch || ships == BaseShips::OtherShip && HasShipToLose())
+            {
+                psurface->DrawString(
+                    pfont,
+                    color,
+                    WinPoint(m_viColumns[0], 0),
+                    bNoLaunch ? "no ship for you" : "another ship"      // the column has room for this much. The Teleport button says more
+                );
+            }
+
             // draw the cluster
             psurface->DrawString(
-                pfont, 
+                pfont,
                 color,
                 WinPoint(m_viColumns[1] + 2, 0),
-                SectorName(pDestination)
+                GetTeleportSectorName(pDestination)
             );
 
             // draw the total number of turrets (if appropriate)
@@ -143,7 +490,7 @@ public:
                     psurface->DrawString(
                         pfont,
                         color,
-                        WinPoint(m_viColumns[2] + 2, 0), 
+                        WinPoint(m_viColumns[2] + 2, 0),
                         ZString((int)MannedTurrets(pship)) + ZString("/") + ZString(nNumTurrets)
                     );
                 }
@@ -277,7 +624,7 @@ public:
     {
         if (trekClient.GetShip()->GetCluster() == NULL)
         {
-            if (pshipRequestedParent 
+            if (pshipRequestedParent
                 && MannedTurrets(pshipRequestedParent) < NumTurrets(pshipRequestedParent))
             {
                 TRef<IMessageBox> pmsgBox = CreateMessageBox(
@@ -295,68 +642,7 @@ public:
 
     bool OnButtonTeleport()
     {
-        ImodelIGC* pDestination = (ImodelIGC*)(m_plistPaneDestinations->GetSelection());
-        IstationIGC* pstation = NULL;
-
-        if (pDestination == NULL || trekClient.MyMission() == NULL 
-            || trekClient.GetShip()->GetCluster() != NULL)
-            return true;
-
-
-        if (pDestination->GetObjectType() == OT_ship)
-        {
-            // if this is a ship, try boarding it.
-            IshipIGC* pship;
-            CastTo(pship, pDestination);
-
-            if (trekClient.GetShip()->GetParentShip() != NULL)
-            {
-                trekClient.DisembarkAndBoard(pship);
-            }
-            else
-            {
-                trekClient.BoardShip(pship);
-            }
-            trekClient.PlaySoundEffect(personalJumpSound);
-        }
-        else
-        {
-            // try teleporting to that station
-            IstationIGC* pstation;
-            CastTo(pstation, pDestination);
-
-            if (trekClient.GetShip()->GetParentShip() != NULL)
-            {
-                // if they are already there, just get off of the ship
-                if (pstation == trekClient.GetShip()->GetParentShip()->GetStation())
-                {
-                    trekClient.BoardShip(NULL);
-                }
-                else
-                {
-                    trekClient.DisembarkAndTeleport(pstation);
-                }
-            }
-            else
-            {
-                if (pstation != trekClient.GetShip()->GetStation())
-                {
-                    trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
-                    BEGIN_PFM_CREATE(trekClient.m_fm, pfmDocked, C, DOCKED)
-                    END_PFM_CREATE
-
-                    pfmDocked->stationID = pstation->GetObjectID();
-
-                    trekClient.StartLockDown(
-                        "Teleporting to " + ZString(pstation->GetName()) + "....", 
-                        BaseClient::lockdownTeleporting);
-                }
-            }
-        }
-
-        // dismiss the teleport pane.
-        GetWindow()->TurnOffOverlayFlags(ofTeleportPane);
-
+        TeleportTo((ImodelIGC*)(m_plistPaneDestinations->GetSelection()));
         return true;
     }
 
@@ -372,164 +658,15 @@ public:
         return true;
     }
 
-    static bool CanBoard(IshipIGC* pship)
-    {
-        PlayerInfo* pPlayer = (PlayerInfo*)pship->GetPrivateData();
-
-        if (pship != trekClient.GetShip() 
-            && pship->GetSide() == trekClient.GetSide()
-            && pPlayer->LastSeenState() == c_ssDocked 
-            && pship->GetPilotType() >= c_ptPlayer)
-        {
-            HullID          hid = pPlayer->LastSeenShipType();
-            assert (hid != NA);
-            IhullTypeIGC*   pht = trekClient.m_pCoreIGC->GetHullType(hid);
-            assert (pht);
-
-            if ((trekClient.GetShip()->GetPilotType() == c_ptCheatPlayer) ||
-                (pht->GetMaxFixedWeapons() != pht->GetMaxWeapons()))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     void RebuildList(ImodelIGC* pmodelExclude = NULL)
     {
         TRef<TListListWrapper<ImodelIGC*> > plistNew = new TListListWrapper<ImodelIGC*>();
 
-        IsideIGC* pside = trekClient.GetSide();
-
-        if (pside && trekClient.GetSideID() != SIDE_TEAMLOBBY)
-        {
-            for (ShipLinkIGC*   pshiplink = pside->GetShips()->first();
-                 (pshiplink != NULL);
-                 pshiplink = pshiplink->next())
-            {
-                IshipIGC* pship = pshiplink->data();
-            
-                if (pship != pmodelExclude && CanBoard(pship))
-                {
-                    plistNew->PushEnd(pship);
-                }
-            }
-
-            for (StationLinkIGC*   pstationlink = pside->GetStations()->first();
-                 (pstationlink != NULL);
-                 pstationlink = pstationlink->next())
-            {
-                IstationIGC* pstation = pstationlink->data();
-            
-                if (pstation != pmodelExclude 
-                    && pstation->GetBaseStationType()->HasCapability(c_sabmRestart))
-                {
-                    plistNew->PushEnd(pstation);
-                }
-            }
-        }
+        for (ImodelIGC* pmodel : GetTeleportDestinations(pmodelExclude))
+            plistNew->PushEnd(pmodel);
 
         m_plistDestinations = plistNew;
         m_plistPaneDestinations->SetList(m_plistDestinations);
-    }
-
-    static ZString HullName(ImodelIGC* pmodel)
-    {
-        if (pmodel->GetObjectType() == OT_ship)
-        {
-            PlayerInfo* pPlayer = (PlayerInfo*)((IshipIGC*)pmodel)->GetPrivateData();
-
-            IhullTypeIGC* phull = trekClient.GetCore()->GetHullType(pPlayer->LastSeenShipType());
-   
-            if (phull == NULL)
-                return "<bug>";
-            else
-                return phull->GetName();
-        }
-        else
-        {
-            return "";
-        }
-    }
-
-    static bool CanKeepCurrentShip(ImodelIGC* pmodel)
-    {
-        if (pmodel->GetObjectType() == OT_ship)
-        {
-            // they can keep their ship only if they don't have one or are in a lifepod
-            return trekClient.GetShip()->GetParentShip() != NULL
-                || trekClient.GetShip()->GetBaseHullType()->HasCapability(c_habmLifepod);
-        }
-        else
-        {
-            IstationIGC* pstation;
-            CastTo(pstation, pmodel);
-            IhullTypeIGC* pht = trekClient.GetShip()->GetBaseHullType();
-
-            // they can keep their current ship if they are already in this station or 
-            // if the station can build the hull which they currently have.  
-            return trekClient.GetShip()->GetStation() == pstation 
-                ||  pht && pstation->CanBuy(pht);
-        }
-    }
-
-    static ZString SectorName(ImodelIGC* pmodel)
-    {
-        IclusterIGC* psector;
-
-        if (pmodel->GetObjectType() == OT_ship)
-        {
-            PlayerInfo* pplayer = (PlayerInfo*)((IshipIGC*)pmodel)->GetPrivateData();
-
-            psector = trekClient.GetCore()->GetCluster(pplayer->LastSeenSector());
-        }
-        else
-        {
-            psector = pmodel->GetCluster();
-        }
-
-
-        if (psector == NULL)
-            return "unknown";
-        else
-            return psector->GetName();
-    }
-
-    static int MannedTurrets(IshipIGC* pshipParent)
-    {
-        // loop through all of the ships on that side and count the ones 
-        // that are turrets of this.
-        int cMannedTurrets = 0;
-        
-        const ShipListIGC* shipList = pshipParent->GetSide()->GetShips();
-        for (const ShipLinkIGC* lShip = shipList->first(); lShip; lShip = lShip->next())
-        {
-            IshipIGC* pship = lShip->data();
-            PlayerInfo* pplayer = (PlayerInfo*)pship->GetPrivateData();
-
-            if (pplayer->LastSeenState() == c_ssTurret)                
-            {
-                PlayerInfo* pplayerParent = trekClient.FindPlayer(pplayer->LastSeenParent());
-
-                if (pplayerParent && pplayerParent->GetShip() == pshipParent)
-                    cMannedTurrets++;
-            }
-        }
-
-        return cMannedTurrets;
-    }
-
-    static int NumTurrets(IshipIGC* pship)
-    {
-        PlayerInfo* pPlayer = (PlayerInfo*)pship->GetPrivateData();
-        const IhullTypeIGC* pHullType = trekClient.GetCore()->GetHullType(pPlayer->LastSeenShipType());
-         
-        // if we have a real ship...
-        if (pHullType)
-            return pHullType->GetMaxWeapons() - pHullType->GetMaxFixedWeapons();
-        else
-            return 0;
     }
 };
 

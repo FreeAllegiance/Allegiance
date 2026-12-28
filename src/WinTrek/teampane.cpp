@@ -1,6 +1,9 @@
 #include "pch.h"
 #include "training.h"
+#include "teamcolor.h"
 #include "badwords.h"
+#include "moneytext.h"
+#include "teamactions.h"
 //#include "imagetransform.h"
 
 //////////////////////////////////////////////////////////////////////////////
@@ -51,6 +54,408 @@ static void DrawAutoDonateIcon(PlayerInfo*          pplayer,
         WinPoint pntDonateTo = WinPoint(0, 0);
         psurface->BitBlt(pntDonateTo, pimageDonateTo->GetSurface());
     }
+}
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// What a team panel lets a player do, see teamactions.h
+//
+//////////////////////////////////////////////////////////////////////////////
+
+static int NumPlayersOnSide(IsideIGC* pside)
+{
+    int nPlayers = 0;
+
+    for (ShipLinkIGC* psl = pside->GetShips()->first(); 
+        (psl != NULL); psl = psl->next())
+    {
+        PlayerInfo* pplayer = (PlayerInfo*)(psl->data()->GetPrivateData());
+        
+        if (pplayer->IsHuman())
+            nPlayers++;
+    }
+
+    return nPlayers;
+}
+
+
+static int MaxTeamSize()
+{
+    const MissionParams& missionparams = trekClient.MyMission()->GetMissionParams();
+    int nMaxTeamSize = missionparams.nMaxPlayersPerTeam;
+
+    if (missionparams.iMaxImbalance != 0x7fff)
+    {
+        for (SideLinkIGC* psidel = trekClient.GetCore()->GetSides()->first(); 
+            (psidel != NULL); psidel = psidel->next())
+        {
+            if (psidel->data()->GetActiveF())
+            {
+                int nPlayers = NumPlayersOnSide(psidel->data());
+
+                if (nPlayers > 0 && nPlayers + missionparams.iMaxImbalance < nMaxTeamSize)
+                    nMaxTeamSize = nPlayers + missionparams.iMaxImbalance;
+            }
+        }
+    }
+
+    return nMaxTeamSize;
+}
+
+
+static bool CanAcceptJoiners()
+{
+    return NumPlayersOnSide(trekClient.GetSide()) < MaxTeamSize();
+}
+
+//KGJV #110 - changed logic for donate
+TeamActions GetTeamActions(PlayerInfo* pplayer, SideID sideShown)
+{
+    TeamActions actions;
+
+    if (pplayer != NULL)
+	{
+        if ( sideShown == trekClient.GetSideID())	// my side
+        {
+            actions.bHideBoot = !trekClient.GetPlayerInfo()->IsTeamLeader();
+            
+            if (pplayer->SideID() == SIDE_TEAMLOBBY) // my side is NOAT
+            {
+                if (trekClient.MyMission()->FindRequest(trekClient.GetSideID(), pplayer->ShipID()))
+                {
+                    actions.bHideTakeMeTo = true;
+                    actions.bHideAccept = false;
+                    actions.bEnableAccept = CanAcceptJoiners();
+                    actions.bEnableBoot = true;
+                }
+            }
+            else if (pplayer != trekClient.GetPlayerInfo()) // selected player is not me
+            {
+                IshipIGC* pship = pplayer->GetShip();
+                
+                if (pplayer->IsHuman())
+                {
+					// psd = to whom he is donating
+                    IshipIGC*   psd = pship->GetAutoDonate();
+
+					if (trekClient.GetPlayerInfo()->IsTeamLeader()) // i'm team leader
+					{
+						actions.bHideStopDonate = false;
+						actions.bEnableStopDonate = true; /*((psd == NULL) ||
+											 (psd == trekClient.GetShip())) &&
+											(pship != trekClient.GetShip()->GetAutoDonate());*/
+						actions.bEnableAutoDonate = true;
+					}
+					else // i'm not team leader
+					{
+						bool bTargetIsLeader = pplayer->IsTeamLeader();
+						// i'm not donating and selected is leader
+						actions.bEnableAutoDonate = (trekClient.GetShip()->GetAutoDonate() == NULL && bTargetIsLeader);
+						actions.bEnableStopDonate = false;
+					}
+
+                    actions.bEnableDonate = (trekClient.GetMoney() > 0);
+                }
+                else
+                {
+                    actions.bEnableAutoDonate = false;
+                    actions.bEnableDonate = false;
+                }
+                
+                IshipIGC*   pshipDonatingTo = pship->GetAutoDonate();
+                
+                if (trekClient.GetPlayerInfo()->IsTeamLeader())
+                {
+                    actions.bEnableBoot = pplayer->IsHuman() 
+                        && !trekClient.MyMission()->GetMissionParams().bLockTeamSettings;
+                }
+                
+                actions.bEnableTakeMeTo = true;
+            }
+            else // selected player is me
+            {
+                actions.bHideAutoDonate = false;
+				actions.bHideStopDonate = true;
+                actions.bEnableStopDonate = false; //trekClient.GetShip()->GetAutoDonate() != NULL;
+            }
+		}
+        else
+        {
+            actions.bEnableTakeMeTo = true;
+        }
+        /*
+        actions.bEnableTakeMeTo = (
+        (trekClient.GetShip()->GetStation() != NULL
+        && pplayer->GetShipStatus().GetSectorID() != NA)
+        || (trekClient.GetShip()->GetCluster() != NULL 
+        && pplayer->GetShipStatus().GetSectorID() == trekClient.GetCluster()->GetObjectID())
+        );
+        */
+
+		// or allied side Imago ALLY 7/6/09 7/8/09 ## not drones
+		if (trekClient.GetSide()->AlliedSides(trekClient.GetSide(),pplayer->GetShip()->GetSide()) && pplayer->IsHuman())  {
+			actions.bEnableDonate = (trekClient.GetMoney() > 0);
+			
+		}
+    }
+
+    return actions;
+}
+
+class BootSink : public IIntegerEventSink {
+public:
+    ShipID  m_shipID;
+
+    BootSink(ShipID shipID) :
+        m_shipID(shipID)
+    {
+    }
+
+    bool OnEvent(IIntegerEventSource* pevent, int value)
+    {
+		if (value == IDOK) {
+			SideID  sideID = trekClient.GetSideID();
+			trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+			if (trekClient.MyMission()->FindRequest(trekClient.GetSideID(), m_shipID))
+			{
+				BEGIN_PFM_CREATE(trekClient.m_fm, pfmPosAck, C, POSITIONACK)
+					END_PFM_CREATE
+					pfmPosAck->shipID = m_shipID;
+				pfmPosAck->fAccepted = false;
+				pfmPosAck->iSide = sideID;
+			}
+			else
+			{
+				// if defections are allowed, boot them to the lobby side.
+				if (trekClient.MyMission()->GetMissionParams().bAllowDefections)
+				{
+					BEGIN_PFM_CREATE(trekClient.m_fm, pfmQuitSide, CS, QUIT_SIDE)
+						END_PFM_CREATE
+						pfmQuitSide->shipID = m_shipID;
+					pfmQuitSide->reason = QSR_LeaderBooted;
+				}
+				else
+				{
+					BEGIN_PFM_CREATE(trekClient.m_fm, pfmQuitMission, CS, QUIT_MISSION)
+						END_PFM_CREATE
+						pfmQuitMission->shipID = m_shipID;
+					pfmQuitMission->reason = QSR_LeaderBooted;
+				}
+			}
+		} // end OK was hit
+        return false;
+    }
+};
+
+void AskToBoot(ShipID shipID)
+{
+    if (trekClient.FindPlayer(shipID) == NULL)
+        return;
+
+	//Imago sunk the boot into the message box above  7/22/08
+	TRef<IMessageBox> m_pmessageBox;
+	PlayerInfo* pplayer = trekClient.FindPlayer(shipID);
+	ZString strMsg = "Boot " + ZString(pplayer->CharacterName()) + "?";
+	if (m_pmessageBox == NULL) {
+		m_pmessageBox = CreateMessageBox(strMsg, NULL, true, true);
+		m_pmessageBox->GetEventSource()->AddSink(new BootSink(shipID));
+		GetWindow()->GetPopupContainer()->OpenPopup(m_pmessageBox, false);
+	}
+}
+
+// While the box was open they can have been let in, or have left. BootSink would throw them out of the team then.
+class RejectSink : public BootSink {
+public:
+    RejectSink(ShipID shipID) :
+        BootSink(shipID)
+    {
+    }
+
+    bool OnEvent(IIntegerEventSource* pevent, int value)
+    {
+        if (trekClient.FindPlayer(m_shipID) && trekClient.MyMission() && trekClient.MyMission()->FindRequest(trekClient.GetSideID(), m_shipID))
+            return BootSink::OnEvent(pevent, value);
+        return false;
+    }
+};
+
+void AskToReject(ShipID shipID)
+{
+    PlayerInfo* pplayer = trekClient.FindPlayer(shipID);
+    if (!pplayer)
+        return;
+
+    TRef<IMessageBox> pmessageBox = CreateMessageBox("Reject " + ZString(pplayer->CharacterName()) + "?", NULL, true, true);
+    pmessageBox->GetEventSource()->AddSink(new RejectSink(shipID));
+    GetWindow()->GetPopupContainer()->OpenPopup(pmessageBox, false);
+}
+
+void GiveMoney(ShipID shipID, Money most)
+{
+    if (trekClient.FindPlayer(shipID) == NULL)
+        return;
+
+    if (shipID != trekClient.GetShipID() && trekClient.GetMoney() > 0)
+    {
+
+		//imago 7/10/09
+		if (trekClient.FindPlayer(shipID)->GetShip()->GetSide() != trekClient.GetSide())
+			trekClient.PostText(false, "You gave %s %s. You now have %s.",
+            	  trekClient.FindPlayer(shipID)->CharacterName(), 
+				  GetMoneyText((trekClient.GetMoney() >= most) ? most : trekClient.GetMoney()).c_str(), 
+				  GetMoneyText((trekClient.GetMoney() >= most) ? (trekClient.GetMoney() - most) : 0).c_str());
+
+        trekClient.DonateMoney(trekClient.FindPlayer(shipID), 
+            (trekClient.GetMoney() >= most) ? most : trekClient.GetMoney());
+
+    }
+}
+
+// KGJV #110
+void ToggleDeposits(ShipID shipID)
+{
+	if (!trekClient.MyPlayerInfo()->IsTeamLeader()) return;// only leader can toggle someone to stop donating
+    if (trekClient.m_fm.IsConnected ())
+    {
+        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+        BEGIN_PFM_CREATE(trekClient.m_fm, pfmAutoDonate, C, AUTODONATE)
+        END_PFM_CREATE
+        pfmAutoDonate->sidDonateTo = shipID; 
+        pfmAutoDonate->amount = -1; // indicate to toggle stop donating for sidDonateTo
+    }
+}
+
+// KGJV #110 - logic change - does only "team deposit" now
+void DepositWith(ShipID shipID)
+{
+    if (!trekClient.m_fm.IsConnected () || shipID == trekClient.GetShipID())
+        return;
+
+    trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+    trekClient.SetWing(trekClient.GetSavedWingAssignment()); //Imago 6/10 #91
+    BEGIN_PFM_CREATE(trekClient.m_fm, pfmAutoDonate, C, AUTODONATE)
+    END_PFM_CREATE
+    pfmAutoDonate->sidDonateTo = shipID; 
+    pfmAutoDonate->amount = trekClient.GetMoney();
+    trekClient.SetMoney(0);
+}
+
+void TakeMeTo(ShipID shipID)
+{
+    GetWindow()->TurnOffOverlayFlags(ofExpandedTeam | ofTeam);
+
+    PlayerInfo* pplayer = trekClient.FindPlayer(shipID);
+    
+    assert(pplayer);
+    //
+    // WLP 2005 - removed next line to allow lobby
+    //
+    // assert (pplayer->SideID() != SIDE_TEAMLOBBY);
+    {
+        if (Training::IsTraining())
+        {
+            if (Training::CommandViewEnabled())
+            {
+                ImissionIGC*    pCore = trekClient.GetCore();
+                IshipIGC*       pShip = pCore->GetShip(shipID); //pplayer->GetShip() should be the same
+                IclusterIGC*    pCluster = pShip->GetCluster();
+                const Vector*   ppos;
+                if (!pCluster)
+                {
+                    IstationIGC*    pStation = pShip->GetStation();
+                    if (pStation) {
+                        pCluster = pStation->GetCluster();
+                        assert(pCluster);
+                        debugf("Ship is in station %s in %s.\n", pStation->GetName(), pCluster->GetName());
+                        ppos = pStation && pStation->SeenBySide(trekClient.GetSide()) ? &(pStation->GetPosition()) : NULL;
+                    }
+                    else {
+                        debugf("Failed to get ship \"%s\" cluster OR station!\n", pShip->GetName());
+                        ppos = NULL;
+                    }
+                }
+                else
+                    ppos = pShip && pShip->SeenBySide(trekClient.GetSide()) ? &(pShip->GetPosition()) : NULL;
+
+                IclusterIGC*    pClusterShip = trekClient.GetShip()->GetCluster();
+                if (pClusterShip == NULL && GetWindow()->LookFromBase(pCluster, pShip)) {
+                    // the hangar shows it
+                }
+                else if ((pClusterShip == NULL) || (pClusterShip == pCluster)) { //check if in station or in the same sector
+                    if (GetWindow()->GetViewMode() != TrekWindow::vmCommand)
+                        GetWindow()->SetViewMode(TrekWindow::vmCommand);
+		
+                    if (pClusterShip == NULL) { //player in base
+                        //trekClient.RequestViewCluster (pCluster, pplayer->GetShip()); //fails for ships in stations
+                        trekClient.SetViewCluster(pCluster, ppos);
+                    }
+                    else
+                    {
+                        assert(pClusterShip == pCluster);
+                        GetWindow()->PositionCommandView(ppos, 2.0f);
+                    }
+                }
+            }
+        }
+        else if (pplayer->GetShipStatus().GetSectorID() != NA)
+        {
+            IclusterIGC*    pCluster = trekClient.GetCore()->GetCluster(pplayer->GetShipStatus().GetSectorID());
+            //GetWindow()->SetTarget(pplayer->GetShip(), c_cidDefault);
+            
+            IclusterIGC*    pClusterShip = trekClient.GetShip()->GetCluster();
+            if (pClusterShip == NULL && GetWindow()->LookFromBase(pCluster, pplayer->GetShip()))
+            {
+                // the hangar shows it
+            }
+            else if (GetWindow()->IsLostInCommand())
+            {
+                // we have no ship and no base now, so there is nothing to look from
+            }
+            else if ((pClusterShip == NULL) || (pClusterShip == pCluster))
+            {
+                if (pClusterShip)
+                    trekClient.LookAtSector(NULL); // the ship is in our own sector, and F3 can show another one
+                if (GetWindow()->GetViewMode() != TrekWindow::vmCommand)
+                    GetWindow()->SetViewMode(TrekWindow::vmCommand);
+
+                if (pClusterShip == NULL) //player in base
+                    trekClient.RequestViewCluster(pCluster, pplayer->GetShip());
+                else
+                {
+                    assert (pClusterShip == pCluster);
+                    GetWindow()->PositionCommandView(pplayer->GetShip()->SeenBySide(trekClient.GetSide())
+                                                     ? &(pplayer->GetShip()->GetPosition())
+                                                     : NULL,
+                                                     2.0f);
+                }
+            }
+        }
+
+        GetWindow()->GetConsoleImage()->GetConsoleData()->PickShip(pplayer->GetShip()); //Select the ship
+    }
+}
+
+void AcceptRequest(ShipID shipID)
+{
+    PlayerInfo* pplayer = trekClient.FindPlayer(shipID);
+    
+    assert(pplayer);
+    
+    if (pplayer->SideID() == SIDE_TEAMLOBBY)
+    {
+        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+        BEGIN_PFM_CREATE(trekClient.m_fm, pfmPosAck, C, POSITIONACK)
+            END_PFM_CREATE
+            pfmPosAck->shipID = shipID;
+        pfmPosAck->fAccepted = true;
+        pfmPosAck->iSide = trekClient.GetSideID();
+    }
+}
+
+void ChooseWing(WingID wingID)
+{
+    trekClient.SaveWingAssignment(wingID); // kolie 6/10
+    trekClient.SetWing(wingID);
 }
 
 class TeamPane :
@@ -351,10 +756,10 @@ public:
 			  {
                   psurface->BitBlt(WinPoint(0, 0), m_pimageTab->GetSurface());
                   /*if (!trekClient.m_fm.IsConnected()) {
-                      Color c = pside->GetColor();
+                      Color c = GetTeamColor(pside);
                       if (c.R() + c.G() + c.B() > 2.0f)
                           c = Color(c.R()*0.7f, c.G()*0.7f, c.B()*0.7f);
-                      debugf("%s using color %f, %f, %f instead of %f, %f, %f\n", pside->GetName(), c.R(), c.G(), c.B(), pside->GetColor().R(), pside->GetColor().G(), pside->GetColor().B());
+                      debugf("%s using color %f, %f, %f instead of %f, %f, %f\n", pside->GetName(), c.R(), c.G(), c.B(), GetTeamColor(pside).R(), GetTeamColor(pside).G(), GetTeamColor(pside).B());
 
                       m_pimageTab = ImageTransform::Multiply(m_pimageTab, new ColorValue(c));
 
@@ -386,10 +791,10 @@ public:
 					name=CensorBadWords (m_pMission->SideName(pitem->GetSideID()));
 			  }
 			  // #ALLY - temporary ui: prefix team name with alliance group number
-			  char allies = m_pMission->SideAllies(pitem->GetSideID());
+			  char allies = GetUsableAlliance(m_pMission->SideAllies(pitem->GetSideID()));
 			  if (allies!=NA) { //imago added ally  color 7/9/09
 				  Color AllianceColors[3] = { Color::Green(), Color::Orange(), Color::Red() };
-				  psurface->FillRect(WinRect(WinPoint(0, 0), WinPoint(9, 20)), AllianceColors[pside->GetAllies()]*0.75);
+				  psurface->FillRect(WinRect(WinPoint(0, 0), WinPoint(9, 20)), AllianceColors[allies]*0.75);
 				  name = ZString((int)allies+1)+" " + name;
 			  }
 			  //
@@ -725,193 +1130,45 @@ public:
     }
 
 
-    int NumPlayersOnSide(IsideIGC* pside)
-    {
-        int nPlayers = 0;
-
-        for (ShipLinkIGC* psl = pside->GetShips()->first(); 
-            (psl != NULL); psl = psl->next())
-        {
-            PlayerInfo* pplayer = (PlayerInfo*)(psl->data()->GetPrivateData());
-            
-            if (pplayer->IsHuman())
-                nPlayers++;
-        }
-
-        return nPlayers;
-    }
-
-
-    int MaxTeamSize()
-    {
-        const MissionParams& missionparams = trekClient.MyMission()->GetMissionParams();
-        int nMaxTeamSize = missionparams.nMaxPlayersPerTeam;
-
-        if (missionparams.iMaxImbalance != 0x7fff)
-        {
-            for (SideLinkIGC* psidel = trekClient.GetCore()->GetSides()->first(); 
-                (psidel != NULL); psidel = psidel->next())
-            {
-                if (psidel->data()->GetActiveF())
-                {
-                    int nPlayers = NumPlayersOnSide(psidel->data());
-
-                    if (nPlayers > 0 && nPlayers + missionparams.iMaxImbalance < nMaxTeamSize)
-                        nMaxTeamSize = nPlayers + missionparams.iMaxImbalance;
-                }
-            }
-        }
-
-        return nMaxTeamSize;
-    }
-
-
-    bool CanAcceptJoiners()
-    {
-        return NumPlayersOnSide(trekClient.GetSide()) < MaxTeamSize();
-    }
-
-
 	//KGJV #110 - changed logic for donate
     bool OnSelectPlayer(ItemID pitem)
     {
-        bool bEnableDonate = false;
-        
-        bool bEnableStopDonate = false;
-        bool bHideStopDonate = true;
-        
-        bool bEnableBoot = false; 
-        bool bHideBoot = true;
-        
-        bool bEnableAutoDonate = false;
-        bool bHideAutoDonate = false;
-        
-        bool bEnableTakeMeTo = false;
-        bool bHideTakeMeTo = false;
-        
-        bool bEnableAccept = false;
-        bool bHideAccept = true;
-        
-        if (pitem != NULL)
-		{
-            PlayerInfo* pplayer = trekClient.FindPlayer(IntItemIDWrapper<ShipID>(pitem));
-            if ( m_sideCurrent == trekClient.GetSideID())	// my side
-            {
-                bHideBoot = !trekClient.GetPlayerInfo()->IsTeamLeader();
-                
-                if (pplayer->SideID() == SIDE_TEAMLOBBY) // my side is NOAT
-                {
-                    if (trekClient.MyMission()->FindRequest(trekClient.GetSideID(), pplayer->ShipID()))
-                    {
-                        bHideTakeMeTo = true;
-                        bHideAccept = false;
-                        bEnableAccept = CanAcceptJoiners();
-                        bEnableBoot = true;
-                    }
-                }
-                else if (pplayer != trekClient.GetPlayerInfo()) // selected player is not me
-                {
-                    IshipIGC* pship = pplayer->GetShip();
-                    
-                    if (pplayer->IsHuman())
-                    {
-						// psd = to whom he is donating
-                        IshipIGC*   psd = pship->GetAutoDonate();
+        const TeamActions actions = GetTeamActions(
+            pitem != NULL ? trekClient.FindPlayer(IntItemIDWrapper<ShipID>(pitem)) : NULL, m_sideCurrent);
 
-						if (trekClient.GetPlayerInfo()->IsTeamLeader()) // i'm team leader
-						{
-							bHideStopDonate = false;
-							bEnableStopDonate = true; /*((psd == NULL) ||
-												 (psd == trekClient.GetShip())) &&
-												(pship != trekClient.GetShip()->GetAutoDonate());*/
-							bEnableAutoDonate = true;
-						}
-						else // i'm not team leader
-						{
-							bool bTargetIsLeader = pplayer->IsTeamLeader();
-							// i'm not donating and selected is leader
-							bEnableAutoDonate = (trekClient.GetShip()->GetAutoDonate() == NULL && bTargetIsLeader);
-							bEnableStopDonate = false;
-						}
-
-                        bEnableDonate = (trekClient.GetMoney() > 0);
-                    }
-                    else
-                    {
-                        bEnableAutoDonate = false;
-                        bEnableDonate = false;
-                    }
-                    
-                    IshipIGC*   pshipDonatingTo = pship->GetAutoDonate();
-                    
-                    if (trekClient.GetPlayerInfo()->IsTeamLeader())
-                    {
-                        bEnableBoot = pplayer->IsHuman() 
-                            && !trekClient.MyMission()->GetMissionParams().bLockTeamSettings;
-                    }
-                    
-                    bEnableTakeMeTo = true;
-                }
-                else // selected player is me
-                {
-                    bHideAutoDonate = false;
-					bHideStopDonate = true;
-                    bEnableStopDonate = false; //trekClient.GetShip()->GetAutoDonate() != NULL;
-                }
-			}
-            else
-            {
-                bEnableTakeMeTo = true;
-            }
-            /*
-            bEnableTakeMeTo = (
-            (trekClient.GetShip()->GetStation() != NULL
-            && pplayer->GetShipStatus().GetSectorID() != NA)
-            || (trekClient.GetShip()->GetCluster() != NULL 
-            && pplayer->GetShipStatus().GetSectorID() == trekClient.GetCluster()->GetObjectID())
-            );
-            */
-
-			// or allied side Imago ALLY 7/6/09 7/8/09 ## not drones
-			if (trekClient.GetSide()->AlliedSides(trekClient.GetSide(),pplayer->GetShip()->GetSide()) && pplayer->IsHuman())  {
-				bEnableDonate = (trekClient.GetMoney() > 0);
-				
-			}
-        }
-        
         if (m_pbuttonBoot)
         {
-            m_pbuttonBoot->SetHidden(bHideBoot);
-            m_pbuttonBoot->SetEnabled(bEnableBoot);
+            m_pbuttonBoot->SetHidden(actions.bHideBoot);
+            m_pbuttonBoot->SetEnabled(actions.bEnableBoot);
         }
         
         if (m_pbuttonTakeMeTo)
         {
-            m_pbuttonTakeMeTo->SetHidden(bHideTakeMeTo);
-            m_pbuttonTakeMeTo->SetEnabled(bEnableTakeMeTo);
+            m_pbuttonTakeMeTo->SetHidden(actions.bHideTakeMeTo);
+            m_pbuttonTakeMeTo->SetEnabled(actions.bEnableTakeMeTo);
         }
         
         if (m_pbuttonAccept)
         {
-            m_pbuttonAccept->SetHidden(bHideAccept);
-            m_pbuttonAccept->SetEnabled(bEnableAccept);
+            m_pbuttonAccept->SetHidden(actions.bHideAccept);
+            m_pbuttonAccept->SetEnabled(actions.bEnableAccept);
         }
         
         if (! Training::IsTraining ())
         {
             if (m_pbuttonDonate)
-                m_pbuttonDonate->SetEnabled(bEnableDonate);
+                m_pbuttonDonate->SetEnabled(actions.bEnableDonate);
             
             if (m_pbuttonAutoDonate)
             {
-                m_pbuttonAutoDonate->SetHidden(bHideAutoDonate);
-                m_pbuttonAutoDonate->SetEnabled(bEnableAutoDonate);
+                m_pbuttonAutoDonate->SetHidden(actions.bHideAutoDonate);
+                m_pbuttonAutoDonate->SetEnabled(actions.bEnableAutoDonate);
             }
             
             if (m_pbuttonStopDonate)
             {
-                m_pbuttonStopDonate->SetHidden(bHideStopDonate);
-                m_pbuttonStopDonate->SetEnabled(bEnableStopDonate);
+                m_pbuttonStopDonate->SetHidden(actions.bHideStopDonate);
+                m_pbuttonStopDonate->SetEnabled(actions.bEnableStopDonate);
             }
         }
         m_pbuttonClose->SetEnabled(true);
@@ -1062,69 +1319,15 @@ public:
     
     bool OnWingCombo(int index)
     {
-		trekClient.SaveWingAssignment(index); // kolie 6/10
-        trekClient.SetWing(index);
+        ChooseWing(index);
         return true;                
     }
     
-    class BootSink : public IIntegerEventSink {
-    public:
-        ShipID  m_shipID;
-
-        BootSink(ShipID shipID) :
-            m_shipID(shipID)
-        {
-        }
-
-        bool OnEvent(IIntegerEventSource* pevent, int value)
-        {
-			if (value == IDOK) {
-				SideID  sideID = trekClient.GetSideID();
-				trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
-				if (trekClient.MyMission()->FindRequest(trekClient.GetSideID(), m_shipID))
-				{
-					BEGIN_PFM_CREATE(trekClient.m_fm, pfmPosAck, C, POSITIONACK)
-						END_PFM_CREATE
-						pfmPosAck->shipID = m_shipID;
-					pfmPosAck->fAccepted = false;
-					pfmPosAck->iSide = sideID;
-				}
-				else
-				{
-					// if defections are allowed, boot them to the lobby side.
-					if (trekClient.MyMission()->GetMissionParams().bAllowDefections)
-					{
-						BEGIN_PFM_CREATE(trekClient.m_fm, pfmQuitSide, CS, QUIT_SIDE)
-							END_PFM_CREATE
-							pfmQuitSide->shipID = m_shipID;
-						pfmQuitSide->reason = QSR_LeaderBooted;
-					}
-					else
-					{
-						BEGIN_PFM_CREATE(trekClient.m_fm, pfmQuitMission, CS, QUIT_MISSION)
-							END_PFM_CREATE
-							pfmQuitMission->shipID = m_shipID;
-						pfmQuitMission->reason = QSR_LeaderBooted;
-					}
-				}
-			} // end OK was hit
-            return false;
-        }
-    };
-
     bool OnButtonBoot()
     {
         ShipID  shipID = IntItemIDWrapper<ShipID>(m_plistPanePlayers->GetSelection());
 
-		//Imago sunk the boot into the message box above  7/22/08
-		TRef<IMessageBox> m_pmessageBox;
-		PlayerInfo* pplayer = trekClient.FindPlayer(shipID);
-		ZString strMsg = "Boot " + ZString(pplayer->CharacterName()) + "?";
-		if (m_pmessageBox == NULL) {
-			m_pmessageBox = CreateMessageBox(strMsg, NULL, true, true);
-			m_pmessageBox->GetEventSource()->AddSink(new BootSink(shipID));
-			GetWindow()->GetPopupContainer()->OpenPopup(m_pmessageBox, false);
-		}
+        AskToBoot(shipID);
 
         return true;
     }
@@ -1144,20 +1347,7 @@ public:
         {
             ShipID shipID = IntItemIDWrapper<ShipID>(m_plistPanePlayers->GetSelection());
             
-            if (shipID != trekClient.GetShipID() && trekClient.GetMoney() > 0)
-            {
-
-				//imago 7/10/09
-				if (trekClient.FindPlayer(shipID)->GetShip()->GetSide() != trekClient.GetSide())
-					trekClient.PostText(false, "You gave %s $%d. You now have $%d.",
-                    	  trekClient.FindPlayer(shipID)->CharacterName(), 
-						  (trekClient.GetMoney() >= 100) ? 100 : trekClient.GetMoney(), 
-						  (trekClient.GetMoney() >= 100) ? (trekClient.GetMoney() - 100) : 0);
-
-                trekClient.DonateMoney(trekClient.FindPlayer(shipID), 
-                    (trekClient.GetMoney() >= 100) ? 100 : trekClient.GetMoney());
-
-            }                    
+            GiveMoney(shipID, 100);
         }
         
         return true;
@@ -1172,23 +1362,11 @@ public:
             
             if (shipID != trekClient.GetShipID() && trekClient.GetMoney() > 0)
             {
+                //hack the sfx in, see NYI in trekmdl.cpp
+                trekClient.PlaySoundEffect(positiveButtonClickSound);
 
-				//hack the sfx in, see NYI in trekmdl.cpp
-				trekClient.PlaySoundEffect(positiveButtonClickSound);
-
-				//imago 7/10/09
-				if (trekClient.FindPlayer(shipID)->GetShip()->GetSide() != trekClient.GetSide())
-					trekClient.PostText(false, "You gave %s $%d. You now have $%d.",
-                    	 trekClient.FindPlayer(shipID)->CharacterName(), 
-						  (trekClient.GetMoney() >= 500) ? 500 : trekClient.GetMoney(), 
-						  (trekClient.GetMoney() >= 500) ? (trekClient.GetMoney() - 500) : 0);
-
-				//Imago 7/6/09 large donations /w right click
-                trekClient.DonateMoney(trekClient.FindPlayer(shipID), 
-                    (trekClient.GetMoney() >= 500) ? 500 : trekClient.GetMoney());
-
-
-            }                    
+                GiveMoney(shipID, 500);
+            }
         }
         
         return true;
@@ -1197,49 +1375,21 @@ public:
 	// KGJV #110
     bool OnButtonStopDonate()
     {
-		if (!trekClient.MyPlayerInfo()->IsTeamLeader()) return true;// only leader can toggle someone to stop donating
-        if ((m_plistPanePlayers->GetSelection() != NULL) && (trekClient.m_fm.IsConnected ()))
-        {
-	        ShipID shipID = IntItemIDWrapper<ShipID>(m_plistPanePlayers->GetSelection());
-            //m_pbuttonAutoDonate->SetEnabled(false);
-            //m_pbuttonStopDonate->SetEnabled(false);
-            trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
-            BEGIN_PFM_CREATE(trekClient.m_fm, pfmAutoDonate, C, AUTODONATE)
-            END_PFM_CREATE
-            pfmAutoDonate->sidDonateTo = shipID; 
-            pfmAutoDonate->amount = -1; // indicate to toggle stop donating for sidDonateTo
-		}
+        if (m_plistPanePlayers->GetSelection() != NULL)
+            ToggleDeposits(IntItemIDWrapper<ShipID>(m_plistPanePlayers->GetSelection()));
 		return true;
 	}
 	// KGJV #110 - logic change - does only "team deposit" now
     bool OnButtonAutoDonate()
     {
-        ShipID  shipID;
         if ((m_plistPanePlayers->GetSelection() != NULL) && (trekClient.m_fm.IsConnected ()))
         {
-            shipID = IntItemIDWrapper<ShipID>(m_plistPanePlayers->GetSelection());
-			if (shipID == trekClient.GetShipID()) return true; // skip stop donating
-			PlayerInfo* pplayer = trekClient.FindPlayer(shipID);
+            ShipID shipID = IntItemIDWrapper<ShipID>(m_plistPanePlayers->GetSelection());
+            if (shipID == trekClient.GetShipID()) return true; // skip stop donating
 
             m_pbuttonAutoDonate->SetEnabled(false);
             m_pbuttonStopDonate->SetEnabled(false);
-
-            trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
-			trekClient.SetWing(trekClient.GetSavedWingAssignment()); //Imago 6/10 #91
-            BEGIN_PFM_CREATE(trekClient.m_fm, pfmAutoDonate, C, AUTODONATE)
-                END_PFM_CREATE
-                
-                //if (shipID == trekClient.GetShipID())
-                //{
-                //    pfmAutoDonate->sidDonateTo = NA;
-                //    pfmAutoDonate->amount = 0;
-                //}
-                //else
-                {
-                    pfmAutoDonate->sidDonateTo = shipID; 
-                    pfmAutoDonate->amount = trekClient.GetMoney();
-                    trekClient.SetMoney(0);
-                }
+            DepositWith(shipID);
         }
         
         return true;
@@ -1249,85 +1399,7 @@ public:
     {
         if (m_plistPanePlayers->GetSelection() != NULL)
         {
-            GetWindow()->TurnOffOverlayFlags(ofExpandedTeam | ofTeam);
-
-            ShipID      shipID = IntItemIDWrapper<ShipID>(m_plistPanePlayers->GetSelection());
-            PlayerInfo* pplayer = trekClient.FindPlayer(shipID);
-            
-            assert(pplayer);
-            //
-            // WLP 2005 - removed next line to allow lobby
-            //
-            // assert (pplayer->SideID() != SIDE_TEAMLOBBY);
-            {
-                if (Training::IsTraining())
-                {
-                    if (Training::CommandViewEnabled())
-                    {
-                        ImissionIGC*    pCore = trekClient.GetCore();
-                        IshipIGC*       pShip = pCore->GetShip(shipID); //pplayer->GetShip() should be the same
-                        IclusterIGC*    pCluster = pShip->GetCluster();
-                        const Vector*   ppos;
-                        if (!pCluster)
-                        {
-                            IstationIGC*    pStation = pShip->GetStation();
-                            if (pStation) {
-                                pCluster = pStation->GetCluster();
-                                assert(pCluster);
-                                debugf("Ship is in station %s in %s.\n", pStation->GetName(), pCluster->GetName());
-                                ppos = pStation && pStation->SeenBySide(trekClient.GetSide()) ? &(pStation->GetPosition()) : NULL;
-                            }
-                            else {
-                                debugf("Failed to get ship \"%s\" cluster OR station!\n", pShip->GetName());
-                                ppos = NULL;
-                            }
-                        }
-                        else
-                            ppos = pShip && pShip->SeenBySide(trekClient.GetSide()) ? &(pShip->GetPosition()) : NULL;
-
-                        IclusterIGC*    pClusterShip = trekClient.GetShip()->GetCluster();
-                        if ((pClusterShip == NULL) || (pClusterShip == pCluster)) { //check if in station or in the same sector
-                            if (GetWindow()->GetViewMode() != TrekWindow::vmCommand)
-                                GetWindow()->SetViewMode(TrekWindow::vmCommand);
-				
-                            if (pClusterShip == NULL) { //player in base
-                                //trekClient.RequestViewCluster (pCluster, pplayer->GetShip()); //fails for ships in stations
-                                trekClient.SetViewCluster(pCluster, ppos);
-                            }
-                            else
-                            {
-                                assert(pClusterShip == pCluster);
-                                GetWindow()->PositionCommandView(ppos, 2.0f);
-                            }
-                        }
-                    }
-                }
-                else if (pplayer->GetShipStatus().GetSectorID() != NA)
-                {
-                    IclusterIGC*    pCluster = trekClient.GetCore()->GetCluster(pplayer->GetShipStatus().GetSectorID());
-                    //GetWindow()->SetTarget(pplayer->GetShip(), c_cidDefault);
-                    
-                    IclusterIGC*    pClusterShip = trekClient.GetShip()->GetCluster();
-                    if ((pClusterShip == NULL) || (pClusterShip == pCluster))
-                    {
-                        if (GetWindow()->GetViewMode() != TrekWindow::vmCommand)
-                            GetWindow()->SetViewMode(TrekWindow::vmCommand);
-
-                        if (pClusterShip == NULL) //player in base
-                            trekClient.RequestViewCluster(pCluster, pplayer->GetShip());
-                        else
-                        {
-                            assert (pClusterShip == pCluster);
-                            GetWindow()->PositionCommandView(pplayer->GetShip()->SeenBySide(trekClient.GetSide())
-                                                             ? &(pplayer->GetShip()->GetPosition())
-                                                             : NULL,
-                                                             2.0f);
-                        }
-                    }
-                }
-
-                GetWindow()->GetConsoleImage()->GetConsoleData()->PickShip(pplayer->GetShip()); //Select the ship
-            }
+            TakeMeTo(IntItemIDWrapper<ShipID>(m_plistPanePlayers->GetSelection()));
         }
         
         return true;
@@ -1336,20 +1408,7 @@ public:
     {
         if (m_plistPanePlayers->GetSelection() != NULL)
         {
-            ShipID      shipID = IntItemIDWrapper<ShipID>(m_plistPanePlayers->GetSelection());
-            PlayerInfo* pplayer = trekClient.FindPlayer(shipID);
-            
-            assert(pplayer);
-            
-            if (pplayer->SideID() == SIDE_TEAMLOBBY)
-            {
-                trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
-                BEGIN_PFM_CREATE(trekClient.m_fm, pfmPosAck, C, POSITIONACK)
-                    END_PFM_CREATE
-                    pfmPosAck->shipID = shipID;
-                pfmPosAck->fAccepted = true;
-                pfmPosAck->iSide = trekClient.GetSideID();
-            }
+            AcceptRequest(IntItemIDWrapper<ShipID>(m_plistPanePlayers->GetSelection()));
 
             m_pbuttonAccept->SetEnabled(false);
         }
@@ -1743,6 +1802,26 @@ TRef<IObject> CreateTeamPane(Modeler* pmodeler)
     return (IItemEvent::Sink*)new TeamPane(pmodeler, "teamPane");
 }
 
+
+bool ShowsInTeamList(PlayerInfo* pplayer)
+{
+    return pplayer && TeamPane::IsAllyOrHumanOrSpotted(IntItemIDWrapper<ShipID>(pplayer->ShipID()));
+}
+
+ZString GetTeamListShip(PlayerInfo* pplayer)
+{
+    return TeamPane::ShipName(pplayer);
+}
+
+ZString GetTeamListSector(PlayerInfo* pplayer)
+{
+    return TeamPane::SectorName(pplayer->LastSeenSector());
+}
+
+ZString GetTeamListOrders(PlayerInfo* pplayer)
+{
+    return TeamPane::CurrentCommandText(pplayer->GetShip());
+}
 
 //////////////////////////////////////////////////////////////////////////////
 //

@@ -2,6 +2,7 @@
 
 #include <button.h>
 #include <controls.h>
+#include "homewindows.h"
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -270,6 +271,11 @@ public:
 
 TRef<IPopup> CreateLogonPopup(Modeler* pmodeler, LogonSite* psite, LogonType lt, LPCSTR szPrompt, LPCSTR szName, LPCSTR szPW, BOOL fRememberPW)
 {
+    if (UiEngine* puiEngine = GetWindow()->GetNewLook()) {
+        if (TRef<IPopup> ppopup = CreateNewLogonPopup(*puiEngine, psite, lt, szPrompt, szName, szPW, !!fRememberPW))
+            return ppopup;
+    }
+
     return new LogonPopup(pmodeler, psite, lt, szPrompt, szName, szPW, fRememberPW);
 }
 

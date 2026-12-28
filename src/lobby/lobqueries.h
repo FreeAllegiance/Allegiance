@@ -46,6 +46,7 @@ BEGIN_QUERY(CQLobbyLogon, true,
   int32 steamAuthTicketLength;
   uint64 steamID;
 #endif
+  bool  fSteamSession = false; // Steam has an open session for steamID, which GotLogonInfo has to end or keep with the connection
 
   //squad stuff
   char szSquadName[31]; // constant??? Please???

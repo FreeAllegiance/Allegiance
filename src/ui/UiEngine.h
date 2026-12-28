@@ -19,18 +19,33 @@ class UiEngine : public IObject
 protected:
 
     static std::shared_ptr<IFileLoader> m_fileLoader;
+    static bool m_bOriginalColors;
 
 public:
 
     static std::string m_stringLogPath;
 
+    // How loud the sounds of scripts are, in decibels: 0 is the loudest. Without it they are at 0.
+    static void SetSoundGain(Number* pnumGain);
+    static float GetSoundGain();
+
     static void SetGlobalFileLoader(const std::shared_ptr<IFileLoader>& pLoader);
+
+    // The new screens have the colors of the original game instead of cyan. It counts for scripts that load from now on, and
+    // TriggerReload loads the others again.
+    static void SetOriginalColors(bool bOriginalColors);
+    static bool IsOriginalColors();
+
     static UiEngine* UiEngine::Create(Window* pWindow, Engine* pEngine, ISoundEngine* pSoundEngine, std::function<void(std::string)> funcOpenWebsite);
 
     //virtual Image* LoadImage(std::string path) = 0;
     virtual TRef<Image> LoadImageFromLua(const std::shared_ptr<UiScreenConfiguration>& screenConfiguration) = 0;
 
     virtual void TriggerReload() = 0;
+
+    // The colors of global/colors.lua, or of the original game if that is chosen, by their names there. For what the game draws
+    // without a script. Empty if they can't be read, and then lua.log says why.
+    virtual std::map<std::string, Color> ReadColors() = 0;
 };
 
 class PathFinder {

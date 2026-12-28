@@ -35,6 +35,8 @@ public:
         m_bValueChanged(true)
     {}
 
+    bool CanKeepDrawing() override { return true; }
+
     void Evaluate()
     {
         OriginalType value1 = (OriginalType)GetChild(1);
@@ -80,6 +82,8 @@ public:
         m_bValueChanged(true)
     {}
 
+    bool CanKeepDrawing() override { return true; }
+
     void Evaluate()
     {
         const OriginalType& value1 = ((TStaticValue<OriginalType>*)GetChild(1))->GetValue();
@@ -119,5 +123,9 @@ public:
 
     static TRef<Image> Lazy(std::function<TRef<Image>()> callback);
 
-    static TRef<Image> String(FontValue* font, ColorValue* color, Number* width, StringValue* string, Justification justification, Number* pLineSeparation);
+    // pedge: how dark a thin edge around the letters is, from 0 to 1. Null for none
+    static TRef<Image> String(FontValue* font, ColorValue* color, Number* width, StringValue* string, Justification justification, Number* pLineSeparation, Number* pedge = nullptr);
+
+    // The text cut to one line of at most width pixels, ending in "..." when it doesn't fit
+    static TRef<StringValue> Shorten(FontValue* font, Number* width, StringValue* string);
 };

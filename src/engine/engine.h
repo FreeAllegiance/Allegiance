@@ -122,8 +122,7 @@ public:
 		const bool		bSystemMemory = false
     ) = 0;
 
-	virtual TRef<Surface> CreateSurfaceD3DX(
-		const D3DXIMAGE_INFO *	pImageInfo,
+	virtual TRef<Surface> CreateSurfaceFromFile(
 		const WinPoint *		pTargetSize,
 		IObject *				pobjectMemory,
 		const bool				bColorKey,

@@ -447,7 +447,7 @@ namespace Training
         // your display.
         {
             Goal    *pGoal = new Goal(CreateGotTargetCondition());
-            pGoal->AddStartAction(new MessageAction("Press the right mouse button to target the objects in the center of your display."));
+            pGoal->AddStartAction(new MessageAction("Press {center} to target the objects in the center of your display."));
             //pGoal->AddStartAction (new PlaySoundAction (tm_3_11rSound)); - removed as it doesn't match the keymap
             pGoal->AddStartAction(new SetHUDOverlayAction(TargetCenterTrainingOverlay));
             pGoal->AddConstraintCondition(CreateTooLongCondition(30.0f, tm_3_11Sound));
@@ -634,7 +634,7 @@ namespace Training
                 pGoal->AddStartAction(new PlaySoundAction(tm_3_18Sound));
                 pGoal->AddConstraintCondition(CreateTooLongCondition(30.0f, tm_3_18Sound));
                 pGoal->AddStartAction(new SetHUDOverlayAction(FireGunsTrainingOverlay));
-                pGoal->AddStartAction(new MessageAction("Fire the main weapon by pressing the trigger button on your joystick, or left click if using a mouse"));
+                pGoal->AddStartAction(new MessageAction("Fire your main weapon with {fire}.|If you see the pointer, press {mouse} first."));
             }
             else
             {
@@ -643,7 +643,7 @@ namespace Training
                 //pGoal->AddStartAction (new PlaySoundAction (tm_3_19Sound)); - voiceover does not match keymap
                 pGoal->AddStartAction(new SetHUDOverlayAction(FireGunsTrainingOverlay));
                 pGoal->AddConstraintCondition(CreateTooLongCondition(30.0f, tm_3_19Sound));
-                pGoal->AddStartAction(new MessageAction("Left click to fire your main weapon."));
+                pGoal->AddStartAction(new MessageAction("Fire your main weapon with {fire}.|If you see the pointer, press {mouse} first."));
             }
             pGoalList->AddGoal(pGoal);
         }
@@ -770,7 +770,7 @@ namespace Training
         // Select a new target now using the E key.
         {
             Goal*   pGoal = new Goal(new GetKeyCondition(TK_TargetEnemy));
-            pGoal->AddStartAction(new MessageAction("Target an enemy using the F key. Target a friendly using the T key."));
+            pGoal->AddStartAction(new MessageAction("Target an enemy with {enemy}.|Target a friendly with {friendly}."));
             pGoal->AddStartAction(new SetHUDOverlayAction(TargetEnemyTrainingOverlay));
             //pGoal->AddStartAction (new PlaySoundAction (tm_3_27Sound)); - does not match keymap
             //pGoal->AddConstraintCondition (CreateTooLongCondition (30.0f, tm_3_27Sound));
@@ -839,10 +839,7 @@ namespace Training
         // Go ahead and fire.
         {
             Goal*   pGoal = new Goal(new GetStateBitsCondition(trekClient.GetShip(), weaponsMaskIGC));
-            if (GetWindow()->GetInputEngine()->GetJoystickCount() > 0)
-                pGoal->AddStartAction(new MessageAction("Fire the main weapon by pressing the trigger button on your joystick."));
-            else
-                pGoal->AddStartAction(new MessageAction("Left click to fire your main weapon."));
+            pGoal->AddStartAction(new MessageAction("Fire your main weapon with {fire}.|If you see the pointer, press {mouse} first."));
             pGoal->AddStartAction(new PlaySoundAction(tm_3_31rSound));
             pGoal->AddConstraintCondition(CreateTooLongCondition(30.0f, tm_3_31rSound));
             pGoalList->AddGoal(pGoal);
@@ -931,7 +928,7 @@ namespace Training
                 // tm_3_37
                 // Fire your missiles by pressing button 2 on your joystick.
                 pGoalList->AddGoal(CreatePlaySoundGoal(tm_3_37Sound));
-                pGoal->AddStartAction(new MessageAction("Fire missiles by pressing the #2 button on your joystick."));
+                pGoal->AddStartAction(new MessageAction("Press {missile} to fire your secondary weapon.|If you see the pointer, press {mouse} first."));
                 pGoal->AddConstraintCondition(CreateTooLongCondition(30.0f, tm_3_37Sound));
             }
             else
@@ -940,7 +937,7 @@ namespace Training
                 // Fire your missiles by pressing CONTROL plus SPACEBAR on the 
                 // keyboard.
                 //pGoalList->AddGoal (CreatePlaySoundGoal (tm_3_38Sound)); - does not match keymap
-                pGoal->AddStartAction(new MessageAction("Press 5 or Middle click to fire your secondary weapon."));
+                pGoal->AddStartAction(new MessageAction("Press {missile} to fire your secondary weapon.|If you see the pointer, press {mouse} first."));
                 pGoal->AddStartAction(new SetHUDOverlayAction(MissileTrainingOverlay));
                 pGoal->AddConstraintCondition(CreateTooLongCondition(30.0f, tm_3_38Sound));
             }
@@ -1119,7 +1116,7 @@ namespace Training
         // Press the B key to target your nearest base.
         {
             Goal*           pGoal = new Goal(new GetTargetCondition(trekClient.GetShip(), OT_station, 1010));
-            pGoal->AddStartAction(new MessageAction("Press the B key to target the outpost."));
+            pGoal->AddStartAction(new MessageAction("Press {base} to target the outpost."));
             pGoal->AddStartAction(new PlaySoundAction(tm_3_48Sound));
             pGoal->AddConstraintCondition(CreateTooLongCondition(30.0f, tm_3_48Sound));
             pGoalList->AddGoal(pGoal);

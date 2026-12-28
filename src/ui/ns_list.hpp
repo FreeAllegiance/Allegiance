@@ -27,6 +27,30 @@ public:
     }
 };
 
+// Position of the first entry the callback accepts, or -1.
+class ListFind : public Number {
+    std::function<TRef<Boolean>(sol::object)> m_callback;
+
+public:
+    ListFind(const TRef<UiList<sol::object>>& list, std::function<TRef<Boolean>(sol::object)> callback) :
+        m_callback(callback),
+        Number(list)
+    {
+    }
+
+    void Evaluate() override {
+        const std::vector<sol::object>& list = ((UiList<sol::object>*)GetChild(0))->GetList();
+
+        GetValueInternal() = -1.0f;
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (m_callback(list[i])->GetValue()) {
+                GetValueInternal() = (float)i;
+                return;
+            }
+        }
+    }
+};
+
 template <typename T>
 std::vector<int> sortReturnIndices(const std::vector<T> &v) {
     std::vector<int> indices(v.size());
@@ -104,6 +128,37 @@ class ListNamespace {
 public:
     static void AddNamespace(LuaScriptContext& context) {
         sol::table table = context.GetLua().create_table();
+
+        context.GetLua().new_usertype<ListEntrySink>("ListEntrySink",
+            "new", sol::no_constructor
+        );
+
+        context.GetLua().new_usertype<TRef<UiList<sol::object>>>("UiList",
+            "new", sol::no_constructor,
+            "Get", [](const TRef<UiList<sol::object>>& list, std::string key) {
+                if (key == "append entry") {
+                    return ListEntrySink{ list, true };
+                }
+                if (key == "remove entry") {
+                    return ListEntrySink{ list, false };
+                }
+                throw std::runtime_error("Expected 'append entry' or 'remove entry', got: " + key);
+            }
+        );
+
+        table["CreateEventSink"] = [](sol::table entries) {
+            std::vector<sol::object> list;
+            for (size_t i = 1; i <= entries.size(); ++i) {
+                list.push_back(entries.get<sol::object>(i));
+            }
+            return (TRef<UiList<sol::object>>)new UiList<sol::object>(list);
+        };
+
+        table["Find"] = [&context](TRef<UiList<sol::object>> list, sol::function callback) {
+            auto wrapped_callback = context.WrapCallback<TRef<Boolean>, sol::object>(callback, new Boolean(false));
+
+            return (TRef<Number>)new ListFind(list, wrapped_callback);
+        };
 
         table["Map"] = [&context](TRef<UiList<sol::object>> list, sol::function callback) {
             auto wrapped_callback = context.WrapCallback<sol::object, sol::object, TRef<Number>>(callback, sol::nil);

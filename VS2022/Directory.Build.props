@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Every project here reads this by itself. Which Steam developer kit the game is built with: the old one in src\Lib\steam, or a
+       newer one in the folder SteamKit beside this repository, once tools\steam-kit.ps1 has put it there. See docs\steam-kit.md. -->
+  <PropertyGroup>
+    <SteamKitDir>..\src\Lib\Steam</SteamKitDir>
+    <SteamKitDir Condition="Exists('$(MSBuildThisFileDirectory)..\..\SteamKit\steam_api.h')">..\..\SteamKit</SteamKitDir>
+  </PropertyGroup>
+</Project>

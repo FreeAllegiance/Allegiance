@@ -1,0 +1,327 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Helium Run unit tests: a console program that runs headless, with no game window, server or network.
+
+  The tests call the server's own code. They are linked with every object file the Server project (AllSrv.exe) compiled, so the
+  rules they check are the ones that ship, built by the same build. The server's main is never called: this program starts at
+  wmain (src\UnitTests\main.cpp). See tools\unit-tests.ps1, which runs it.
+-->
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="FZRetail|Win32">
+      <Configuration>FZRetail</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{6E2B8C41-7A55-4F1D-9C3E-5B0A1D2F4E77}</ProjectGuid>
+    <RootNamespace>UnitTests</RootNamespace>
+    <Keyword>Win32Proj</Keyword>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseOfMfc>false</UseOfMfc>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>..\objs$(PlatformToolset)\$(Configuration)\UnitTests\</OutDir>
+    <IntDir>..\objs$(PlatformToolset)\$(Configuration)\UnitTests\</IntDir>
+    <TargetName>UnitTests</TargetName>
+    <TargetExt>.exe</TargetExt>
+    <LinkIncremental>false</LinkIncremental>
+    <!-- where the Server project puts its object files and generated headers -->
+    <ServerIntDir>..\objs$(PlatformToolset)\$(Configuration)\FedSrv\</ServerIntDir>
+    <!-- as the Server project compiles FedSrv -->
+    <ServerIncludes>..\src\UnitTests;..\src\Lib\nlohmann\json\include;..\src\lib\AllegianceSecurity;$(SteamKitDir);$(IntDir)..\Guids;..\src\FedSrv;..\src\guids;..\src\zlib;..\src\_Utility;..\src\Igc;..\src\Inc;..\src\AGC;..\src\test\Inc;..\src\lobby;..\src\Zone;$(IntDir)..\Igc;$(IntDir)..\FedSrv;$(IntDir)..\AGC</ServerIncludes>
+    <ServerDefines>_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR;NOMINMAX;DEBUG;ALLSRV_STANDALONE;FEDSRV;AGC_HOST;SRVLOG;_WIN32;_WINDOWS;_AFXDLL;_CONSOLE;WIN</ServerDefines>
+    <!-- as the Igc project compiles Igc -->
+    <IgcIncludes>..\src\UnitTests;..\src\Igc;..\src\Lib\AllegianceSecurity;..\src\ZLib;..\src\Guids;..\src\_Utility</IgcIncludes>
+    <IgcDefines>NOMINMAX;STEAMSECURE;DEBUG;SRVLOG;_LIB;WIN32;_WINDOWS;STRICT;__MODULE__#"Igc"</IgcDefines>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(ServerIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(ServerDefines);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <BufferSecurityCheck>true</BufferSecurityCheck>
+      <RuntimeTypeInfo>true</RuntimeTypeInfo>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <DisableSpecificWarnings>4996;%(DisableSpecificWarnings)</DisableSpecificWarnings>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <Optimization>Disabled</Optimization>
+      <WholeProgramOptimization>false</WholeProgramOptimization>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <ErrorReporting>None</ErrorReporting>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <EntryPointSymbol>wmainCRTStartup</EntryPointSymbol>
+      <AdditionalDependencies>..\src\Lib\AllegianceSecurity\AllegianceSecurity.lib;$(SteamKitDir)\steam_api.lib;Rpcrt4.lib;dbghelp.lib;$(ServerIntDir)..\_utility\Utility.lib;$(ServerIntDir)..\zlib\zlib.lib;$(ServerIntDir)..\igc\igc.lib;$(ServerIntDir)..\sharemem\sharemem.lib;$(ServerIntDir)..\test\TCLib\TCLib.lib;$(ServerIntDir)..\Guids\AGCGuid.lib;$(ServerIntDir)..\Guids\guids.lib;winmm.lib;version.lib;urlmon.lib;..\src\Lib\DirectPlay\dxguid.lib;comctl32.lib;ws2_32.lib;delayimp.lib;wininet.lib;lz32.lib;netapi32.lib;comsupp.lib;oledb.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <IgnoreSpecificDefaultLibraries>msvcrtd;%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>
+      <DelayLoadDLLs>steam_api.dll;netapi32.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+      <TargetMachine>MachineX86</TargetMachine>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <UACExecutionLevel>AsInvoker</UACExecutionLevel>
+      <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
+      <RandomizedBaseAddress>false</RandomizedBaseAddress>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\src\UnitTests\main.cpp" />
+    <ClCompile Include="..\src\UnitTests\commandturn_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\waitingroomgames_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\teamplan_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\pilotupgrades_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\gamesetup_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\playtestnotes_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\killbonusamount_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\loot_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\serverversion_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\teampicks_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\admins_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\readycheck_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\mapchoice_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\messagechecks_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\controls_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\optionhelp_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\ripcordanswer_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\joinrequests_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\crashlog_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\helpkeys_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\resultsrules_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\basepanels_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\setuprules_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\shipviews_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\shipwarning_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\setupsaved_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\startrules_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hangarstart_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\launchdoor_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\launchrules_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\weaponrange_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\namelevels_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\steadynames_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\pointname_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\alephplate_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\alephroom_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\doorbuttons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\doorhint_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hangarbuttons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\mapdrag_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\maparrows_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\doormarks_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\flightorders_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\flighttarget_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\flightmapbox_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\flightlists_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\flightinvest_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\flightteam_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\flightrings_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\flighteye_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\flightstatus_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\flightchatbox_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\features_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hudgroups_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hudcard_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\cardlook_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\cardfade_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hudtable_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hudmine_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hudstarts_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\namestrip_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\eyeplaces_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\cockpitplaces_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hudkeep_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hudonoff_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\openpanels_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hudrows_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\sectorbuttons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\chartdetails_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\baselook_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\movekey_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\liveship_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\ringpick_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\movebasecard_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\viewbuttons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\targetsignature_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\scanzones_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\scanshadow_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\scanskin_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\resetline_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\resetdisplay_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\resetpage_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\weaponicons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\cargoicons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\aimicons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\shipmarks_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\ordericons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\thingicons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\cursoricons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\thingpictures_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\panelviews_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\nearestplace_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\viewscan_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\viewclick_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\viewhold_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\liveframe_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\livesnap_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\livefront_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\viewpictures_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\scanoption_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\scanpicture_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\holdalt_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\smallsize_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\smallmove_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\smallpick_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\smalltwice_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\softfog_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\podcallrules_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\teamsets_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\podclock_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\setupmapcounts_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\lighticons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\teamedit_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\modernmaps_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\strikeicons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\teamwindow_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\setupmapgroups_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\podfriend_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\doorcolors_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\workicons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\setupmapsort_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\teamfilter_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\typingbox_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\podnotice_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\orderpick_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\setupfeatures_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\heavyicons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\voicefind_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\teamhealth_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\setupfeaturepicks_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\staricons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\quickbox_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\porticons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\teamchoices_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\playerclick_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\playerowner_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\towericons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\investwindow_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\droneicons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\setupmapsource_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\investdetail_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\variantsicons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\investprogress_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\sectoricons_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\pilotmarks_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\basewindows_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\investsounds_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\investoptions_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\buyart_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\shopart_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\shipsector_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\skyfirst_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\skyworlds_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\skyclouds_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\skynight_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\skyrocks_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\shipplaces_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\shipstrip_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\shipdetails_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\matchend_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\savedmatch_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\matchsave_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\matchview_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\matchlist_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\matchfind_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\matchnote_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\matchclean_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\matchdelete_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\shipquick_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\shiproom_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\shipeditor_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\shipdoors_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\shipcount_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\lookcontrols_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\mouseowner_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\homescreen_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hudground_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hudstyles_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hudplaces_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\windowframe_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\flyingtext_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\framesteps_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\texturesize_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\waitingroomtext_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\arcgauge_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\weaponrows_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\scoreboard_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\aimshapes_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\commandgrid_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\pointershapes_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\lessonkeys_tests.cpp">
+      <AdditionalIncludeDirectories>$(IgcIncludes);..\src\Inc</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(IgcDefines)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\src\UnitTests\trainingpointers_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\homerules_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\radarmarks_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\radarsymbols_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\markercolors_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\mapnames_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\mapnameroom_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\mapiconroom_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\flightnames_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\sectorpicks_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\smallnames_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\iconpicks_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\markernames_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\uicolors_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\moneytext_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\livebase_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\hangarview_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\sectorlook_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\lookheremark_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\radarshape_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\sectormarks_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\sectorpick_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\sectorviews_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\oldparts_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\newscreens_tests.cpp" />
+    <ClCompile Include="..\src\UnitTests\killbonus_tests.cpp">
+      <AdditionalIncludeDirectories>$(IgcIncludes)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(IgcDefines)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\src\UnitTests\cashslots_tests.cpp">
+      <AdditionalIncludeDirectories>$(IgcIncludes)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(IgcDefines)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\src\UnitTests\doctest\doctest.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\src\UnitTests\doctest\LICENSE.txt" />
+    <None Include="..\src\UnitTests\README.md" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="Server.vcxproj">
+      <Project>{05ead557-56b0-4070-83f0-8a2b6fb9c54d}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- Every object file of the server, found once it is built. -->
+  <Target Name="AddServerObjects" BeforeTargets="Link">
+    <ItemGroup>
+      <ServerObject Include="$(ServerIntDir)*.obj" />
+      <Link Include="@(ServerObject)" />
+    </ItemGroup>
+    <Error Condition="'@(ServerObject)' == ''" Text="No server object files in $(ServerIntDir). Build the Server project first." />
+  </Target>
+</Project>

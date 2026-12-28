@@ -152,6 +152,7 @@
     <ClCompile Include="..\src\engine\pixelformat.cpp" />
     <ClCompile Include="..\src\engine\popup.cpp" />
     <ClCompile Include="..\src\engine\RasterD3D9.cpp" />
+    <ClCompile Include="..\src\engine\shrinkbatch.cpp" />
     <ClCompile Include="..\src\engine\surface.cpp" />
     <ClCompile Include="..\src\engine\toppane.cpp" />
     <ClCompile Include="..\src\engine\transform.cpp" />
@@ -201,6 +202,7 @@
     <ClInclude Include="..\src\engine\paneimage.h" />
     <ClInclude Include="..\src\engine\pixelformat.h" />
     <ClInclude Include="..\src\engine\popup.h" />
+    <ClInclude Include="..\src\engine\shrinkbatch.h" />
     <ClInclude Include="..\src\engine\surface.h" />
     <ClInclude Include="..\src\engine\toppane.h" />
     <ClInclude Include="..\src\engine\transform.h" />

@@ -16,6 +16,9 @@
 
 #include "igc.h"
 
+bool TryModernMap(Time now, const MissionParams* pmp, ImissionIGC* mission);
+struct ModernMap;
+
 typedef  Slist_utl<ImapMakerIGC*>       MapMakerListIGC;
 typedef  Slink_utl<ImapMakerIGC*>       MapMakerLinkIGC;
 
@@ -188,6 +191,7 @@ class CmapMakerIGC : public ImapMakerIGC
 {
     protected:
         static const char * smszPlanetName[c_NumberOfPlanetPosters];
+        const ModernMap* m_modern = nullptr;
         MapMakerID mMMID;
         char mszName[c_cbDescription + 4];
 

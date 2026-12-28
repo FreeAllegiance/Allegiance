@@ -13,6 +13,7 @@
 #include    "pch.h"
 #include    "TrainingMission.h"
 #include    "MessageAction.h"
+#include    "gamecontrols.h"
 
 namespace Training
 {
@@ -49,7 +50,7 @@ namespace Training
         if (m_soundIterator == m_soundList.end())
             m_soundIterator = m_soundList.begin();
         if (m_iterator != m_messageList.end ())
-            trekClient.ReceiveChat (g_pMission->GetCommanderShip (), CHAT_INDIVIDUAL, trekClient.GetShipID (), *m_soundIterator++, *m_iterator++, c_cidNone, NA, NA, 0, false); //TheBored 06-JUL-2007: Bahdohday's edit to allow sound w/text. 
+            trekClient.ReceiveChat (g_pMission->GetCommanderShip (), CHAT_INDIVIDUAL, trekClient.GetShipID (), *m_soundIterator++, GetLessonText ((PCC)*m_iterator++).c_str (), c_cidNone, NA, NA, 0, false); //TheBored 06-JUL-2007: Bahdohday's edit to allow sound w/text. 
     }
 
     //------------------------------------------------------------------------------

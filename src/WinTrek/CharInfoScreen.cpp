@@ -513,14 +513,14 @@ public:
             {
                 CASTPFM(pfmCharInfoGeneral, S, CHARACTER_INFO_GENERAL, pCharInfoMessage);
 
-                char * szPlayerName = FM_VAR_REF(pfmCharInfoGeneral, szName);
+                const char * szPlayerName = FM_VAR_TEXT_ANY(pfmCharInfoGeneral, szName);
 
                 if (szPlayerName)
                     m_peditPaneCharName->SetString(szPlayerName);
                 else
                     m_peditPaneCharName->SetString(ZString());
 
-                char * szDescription = FM_VAR_REF(pfmCharInfoGeneral, szDescription);
+                const char * szDescription = FM_VAR_TEXT_ANY(pfmCharInfoGeneral, szDescription);
 
                 if (szDescription)
                 {
@@ -564,7 +564,7 @@ public:
                     m_pStats[i].m_cMinutesPlayed = pfmCharInfoByCiv->cMinutesPlayed;
                     m_pStats[i].m_nRank = pfmCharInfoByCiv->nRank;
                     m_pStats[i].m_nCombatRating = pfmCharInfoByCiv->nRating;
-                    char * szLastPlayed = FM_VAR_REF(pfmCharInfoByCiv, szLastPlayed);
+                    const char * szLastPlayed = FM_VAR_TEXT_ANY(pfmCharInfoByCiv, szLastPlayed);
                     if (szLastPlayed)
                         m_pStats[i].m_strLastPlayed = szLastPlayed;
 
@@ -582,11 +582,11 @@ public:
                 CASTPFM(pMedalInfo, S, CHARACTER_INFO_MEDAL, pCharInfoMessage);
 
                 TRef<IZoneMedal> pMedal = CreateZoneMedal();
-                pMedal->SetName(FM_VAR_REF(pMedalInfo, szName));
-                pMedal->SetDescription(ZString(FM_VAR_REF(pMedalInfo, szDescription)) 
-                    + "\n\n" + ZString(FM_VAR_REF(pMedalInfo, szSpecificInfo)));
+                pMedal->SetName(FM_VAR_TEXT_ANY(pMedalInfo, szName));
+                pMedal->SetDescription(ZString(FM_VAR_TEXT_ANY(pMedalInfo, szDescription)) 
+                    + "\n\n" + ZString(FM_VAR_TEXT_ANY(pMedalInfo, szSpecificInfo)));
 
-                pMedal->SetImageFileName(ZString(FM_VAR_REF(pMedalInfo, szBitmap)) + ZString("bmp"));
+                pMedal->SetImageFileName(ZString(FM_VAR_TEXT_ANY(pMedalInfo, szBitmap)) + ZString("bmp"));
                 // mdvalley: Gotta be explicit int in 2005
                 static int c = 0;
                 pMedal->SetRanking(c++);
@@ -618,7 +618,7 @@ public:
             case FM_S_SQUAD_INFO_DUDEX:
             {
                 CASTPFM(pfmInfo, S, SQUAD_INFO_DUDEX, pCharInfoMessage);
-                char *szName = FM_VAR_REF(pfmInfo, szName);
+                const char *szName = FM_VAR_TEXT_ANY(pfmInfo, szName);
                 m_plistPaneSquads->GetStringList()->AddItem(szName);
            }
             break;

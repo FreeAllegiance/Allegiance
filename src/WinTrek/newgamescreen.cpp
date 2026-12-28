@@ -1,7 +1,18 @@
 #include "pch.h"
+#include "localtest.h"
+#include "newpanels.h"
+#include "setupscreen.h"
+#include <modernmaps.h>
+#include <setupfeatures.h>
+#include <setupfeaturepicks.h>
+#include <setuprules.h>
+#include <setupsaved.h>
+
+#include <map>
 
 //KGJV #62
 #include "mappreview.h"
+#include "mappvmaker.h"
 //////////////////////////////////////////////////////////////////////////////
 //
 // NewGame Screen
@@ -9,11 +20,14 @@
 //////////////////////////////////////////////////////////////////////////////
 
 class NewGameScreen :
-    public Screen,
+    public ClassicSettings,
     public EventTargetContainer<NewGameScreen>,
     public TrekClientEventSink
 {
 private:
+    MissionInfo* const   m_pMission;
+    const bool           m_bSetup; // the settings of the match after a waiting room, see TrekWindow::OpenGameSetup; m_pMission is a copy then
+
     TRef<Pane>           m_ppane;
     TRef<INameSpace>     m_pns;
 
@@ -85,8 +99,23 @@ private:
 
     bool                 m_bIsZoneClub;
     bool                 m_bLockGameOpen;
+    int                  m_minPlayers = 1;          // the smallest team, as chosen in the new look
+    bool                 m_bOldLook = false;        // this screen shows itself, and not a newer one that uses it
     bool                 m_bIgnoreGameTypeComboChanges;
-    bool                 m_fQuitting;
+    bool                 m_fQuitting;               // the settings are sent, and the server's answer closes this screen
+    bool                 m_bStaying = false;        // or it doesn't, after "Save changes" on the newer one
+    bool                 m_bStarting = false;       // the match starts once the server has them
+    bool                 m_bNotYet = false;         // the server sent settings since then, but without all of ours
+    Time                 m_timeNotYet;
+    MissionParams        m_paramsSent;
+    Time                 m_timeSettingsSent;
+    TRef<IMessageBox>    m_pmsgBoxChanging;
+    bool                 m_bMapsRead = false;
+    std::vector<SetupMapRow> m_setupMaps;
+    unsigned int         m_featuresChanged = 0;
+    bool                 m_bFeaturesRead = false;
+    bool                 m_bChosen = false;         // something in the new look, since the settings were read
+    std::map<ComboPane*, std::vector<std::pair<int, std::string>>> m_items; // what the lists have, by its number
 
     int GetResourceLevel(const MissionParams& missionparams)
     {
@@ -109,11 +138,27 @@ private:
 
     const MissionParams& GetBaseMissionParams()
     {
-        return trekClient.MyMission()->GetMissionParams();
+        return m_pMission->GetMissionParams();
+    }
+
+    bool HasFeatureDraft() const
+    {
+        return c_bSetupFeatures && c_bSetupFeaturePicks && !m_bOldLook && m_bFeaturesRead;
+    }
+
+    bool FeaturesChanged()
+    {
+        return HasFeatureDraft() && m_featuresChanged != GetBaseMissionParams().featuresChanged;
     }
 
     void RefreshMissionParams()
     {
+        m_bChosen = false;
+        if (c_bSetupFeatures && c_bSetupFeaturePicks && !m_bOldLook)
+        {
+            m_featuresChanged = GetBaseMissionParams().featuresChanged;
+            m_bFeaturesRead = true;
+        }
         ApplyMissionParams(GetBaseMissionParams());
     }
 
@@ -145,6 +190,7 @@ private:
         m_ptextMaxPlayers->SetString(ZString(missionparams.nMinPlayersPerTeam) 
             + " - " + ZString(missionparams.nMaxPlayersPerTeam));
         //m_ptextMinPlayers->SetString(ZString(missionparams.nMinPlayersPerTeam));
+        m_minPlayers = missionparams.nMinPlayersPerTeam;
 
         m_pcomboMaxImbalance   ->SetSelection(FindClosestValue(missionparams.iMaxImbalance, "MaxImbalanceValues"));
 
@@ -301,7 +347,9 @@ public:
         return GetNthString("ResourcesNames", FindClosestValue(vfResourceLevels, vszResourceNames, 4));
     }
 
-    NewGameScreen(Modeler* pmodeler, ZString& str)
+    NewGameScreen(Modeler* pmodeler, ZString& str) :
+        m_pMission(trekClient.MyMission()),
+        m_bSetup(false)
     {
         //
         // Open the namespace
@@ -314,11 +362,11 @@ public:
         // Initialize just enough to allow the mission parameters to be written out as a string
         //
 
-        const MissionParams& mp = trekClient.MyMission()->GetMissionParams();
+        const MissionParams& mp = m_pMission->GetMissionParams();
 
 		// KGJV : reformated + official stuff added
 		// 
-		const char* szServerName = trekClient.MyMission()->GetMissionDef().szServerName;
+		const char* szServerName = m_pMission->GetMissionDef().szServerName;
 		const char* szCoreName = mp.szIGCStaticFile;
 
 
@@ -326,7 +374,7 @@ public:
 			ZString("<Color|yellow><Font|medBoldVerdana>Game details<Font|smallFont><Color|white><p>")
             + "Name: "                  + ZString(mp.strGameName)         + "<p>"
             + "<p>Server: " +
-			+ (trekClient.CfgIsOfficialServer(szServerName,trekClient.MyMission()->GetMissionDef().szServerAddr) ?
+			+ (trekClient.CfgIsOfficialServer(szServerName,m_pMission->GetMissionDef().szServerAddr) ?
 				ZString("<Color|green>") :
 				ZString("<Color|white>")
 			  )
@@ -358,6 +406,7 @@ public:
 			+ "Allow Empty Teams: "     + YesNo(mp.bAllowEmptyTeams)      + "<p>"
 			+ "Allow Allied Ripcord: "  + YesNo(mp.bAllowAlliedRip)       + "<p>" //imago 7/10/09 ALLY
 			+ "Experimental: "          + YesNo(mp.bExperimental)         + "<p>" //imago 7/10/09
+            + ZString(SetupFeatureDetails(mp.featuresChanged).c_str())
             + "<p>"
             ;
     }
@@ -371,7 +420,9 @@ public:
         m_pns = m_pmodeler->GetNameSpace("newgamescreen");
     }
 
-    NewGameScreen(Modeler* pmodeler)
+    NewGameScreen(Modeler* pmodeler, MissionInfo* pmissionSetup) :
+        m_pMission(pmissionSetup ? pmissionSetup : trekClient.MyMission()),
+        m_bSetup(pmissionSetup != NULL)
     {
         //
         // Read the mdl file
@@ -405,7 +456,7 @@ public:
 
 
         CastTo(m_peditPaneGameName, (Pane*)m_pns->FindMember("gameNameEditPane"));
-        m_peditPaneGameName->SetMaxLength(c_cbGameName - 37);
+        m_peditPaneGameName->SetMaxLength(m_bSetup ? c_cbGameName - 1 : c_cbGameName - 37); // the newer home screen takes longer names
         CastTo(m_peditPaneGamePassword, (Pane*)m_pns->FindMember("gamePasswordEditPane"));
         m_peditPaneGamePassword->SetMaxLength(c_cbGamePassword - 1);
 
@@ -564,6 +615,8 @@ public:
         RefreshMissionParams();
         UpdateButtonStates();
         UpdateGameType();
+        if (m_bSetup)
+            m_pimageMapPreview->ComputePreview(m_pMission->GetMissionParams()); // it started with the waiting room's
     }
 
     ~NewGameScreen()
@@ -592,6 +645,7 @@ public:
         int index = 0;
         while (plist->GetCurrent() != NULL) {
             pcombo->AddItem(GetString(plist->GetCurrent()), index);
+            m_items[pcombo].push_back({ index, std::string((PCC)GetString(plist->GetCurrent())) });
             plist->GetNext();
             ++index;
         }
@@ -727,6 +781,7 @@ public:
         for (int i = 0; i < trekClient.GetNumStaticMaps(); i++)
         {
             m_pcomboMapType->AddItem(trekClient.GetStaticMapInfo(i).cbFriendlyName, CustomMapIDToItemID(i));
+            m_items[m_pcomboMapType].push_back({ CustomMapIDToItemID(i), trekClient.GetStaticMapInfo(i).cbFriendlyName });
 			m_icomboCustomMapsCount++;
         }
     }
@@ -892,9 +947,21 @@ public:
         return true;
     }
 
+    void ShowTeamScreen()
+    {
+        if (m_bSetup)
+            GetWindow()->ShowGameSetup(ScreenIDTeamScreen);
+        else
+            GetWindow()->screen(ScreenIDTeamScreen);
+    }
+
+    // also Cancel, which whoever may change the settings has in its place
     bool OnButtonBack()
     {
-        GetWindow()->screen(ScreenIDTeamScreen);
+        if (m_bSetup)
+            GetWindow()->CloseGameSetup();
+        else
+            ShowTeamScreen();
         return true;
     }
 
@@ -960,6 +1027,8 @@ public:
     void ReadControls(MissionParams& misparams)
     {
         misparams = GetBaseMissionParams();
+        if (HasFeatureDraft())
+            misparams.featuresChanged = m_featuresChanged;
 
         strcpy(misparams.strGameName, m_peditPaneGameName->GetString());
         strcpy(misparams.strGamePassword, m_peditPaneGamePassword->GetString());
@@ -990,15 +1059,19 @@ public:
         }
         else
         {
-            misparams.nMinPlayersPerTeam = 1;
             misparams.nMaxPlayersPerTeam = std::min(100,misparams.nTotalMaxPlayersPerGame / misparams.nTeams);// KGJV #114
+            misparams.nMinPlayersPerTeam = GetSmallestTeam(m_minPlayers, misparams.nMaxPlayersPerTeam, !m_bOldLook);  // the owner's own number (5d)
         }
 
         misparams.iMaxImbalance = FindValue(m_pcomboMaxImbalance->GetSelection(), "MaxImbalanceValues");
         misparams.iMinRank = FindValue(m_pcomboSkillLevel->GetSelection(), "GameSkillLevelMin");
         misparams.iMaxRank = FindValue(m_pcomboSkillLevel->GetSelection(), "GameSkillLevelMax");
-        misparams.mmMapType = ItemIDToMapType(m_pcomboMapType->GetSelection());
-        strcpy(misparams.szCustomMapFile, ItemIDToMapFile(m_pcomboMapType->GetSelection()));
+        // A change to the rules alone keeps a server map missing from the list.
+        if (!(FeaturesChanged() && !m_bChosen && m_pnumberIsCustomMap->GetValue() != 0.0f))
+        {
+            misparams.mmMapType = ItemIDToMapType(m_pcomboMapType->GetSelection());
+            strcpy(misparams.szCustomMapFile, ItemIDToMapFile(m_pcomboMapType->GetSelection()));
+        }
         misparams.iRandomEncounters = FindValue(m_pcomboConnectivity->GetSelection(), "ConnectivityValues");
         misparams.iLives = FindValue(m_pcomboLives->GetSelection(), "LivesValues");
         misparams.nNeutralSectorMineableAsteroids = FindValue(m_pcomboResources->GetSelection(), "ResourcesNeutralMinable");
@@ -1039,17 +1112,24 @@ public:
         ReadControls(pfmMissionParams->missionparams);
 
         const char* pszReason = pfmMissionParams->missionparams.Invalid(true);
+        if (!pszReason && m_bSetup)
+        {
+            const char* pch = pfmMissionParams->missionparams.strGameName;
+            while (*pch == ' ')
+                ++pch;
+            if (*pch == '\0')
+                pszReason = "Enter a game name.";
+        }
 
         // don't let the player choose a game which they can't play in.
-		// mmf unless they are a Privileged user
         RankID rankOwner = trekClient.MyPlayerInfo()->GetPersistScore(NA).GetRank();
         if (!pszReason)
         {
-			if ( (rankOwner < pfmMissionParams->missionparams.iMinRank) && !UTL::PrivilegedUser(trekClient.m_szCharName,trekClient.m_pMissionInfo->GetCookie())) //Imago 6/10 #2
+			if (rankOwner < pfmMissionParams->missionparams.iMinRank)
             {
                 pszReason = "Skill Level must be set low enough for you to play.";
             }
-			else if ( (rankOwner > pfmMissionParams->missionparams.iMaxRank) && !UTL::PrivilegedUser(trekClient.m_szCharName,trekClient.m_pMissionInfo->GetCookie()) ) //Imago 6/10 #2
+			else if (rankOwner > pfmMissionParams->missionparams.iMaxRank)
             {
                 pszReason = "Skill Level must be set high enough for you to play.";
             }
@@ -1094,7 +1174,7 @@ public:
                 bool bAllInactive = true;
                 for (int i=0;i<pfmMissionParams->missionparams.nTeams;i++)
                 {
-                    if (trekClient.MyMission()->SideActive(i))
+                    if (m_pMission->SideActive(i))
                     {
                         bAllInactive = false;
                         break;
@@ -1124,18 +1204,19 @@ public:
             trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
             trekClient.m_fm.QueueExistingMsg((FEDMESSAGE *)pfmMissionParams);
             GetWindow()->SetWaitCursor();
-            GetWindow()->GetPopupContainer()->OpenPopup(
-                CreateMessageBox("Changing mission parameters...", NULL, false, false, 1.0f),
-                false
-            );
+            m_pmsgBoxChanging = CreateMessageBox("Changing mission parameters...", NULL, false, false, 1.0f);
+            GetWindow()->GetPopupContainer()->OpenPopup(m_pmsgBoxChanging, false);
             m_fQuitting = true;
+            m_bNotYet = false;
+            m_paramsSent = pfmMissionParams->missionparams;
+            m_timeSettingsSent = Time::Now();
         }
 		//Imago 7/18/09 turn off allies if these are set ALLY 
 		//Imago 7/31/09 fixed heap corruption trying to access pfmMissionParams while being deallocated
 		//imago 7/6/09 ALLY force Defections on when allies
 		bool bAllies = false;
-		for (SideID i = 0; i < trekClient.MyMission()->GetSideList()->GetCount() ; i++) {
-			if (trekClient.MyMission()->SideAllies(i) != NA)  {
+		for (SideID i = 0; i < m_pMission->GetSideList()->GetCount() ; i++) {
+			if (m_pMission->SideAllies(i) != NA)  {
 				bAllies = true;
 				break;
 			}
@@ -1148,8 +1229,8 @@ public:
 			pfmMissionParams->missionparams.bAllowDefections = false;
 			pfmMissionParams->missionparams.iMaxImbalance = 0x7ffe;
 			PFM_DEALLOC(pfmMissionParams);
-			for (SideID i = 0; i < trekClient.MyMission()->GetSideList()->GetCount() ; i++) { 
-				trekClient.MyMission()->SetSideAllies(i,NA);
+			for (SideID i = 0; i < m_pMission->GetSideList()->GetCount() ; i++) { 
+				m_pMission->SetSideAllies(i,NA);
 				trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
 				BEGIN_PFM_CREATE(trekClient.m_fm, pfmChangeAlliance, C, CHANGE_ALLIANCE)
 				END_PFM_CREATE
@@ -1167,8 +1248,8 @@ public:
     bool CanEdit()
     {
         return trekClient.GetPlayerInfo()->IsMissionOwner() 
-            && !(trekClient.MyMission()->WasObjectModelCreated() && m_bIsZoneClub)
-            && trekClient.MyMission()->GetStage() == STAGE_NOTSTARTED;
+            && !(m_pMission->WasObjectModelCreated() && m_bIsZoneClub)
+            && m_pMission->GetStage() == STAGE_NOTSTARTED;
     }
 
     void UpdateButtonStates()
@@ -1177,9 +1258,11 @@ public:
 
         m_pnumberCanChooseMaxPlayers->SetValue((m_bIsZoneClub && bEnable) ? 1.0f : 0.0f);
 
-        m_peditPaneGameName->SetReadOnly(!bEnable || !m_bIsZoneClub); // pkk - Gamename not editable in Zonegames
-        m_peditPaneGamePassword->SetReadOnly(!bEnable || !m_bIsZoneClub);
-        m_peditPaneGamePassword->SetType((bEnable && m_bIsZoneClub) ? EditPane::Normal : EditPane::Password);
+        // pkk - Gamename not editable in Zonegames. In the game setup over a waiting room, its owner can change both.
+        const bool bNameAndPassword = bEnable && (m_bIsZoneClub || (m_bSetup && !m_pMission->WasObjectModelCreated()));
+        m_peditPaneGameName->SetReadOnly(!bNameAndPassword);
+        m_peditPaneGamePassword->SetReadOnly(!bNameAndPassword);
+        m_peditPaneGamePassword->SetType(bNameAndPassword ? EditPane::Normal : EditPane::Password);
         
         m_pbuttonEjectPods->SetEnabled(bEnable);
         m_pbuttonFriendlyFire->SetEnabled(bEnable);
@@ -1187,8 +1270,8 @@ public:
 		
 		//imago 7/6/09 ALLY force Defections on when allies
 		bool bAllies = false;
-		for (SideID i = 0; i < trekClient.MyMission()->GetSideList()->GetCount() ; i++) {
-			if (trekClient.MyMission()->SideAllies(i) != NA && !bAllies) 
+		for (SideID i = 0; i < m_pMission->GetSideList()->GetCount() ; i++) {
+			if (m_pMission->SideAllies(i) != NA && !bAllies) 
 				bAllies = true;
 		}
 		m_pbuttonDefections->SetEnabled(!bAllies && bEnable);
@@ -1267,25 +1350,134 @@ public:
         }
     }
 
+    // -localtestscreens: pictures, what the name and password boxes do with typing, and three teams.
+    bool m_bLocalTestTyped = false;
+
+    void LogLocalTestBoxes(const char* szWho)
+    {
+        debugf("Local test: the settings screen for %s: may change settings %s, club game %s, name box %s, password box %s\n", szWho,
+            CanEdit() ? "yes" : "no", GetBaseMissionParams().bClubGame ? "yes" : "no",
+            m_peditPaneGameName->IsReadOnly() ? "read-only" : "open", m_peditPaneGamePassword->IsReadOnly() ? "read-only" : "open");
+    }
+
+    void DoLocalTestScreens()
+    {
+        if (LocalTest::PictureStep("details screen pictured", "details-button-not-owner"))
+        {
+            LogLocalTestBoxes("a player who doesn't own the game");
+            OnButtonBack();
+        }
+        else if (LocalTest::PictureStep("settings screen pictured", "game-settings"))
+            LogLocalTestBoxes("the game's owner");
+        else if (LocalTest::IsWaitingFor("name and password typed"))
+        {
+            if (!m_bLocalTestTyped)
+            {
+                m_bLocalTestTyped = true;
+                LocalTest::Type("settings screen's name", m_peditPaneGameName, "Typed by the owner");
+                LocalTest::Type("settings screen's password", m_peditPaneGamePassword, "typed");
+            }
+            else if (LocalTest::PictureStep("name and password typed", "game-settings-after-typing"))
+            {
+                m_pcomboTeamCount->SetSelection(FindClosestValue(3, "TeamCountValues"));
+                debugf("Local test: accepting the settings with three teams\n");
+                OnButtonCreate();
+            }
+        }
+    }
+
+    // -localtestpassword: the owner types another name and password here.
+    void DoLocalTestPassword()
+    {
+        if (LocalTest::IsWaitingFor("name and password typed in the setup") && LocalTest::SecondsInStep() >= 2.0f)
+        {
+            LogLocalTestBoxes("the owner in the game setup");
+            LocalTest::Type("game setup's name", m_peditPaneGameName, LocalTest::c_szSetupGameName);
+            LocalTest::Type("game setup's password", m_peditPaneGamePassword, LocalTest::c_szSetupPassword);
+            LocalTest::Step("name and password typed in the setup");
+        }
+        else if (LocalTest::PasswordPictureStep("typed name and password pictured", "game-setup"))
+            OnButtonCreate();
+    }
+
+    // -localtestsetup: this screen in the game setup over a waiting room (see localtest.h).
+    void DoLocalTestSetup()
+    {
+        const bool bOwner = trekClient.MyPlayerInfo()->IsMissionOwner();
+        if (!LocalTest::SetsUp() || !LocalTest::SetupPictureStep("setup settings pictured", bOwner ? "settings" : "details-not-owner"))
+            return;
+
+        const int nTeams = (int)FindValue(m_pcomboTeamCount->GetSelection(), "TeamCountValues");
+        const int mmMapType = ItemIDToMapType(m_pcomboMapType->GetSelection());
+        const bool bCreate = !m_pbuttonCreate->IsHidden() && m_pbuttonCreate->GetEnabled();
+        debugf("Local test: the game setup's settings screen for %s: may change settings %s, Accept button %s, shows map type %d, %d teams, friendly fire %s\n",
+            bOwner ? "the owner" : "a player who isn't the owner", CanEdit() ? "yes" : "no", bCreate ? "yes" : "no",
+            mmMapType, nTeams, m_pbuttonFriendlyFire->GetChecked() ? "on" : "off");
+        if (CanEdit() != bOwner || bCreate != bOwner || m_pbuttonFriendlyFire->GetEnabled() != bOwner)
+            LocalTest::Fail("the game setup lets the wrong player change the settings");
+        else if (bOwner)
+        {
+            m_pcomboMapType->SetSelection(FindClosestValue(LocalTest::c_mmSetup, "MapTypeValues"));
+            m_pcomboTeamCount->SetSelection(FindClosestValue(4, "TeamCountValues"));
+            m_pbuttonFriendlyFire->SetChecked(true);
+            OnButtonCreate();
+        }
+        else if (mmMapType != LocalTest::c_mmSetup || nTeams != 4 || !m_pbuttonFriendlyFire->GetChecked())
+            LocalTest::Fail("the game setup's Details don't show what the owner chose");
+        else
+            OnButtonBack();
+    }
+
+    // A server that refuses the settings of a waiting room's match says so in the chat at most, and the box takes every key and
+    // click: without this there would be no way out of the game setup until the match starts.
+    void StopWaitingForServer()
+    {
+        if (!m_fQuitting || Time::Now() - m_timeSettingsSent < 5.0f)
+            return;
+        debugf("Game setup: the server didn't take the settings, so the settings screen can be used again\n");
+        ShowNotSaved(m_bNotYet ? GetSettingsNotSaved(m_paramsSent, GetBaseMissionParams()) : std::vector<std::string>());
+    }
+
     virtual void OnFrame()
     {
+        if (m_bSetup)
+        {
+            if (m_fQuitting && m_bStaying && m_bNotYet)
+                CheckSaved();
+            StopWaitingForServer();
+            if (LocalTest::IsOn())
+            {
+                DoLocalTestPassword();
+                DoLocalTestSetup();
+            }
+            const int seconds = trekClient.MyMission() ? trekClient.MyMission()->GetAutoStartSeconds() : 0;
+            m_ptextCountdown->SetString(seconds > 0 ? ZString(seconds / 60) + (seconds % 60 > 9 ? ":" : ":0") + ZString(seconds % 60) : ZString());
+            return;
+        }
+
+        if (LocalTest::TakesScreens())
+        {
+            DoLocalTestScreens();
+            if (GetWindow()->screen() != ScreenIDCreateMission)
+                return;
+        }
         UpdateCountdownText();
     }
 
     void UpdateCountdownText()
     {
-        STAGE stage = trekClient.MyMission()->GetStage();
+        STAGE stage = m_pMission->GetStage();
 
         if (stage == STAGE_STARTING
             && trekClient.GetSideID() != SIDE_TEAMLOBBY)
         {
-            GetWindow()->screen(ScreenIDTeamScreen);
+            ShowTeamScreen();
         }
         else if (stage == STAGE_STARTING
-            || (trekClient.MyMission()->GetMissionParams().bAutoRestart && stage == STAGE_NOTSTARTED))
+            || (m_pMission->GetMissionParams().bAutoRestart && stage == STAGE_NOTSTARTED))
         {
             // note: have the timer lag by 1 second to give users the familiar countdown feel
-            int nTimeLeft = std::max(0, int(trekClient.MyMission()->GetMissionParams().timeStart - Time::Now()) + 1);
+            int nTimeLeft = std::max(0, int(m_pMission->GetMissionParams().timeStart - Time::Now()) + 1);
 
             int nMinutesLeft = nTimeLeft/60;
             int nSecondsLeft = nTimeLeft - nMinutesLeft * 60;
@@ -1311,10 +1503,10 @@ public:
     void OnMissionStarted(MissionInfo* pMissionDef)
     {
         // if this is our mission and we are not on the lobby side...
-        if (pMissionDef == trekClient.MyMission() && trekClient.GetSideID() != SIDE_TEAMLOBBY)
+        if (!m_bSetup && pMissionDef == trekClient.MyMission() && trekClient.GetSideID() != SIDE_TEAMLOBBY)
         {
             // switch back the the lobby screen.
-            GetWindow()->screen(ScreenIDTeamScreen);
+            ShowTeamScreen();
 
             GetWindow()->SetWaitCursor();
             TRef<IMessageBox> pmsgBox = CreateMessageBox("The game is starting...", NULL, false, false, 1.0f);
@@ -1322,16 +1514,387 @@ public:
         }
     }
 
+    // The server has our settings
+    void OnSettingsSaved()
+    {
+        if (!m_bStaying)
+        {
+            ShowTeamScreen();
+            return;
+        }
+        const bool bStarts = m_bStarting;
+        StopWaiting();
+        m_bChosen = false; // what shows is what the server has now
+        UpdateButtonStates();
+        if (bStarts)
+            GetWindow()->StartMatch();
+    }
+
+    // In a waiting room, where the server answers with the settings it has, and also sends them when a player or a team changed. So if
+    // ours aren't in them, they may still be on their way for a moment.
+    void CheckSaved()
+    {
+        const std::vector<std::string> names = GetSettingsNotSaved(m_paramsSent, GetBaseMissionParams());
+        if (names.empty())
+            OnSettingsSaved();
+        else if (m_bNotYet && Time::Now() - m_timeNotYet >= 1.5f)
+            ShowNotSaved(names);
+    }
+
+    // No names: the server didn't answer
+    void ShowNotSaved(const std::vector<std::string>& names)
+    {
+        const std::string strText = GetNotSavedText(names, m_bStarting);
+        const bool bTells = m_bStaying;
+        StopWaiting();
+        if (!names.empty() && !IsMapRefused(names))
+        {
+            // it took the others, so this shows what it has. With a map it doesn't offer it took none: what was chosen stays, for another map
+            RefreshMissionParams();
+            UpdateGameType();
+            m_pimageMapPreview->ComputePreview(m_pMission->GetMissionParams());
+        }
+        UpdateButtonStates();
+        if (!bTells)
+            return;
+        debugf("Game setup: %s\n", strText.c_str());
+        GetWindow()->GetPopupContainer()->OpenPopup(CreateMessageBox(strText.c_str(), NULL), false);
+    }
+
+    void StopWaiting()
+    {
+        m_fQuitting = m_bStaying = m_bStarting = m_bNotYet = false;
+        GetWindow()->GetPopupContainer()->ClosePopup(m_pmsgBoxChanging);
+        m_pmsgBoxChanging = NULL;
+        GetWindow()->RestoreCursor();
+    }
+
+    void OnSetupChanged()
+    {
+        if (m_fQuitting && m_bStaying)
+        {
+            m_bNotYet = true;
+            m_timeNotYet = Time::Now();
+            CheckSaved();
+        }
+        else if (m_fQuitting)
+            OnSettingsSaved();
+        else if (!CanEdit())
+        {
+            // an owner keeps what they have chosen so far
+            RefreshMissionParams();
+            UpdateGameType();
+            m_pimageMapPreview->ComputePreview(m_pMission->GetMissionParams());
+        }
+        UpdateButtonStates();
+    }
+
     void OnAddMission(MissionInfo* pMissionInfo)
     {
-        if (pMissionInfo == trekClient.MyMission())
+        if (!m_bSetup && pMissionInfo == trekClient.MyMission())
         {
             if (m_fQuitting)
-                GetWindow()->screen(ScreenIDTeamScreen);
+                OnSettingsSaved();
             else
                 RefreshMissionParams();
         }
     }
+
+    //////////////////////////////////////////////////////////////////////////////
+    //
+    // ClassicSettings, for the new look
+    //
+    //////////////////////////////////////////////////////////////////////////////
+
+    struct Control
+    {
+        SetupSetting::Group group;
+        const char*         szLabel;
+        ComboPane*          pcombo;
+        ButtonPane*         pbutton;
+        bool                bEnabled;
+    };
+
+    // Whether they can be changed is as in UpdateButtonStates
+    std::vector<Control> GetControls()
+    {
+        const bool bEnable = CanEdit();
+        bool bAllies = false;
+        for (SideID i = 0; i < m_pMission->GetSideList()->GetCount(); i++)
+            bAllies = bAllies || m_pMission->SideAllies(i) != NA;
+        return {
+            { SetupSetting::Match, "Teams", m_pcomboTeamCount, NULL, bEnable },
+            { SetupSetting::Match, "Players per team", m_bIsZoneClub ? (ComboPane*)m_pcomboMaxPlayers : NULL, NULL,
+                bEnable && !(m_bIsZoneClub && m_bLockGameOpen) },
+            { SetupSetting::Match, "Most a team may be ahead", m_pcomboMaxImbalance, NULL, bEnable && !bAllies },
+            { SetupSetting::Match, "Skill level", m_pcomboSkillLevel, NULL, bEnable && m_bIsZoneClub },
+            { SetupSetting::Match, "Map", m_pcomboMapType, NULL, bEnable },
+            { SetupSetting::Match, "Map size", m_pcomboMapSize, NULL, bEnable },
+            { SetupSetting::Match, "Links between sectors", m_pcomboConnectivity, NULL, bEnable },
+            { SetupSetting::Winning, "Lives", m_pcomboLives, NULL, bEnable },
+            { SetupSetting::Winning, "Time limit", m_pcomboCountdownTime, NULL, bEnable },
+            { SetupSetting::Winning, "Bases to conquer", m_pcomboConquestBases, NULL, bEnable },
+            { SetupSetting::Winning, "Sectors to hold", m_pcomboTerritory, NULL, bEnable },
+            { SetupSetting::Winning, "Kills", m_pcomboDeathWatchKills, NULL, bEnable },
+            { SetupSetting::Winning, "Money", m_pcomboProsperity, NULL, bEnable },
+            { SetupSetting::Winning, "Flags", m_pcomboFlagCount, NULL, bEnable },
+            { SetupSetting::Winning, "Artifacts", m_pcomboArtifactCount, NULL, bEnable },
+            { SetupSetting::Money, "Starting money", m_pcomboStartingMoney, NULL, bEnable },
+            { SetupSetting::Money, "Total money", m_pcomboTotalMoney, NULL, bEnable },
+            { SetupSetting::Money, "Resources", m_pcomboResources, NULL, bEnable },
+            { SetupSetting::Money, "Asteroids", m_pcomboAsteriods, NULL, bEnable },
+            { SetupSetting::Money, "Treasures", m_pcomboTreasures, NULL, bEnable },
+            { SetupSetting::Money, "Miners at the start", m_pcomboInitialMiners, NULL, bEnable },
+            { SetupSetting::Money, "Most drones", m_pcomboMaximumDrones, NULL, bEnable },
+            { SetupSetting::Rules, "Escape pods", NULL, m_pbuttonEjectPods, bEnable },
+            { SetupSetting::Rules, "Friendly fire", NULL, m_pbuttonFriendlyFire, bEnable },
+            { SetupSetting::Rules, "Changing teams", NULL, m_pbuttonDefections, bEnable && !bAllies },
+            { SetupSetting::Rules, "Joining later", NULL, m_pbuttonJoiners, bEnable },
+            { SetupSetting::Rules, "Squad game", NULL, m_pbuttonSquadGame, bEnable && m_bIsZoneClub },
+            { SetupSetting::Rules, "Bases can't be hurt", NULL, m_pbuttonInvulnerableStations, bEnable },
+            { SetupSetting::Rules, "Ripcord to allies", NULL, m_pbuttonAllowAlliedRip, bEnable && bAllies },
+            { SetupSetting::Rules, "Show the map", NULL, m_pbuttonShowMap, bEnable },
+            { SetupSetting::Technology, "Developments", NULL, m_pbuttonDevelopment, bEnable },
+            { SetupSetting::Technology, "Shipyards", NULL, m_pbuttonAllowShipyards, bEnable },
+            { SetupSetting::Technology, "Tactical", NULL, m_pbuttonAllowTactical, bEnable },
+            { SetupSetting::Technology, "Expansion", NULL, m_pbuttonAllowExpansion, bEnable },
+            { SetupSetting::Technology, "Supremacy", NULL, m_pbuttonAllowSupremacy, bEnable },
+        };
+    }
+
+    bool CanChange() override       { return CanEdit() && !m_fQuitting; }
+
+    std::vector<SetupSetting> GetSettings() override
+    {
+        std::vector<SetupSetting> settings;
+        for (const Control& control : GetControls())
+        {
+            SetupSetting setting;
+            setting.group = control.group;
+            setting.strLabel = control.szLabel;
+            setting.bEnabled = control.bEnabled && !m_fQuitting;
+            if (control.pbutton)
+            {
+                setting.bSwitch = true;
+                setting.bOn = control.pbutton->GetChecked();
+            }
+            else if (control.pcombo)
+            {
+                for (const auto& item : m_items[control.pcombo])
+                {
+                    if (item.first == control.pcombo->GetSelection())
+                        setting.now = (int)setting.options.size();
+                    setting.options.push_back(item.second);
+                }
+                if (control.pcombo == m_pcomboMapType && m_pnumberIsCustomMap->GetValue() != 0.0f && !m_bChosen)
+                {
+                    setting.now = -1;
+                    setting.strValue = "The server's own";
+                }
+            }
+            else
+            {
+                // the server says how many a team can have at most, and the owner how many it needs
+                MissionParams params;
+                ReadControls(params);
+                for (int size : GetSmallestTeams(params.nMaxPlayersPerTeam, params.nMinPlayersPerTeam))
+                {
+                    if (size == params.nMinPlayersPerTeam)
+                        setting.now = (int)setting.options.size();
+                    setting.options.push_back(std::to_string(size) + " to " + std::to_string((int)params.nMaxPlayersPerTeam));
+                }
+            }
+            settings.push_back(setting);
+        }
+        return settings;
+    }
+
+    void ChooseSetting(int index, int option) override
+    {
+        const std::vector<Control> controls = GetControls();
+        if (index < 0 || index >= (int)controls.size() || !controls[index].bEnabled || m_fQuitting)
+            return;
+        const Control& control = controls[index];
+        if (control.pbutton)
+            control.pbutton->SetChecked(!control.pbutton->GetChecked());
+        else if (control.pcombo && option >= 0 && option < (int)m_items[control.pcombo].size())
+            control.pcombo->SetSelection(m_items[control.pcombo][option].first);
+        else if (!control.pcombo)
+        {
+            MissionParams params;
+            ReadControls(params);
+            const std::vector<int> sizes = GetSmallestTeams(params.nMaxPlayersPerTeam, params.nMinPlayersPerTeam);
+            if (option >= 0 && option < (int)sizes.size())
+                m_minPlayers = sizes[option];
+        }
+        m_bChosen = true;
+        UpdateGameType();
+    }
+
+    int GetGameType() override                  { return m_pcomboGameType->GetSelection(); }
+    bool SetMapParams(MissionParams& params, int option, int version)
+    {
+        const auto& maps = m_items[m_pcomboMapType];
+        const auto& sizes = m_items[m_pcomboMapSize];
+        if (option < 0 || option >= (int)maps.size())
+            return false;
+        const int itemID = maps[option].first;
+        if (itemID < 0 ? version != -1 : version < 0 || version > 1 || version >= (int)sizes.size())
+            return false;
+        if (!ValidateNumTeams(params.nTeams, itemID))
+            return false;
+
+        params.mmMapType = ItemIDToMapType(itemID);
+        strcpy(params.szCustomMapFile, ItemIDToMapFile(itemID));
+        if (itemID >= 0)
+            params.iMapSize = FindValue(sizes[version].first, "MapSizeValues");
+        return ImapPVMaker::IsValid(&params) == nullptr;
+    }
+
+    std::vector<SetupMapRow> GetSetupMaps() override
+    {
+        if (!c_bSetupMapGroups)
+            return {};
+
+        MissionParams current;
+        ReadControls(current);
+        if (!m_bMapsRead)
+        {
+            m_bMapsRead = true;
+            const auto& maps = m_items[m_pcomboMapType];
+            const auto& sizes = m_items[m_pcomboMapSize];
+            for (int option = 0; option < (int)maps.size(); ++option)
+            {
+                const bool bFile = maps[option].first < 0;
+                for (int version = bFile ? -1 : 0; version < (bFile ? 0 : (int)sizes.size()); ++version)
+                {
+                    MissionParams params = current;
+                    params.nTeams = 2;
+                    params.iRandomEncounters = 0; // High
+                    if (!SetMapParams(params, option, version))
+                        continue;
+                    ImissionPV mission(m_pmodeler);
+                    if (ImapPVMaker::Create(&params, &mission) || mission.GetClusters()->n() == 0)
+                        continue;
+
+                    SetupMapRow row;
+                    row.option = option;
+                    row.version = version;
+                    row.modern = bFile && ModernKind(params.szCustomMapFile) >= 0;
+                    row.name = maps[option].second;
+                    if (!bFile)
+                        row.name += " - " + sizes[version].second;
+                    row.sectors = mission.GetClusters()->n();
+                    for (WarpPVLink* plink = mission.GetWarps()->first(); plink != NULL; plink = plink->next())
+                    {
+                        CwarpPV* pwarp = plink->data();
+                        CwarpPV* pwarpTo = pwarp->GetDestination();
+                        if (pwarpTo && pwarp->GetObjectID() > pwarpTo->GetObjectID())
+                            ++row.alephs;
+                    }
+                    m_setupMaps.push_back(row);
+                }
+            }
+        }
+        for (SetupMapRow& row : m_setupMaps)
+        {
+            MissionParams params = current;
+            row.available = SetMapParams(params, row.option, row.version);
+        }
+        return m_setupMaps;
+    }
+
+    void PickSetupMap(int option, int version) override
+    {
+        if (!c_bSetupMapGroups || !CanChange())
+            return;
+        MissionParams params;
+        ReadControls(params);
+        if (!SetMapParams(params, option, version))
+            return;
+
+        m_pcomboMapType->SetSelection(m_items[m_pcomboMapType][option].first);
+        if (version >= 0)
+            m_pcomboMapSize->SetSelection(m_items[m_pcomboMapSize][version].first);
+        m_pnumberIsCustomMap->SetValue(0.0f);
+        m_bChosen = true;
+        UpdateGameType();
+    }
+
+    void StepMap(bool bNext) override
+    {
+        if (!CanChange())
+            return;
+        if (bNext)
+            OnButtonMapNext();
+        else
+            OnButtonMapPrev();
+        m_bChosen = true;
+    }
+
+    void ChooseGameType(int type) override
+    {
+        if (!CanChange())
+            return;
+        m_pcomboGameType->SetSelection(type);
+        m_bChosen = true;
+        UpdateGameType();
+    }
+
+    void PickFeatures(bool card, int index) override
+    {
+        if (!HasFeatureDraft() || !CanChange())
+            return;
+        m_featuresChanged = card ? PickFeatureCard(m_featuresChanged, index, true)
+                                 : PickFeature(m_featuresChanged, index, true);
+    }
+
+    void GetParams(MissionParams& params) override { ReadControls(params); }
+    bool CanChangeName() override               { return !m_peditPaneGameName->IsReadOnly(); }
+    void TypeName() override                    { OnGameNameClick(); }
+    void TypePassword() override                { OnGamePasswordClick(); }
+    bool IsTypingName() override                { return CanChangeName() && GetWindow()->GetFocus() == (IKeyboardInput*)m_peditPaneGameName; }
+    bool IsTypingPassword() override            { return CanChangeName() && GetWindow()->GetFocus() == (IKeyboardInput*)m_peditPaneGamePassword; }
+    ZString GetName() override                  { return m_peditPaneGameName->GetString(); }
+    int GetPasswordLength() override            { return m_peditPaneGamePassword->GetString().GetLength(); }
+
+    bool HasChanges() override
+    {
+        return CanChange() && (m_bChosen || FeaturesChanged() || m_peditPaneGameName->GetString() != ZString(GetBaseMissionParams().strGameName)
+            || m_peditPaneGamePassword->GetString() != ZString(GetBaseMissionParams().strGamePassword));
+    }
+
+    void Undo() override
+    {
+        RefreshMissionParams();
+        UpdateGameType();
+        m_bChosen = false;
+    }
+
+    void Save(bool bThenTeams) override
+    {
+        if (!CanChange())
+            return;
+        OnButtonCreate();
+        m_bStaying = m_fQuitting && !bThenTeams;
+    }
+
+    // Start in a waiting room, from here, from the hangar or from the menu
+    bool SavesBeforeStart() override
+    {
+        if (!m_bSetup || (!m_fQuitting && !HasChanges()))
+            return false;
+        if (!m_fQuitting)
+            OnButtonCreate(); // which opens a box if one of them can't be
+        m_bStaying = m_bStarting = m_fQuitting;
+        return true;
+    }
+
+    // While they are on their way the server doesn't have them either
+    bool HasUnsavedSetup() override             { return m_bSetup && (m_fQuitting || HasChanges()); }
+    void SaveSetup() override                   { Save(false); }
+
+    void ShowTeams() override                   { ShowTeamScreen(); }
 
     //////////////////////////////////////////////////////////////////////////////
     //
@@ -1343,6 +1906,11 @@ public:
     {
         return m_ppane;
     }
+
+    void UseOldLook()
+    {
+        m_bOldLook = true;
+    }
 };
 
 //////////////////////////////////////////////////////////////////////////////
@@ -1351,15 +1919,26 @@ public:
 //
 //////////////////////////////////////////////////////////////////////////////
 
-TRef<Screen> CreateNewGameScreen(Modeler* pmodeler)
+TRef<Screen> CreateNewGameScreen(Modeler* pmodeler, MissionInfo* pmissionSetup)
 {
-    return new NewGameScreen(pmodeler);
+    TRef<NewGameScreen> psettings = new NewGameScreen(pmodeler, pmissionSetup);
+    UiEngine* puiEngine = GetWindow()->GetNewLook();
+    TRef<Screen> pscreen = puiEngine ? CreateNewSettingsScreen(*puiEngine, psettings, pmissionSetup) : NULL;
+    if (pscreen)
+        return pscreen;
+    psettings->UseOldLook();
+    return (Screen*)psettings;
 }
 
 TRef<IPopup> CreateMissionParametersPopup(Modeler* pmodeler)
 {
     ZString str;
     TRef<NewGameScreen> pngs = new NewGameScreen(pmodeler, str);
+
+    if (UiEngine* puiEngine = GetWindow()->GetNewLook()) {
+        if (TRef<IPopup> ppopup = CreateNewDetailsPopup(*puiEngine, str))
+            return ppopup;
+    }
 
     return
         CreateMMLPopup(

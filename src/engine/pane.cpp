@@ -2,7 +2,7 @@
 
 #include <zassert.h>
 
-#include "D3DDevice9.h"
+#include "BackendDX9.h"
 #include "surface.h"
 
 /////////////////////////////////////////////////////////////////////////////
@@ -472,37 +472,37 @@ void Pane::PaintAll( Surface * psurface )
             psurface->Offset(ppane->m_offset);
             psurface->SetClipRect(WinRect(WinPoint(0, 0), ppane->GetSize()));
 
- 			D3DVIEWPORT9 newViewport, oldViewport;
-			CD3DDevice9::Get()->GetViewport( &oldViewport );
+ 			DrawingArea newArea;
+			const DrawingArea oldArea = BackendDX9::Get()->GetDrawingArea();
 			WinRect surfClip = psurface->GetClipRect();
 			WinPoint surfOffset = psurface->GetOffset();
 
-			newViewport.X = surfClip.XMin() + surfOffset.X();
-			newViewport.Y = surfClip.YMin() + surfOffset.Y();
-			newViewport.Width = surfClip.XMax() - surfClip.XMin();
-			newViewport.Height = surfClip.YMax() - surfClip.YMin();
-			newViewport.MinZ = oldViewport.MinZ;
-			newViewport.MaxZ = oldViewport.MaxZ;
+			newArea.x = surfClip.XMin() + surfOffset.X();
+			newArea.y = surfClip.YMin() + surfOffset.Y();
+			newArea.width = surfClip.XMax() - surfClip.XMin();
+			newArea.height = surfClip.YMax() - surfClip.YMin();
+			newArea.nearest = oldArea.nearest;
+			newArea.farthest = oldArea.farthest;
 
-			newViewport.X = (int) newViewport.X < 0 ? 0 : newViewport.X;
-			newViewport.Y = (int) newViewport.Y < 0 ? 0 : newViewport.Y;
-			newViewport.Width = (int) newViewport.Width < 0 ? 0 : newViewport.Width;
-			newViewport.Height = (int) newViewport.Height < 0 ? 0 : newViewport.Height;
+			newArea.x = (int) newArea.x < 0 ? 0 : newArea.x;
+			newArea.y = (int) newArea.y < 0 ? 0 : newArea.y;
+			newArea.width = (int) newArea.width < 0 ? 0 : newArea.width;
+			newArea.height = (int) newArea.height < 0 ? 0 : newArea.height;
 
-			if( ( newViewport.Width > 0 ) &&
-				( newViewport.Height > 0 ) )
+			if( ( newArea.width > 0 ) &&
+				( newArea.height > 0 ) )
 			{
-				CD3DDevice9::Get()->SetViewport( &newViewport );			
+				BackendDX9::Get()->SetDrawingArea( newArea );
 				ppane->PaintAll( psurface );
 			}
 
 			psurface->Offset(-ppane->m_offset);
             psurface->RestoreClipRect(rectClipOld);
 
-			if( ( newViewport.Width > 0 ) &&
-				( newViewport.Height > 0 ) )
+			if( ( newArea.width > 0 ) &&
+				( newArea.height > 0 ) )
 			{
-				CD3DDevice9::Get()->SetViewport( &oldViewport );
+				BackendDX9::Get()->SetDrawingArea( oldArea );
 			}
        }
         m_bNeedPaint = false;

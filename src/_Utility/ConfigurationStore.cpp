@@ -39,14 +39,15 @@ DWORD GetDWordRegValue(HKEY hkey, LPCSTR appKey, std::string key, DWORD valueDef
     if (ERROR_SUCCESS == ::RegOpenKeyEx(hkey, appKey,
         0, KEY_READ, &hKey))
     {
-        DWORD dwResult;
+        DWORD dwResult = 0;
         DWORD dwSize = sizeof(dwResult);
         DWORD dwType = REG_DWORD;
 
-        ::RegQueryValueEx(hKey, key.c_str(), NULL, &dwType, (BYTE*)&dwResult, &dwSize);
+        LONG lResult = ::RegQueryValueEx(hKey, key.c_str(), NULL, &dwType, (BYTE*)&dwResult, &dwSize);
         ::RegCloseKey(hKey);
 
-        if (dwType == REG_DWORD) {
+        // a value that isn't there leaves dwType and dwResult as they were
+        if (lResult == ERROR_SUCCESS && dwType == REG_DWORD && dwSize == sizeof(dwResult)) {
             return dwResult;
         }
     }

@@ -15,6 +15,7 @@
 #include "main.h"
 #include "../Inc/regkey.h"
 
+#include "PictureLoader.h"
 #include "VideoSettingsDX9.h"
 
 //////////////////////////////////////////////////////////////////////////////
@@ -171,11 +172,11 @@ public:
 		
 		TRef<ZFile> zf = GetModeler()->GetFile(strInput,"",false);
 		ZFile * pFile = (ZFile*) zf;
-		D3DXIMAGE_INFO fileInfo;
-		D3DXGetImageInfoFromFileInMemory(pFile->GetPointer(),pFile->GetLength(),&fileInfo );
-		WinPoint targetSize( fileInfo.Width, fileInfo.Height );
+		PictureInfo fileInfo;
+		ReadPictureInfo(pFile->GetPointer(),pFile->GetLength(),fileInfo );
+		WinPoint targetSize( fileInfo.width, fileInfo.height );
 
-		TRef<Surface> psurface = GetEngine()->CreateSurfaceD3DX(&fileInfo,&targetSize,zf,false,Color(0,0,0),strName);
+		TRef<Surface> psurface = GetEngine()->CreateSurfaceFromFile(&targetSize,zf,false,Color(0,0,0),strName);
 
         //
         // Convert the bitmap to 16bpp

@@ -60,15 +60,11 @@
     <OutDir Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'">..\objs$(PlatformToolset)\$(Configuration)\WinTrek\</OutDir>
     <IntDir Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'">..\objs$(PlatformToolset)\$(Configuration)\WinTrek\</IntDir>
     <LinkIncremental Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'">false</LinkIncremental>
-    <IncludePath Condition="'$(Configuration)|$(Platform)'=='FZDebug|Win32'">$(IncludePath);$(DXSDK_DIR)\Include;</IncludePath>
-    <IncludePath Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'">$(IncludePath);$(DXSDK_DIR)\Include;</IncludePath>
-    <LibraryPath Condition="'$(Configuration)|$(Platform)'=='FZDebug|Win32'">$(DXSDK_DIR)\Lib\x86;$(LibraryPath)</LibraryPath>
-    <LibraryPath Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'">$(DXSDK_DIR)\Lib\x86;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='FZDebug|Win32'">
     <ClCompile>
       <Optimization>Disabled</Optimization>
-      <AdditionalIncludeDirectories>.\;..\src\lib\AllegianceSecurity\;..\src\lib\Steam;..\src\lib\sol\include;..\src\lib\lua\include;..\src\effect;..\src\engine;..\src\ui;..\src\zlib;..\src\_Utility;..\src\Igc;..\src\clintlib;..\src\soundengine;..\src\AGC;..\src\FedSrv;..\src\training;..\src\lobby;..\src\Inc;..\src\guids;..\src\Zone;.\$(OutDir)..\AGC;.\$(OutDir)..\FedSrv;.\$(OutDir)..\Guids;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>.\;..\src\lib\AllegianceSecurity\;$(SteamKitDir);..\src\lib\sol\include;..\src\lib\lua\include;..\src\effect;..\src\engine;..\src\ui;..\src\zlib;..\src\_Utility;..\src\Igc;..\src\clintlib;..\src\soundengine;..\src\AGC;..\src\FedSrv;..\src\training;..\src\lobby;..\src\Inc;..\src\guids;..\src\Zone;.\$(OutDir)..\AGC;.\$(OutDir)..\FedSrv;.\$(OutDir)..\Guids;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>STEAM_APP_ID=700480;NOMINMAX;D3D_DEBUG_INFO;WINTREK;igc_static;IGC_SHIP;_USRDLL;DLL;DIRECTINPUT_VERSION=0x0800;_DEBUG;DEBUG;_WINDOWS;WIN32;AFXDLL;_TRACE;EnablePerformanceCounters;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ExceptionHandling>Async</ExceptionHandling>
       <BasicRuntimeChecks>StackFrameRuntimeCheck</BasicRuntimeChecks>
@@ -92,10 +88,11 @@
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
     <Link>
-      <AdditionalDependencies>..\src\Lib\AllegianceSecurity\AllegianceSecurityd.lib;..\src\Lib\Steam\steam_api.lib;..\src\Lib\lua\lua53.lib;dbghelp.lib;d3d9.lib;d3dx9.lib;dsound.lib;dinput8.lib;$(OutDir)..\zlib\zlib.lib;$(OutDir)..\soundengine\soundengine.lib;$(OutDir)..\_utility\Utility.lib;$(OutDir)..\engine\Engine.lib;$(OutDir)..\ui\Ui.lib;$(OutDir)..\effect\Effect.lib;$(OutDir)..\igc\igc.lib;$(OutDir)..\clintlib\clintlib.lib;$(OutDir)..\Guids\AGCGuid.lib;$(OutDir)..\Guids\guids.lib;$(OutDir)..\training\training.lib;urlmon.lib;winmm.lib;comctl32.lib;version.lib;ws2_32.lib;delayimp.lib;wininet.lib;lz32.lib;netapi32.lib;comsupp.lib;oledb.lib;..\src\Lib\DirectPlay\dxguid.lib;..\src\Lib\OggVorbis\vorbis.lib;..\src\Lib\OggVorbis\ogg.lib;..\src\Lib\OggVorbis\file.lib;amstrmid.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>..\src\Lib\AllegianceSecurity\AllegianceSecurityd.lib;$(SteamKitDir)\steam_api.lib;..\src\Lib\lua\lua53.lib;dbghelp.lib;d3d9.lib;dsound.lib;dinput8.lib;$(OutDir)..\zlib\zlib.lib;$(OutDir)..\soundengine\soundengine.lib;$(OutDir)..\_utility\Utility.lib;$(OutDir)..\engine\Engine.lib;$(OutDir)..\ui\Ui.lib;$(OutDir)..\effect\Effect.lib;$(OutDir)..\igc\igc.lib;$(OutDir)..\clintlib\clintlib.lib;$(OutDir)..\Guids\AGCGuid.lib;$(OutDir)..\Guids\guids.lib;$(OutDir)..\training\training.lib;urlmon.lib;winmm.lib;comctl32.lib;version.lib;ws2_32.lib;delayimp.lib;wininet.lib;lz32.lib;netapi32.lib;comsupp.lib;oledb.lib;..\src\Lib\DirectPlay\dxguid.lib;..\src\Lib\OggVorbis\vorbis.lib;..\src\Lib\OggVorbis\ogg.lib;..\src\Lib\OggVorbis\file.lib;amstrmid.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <GenerateMapFile>true</GenerateMapFile>
       <SubSystem>Windows</SubSystem>
+      <LargeAddressAware>true</LargeAddressAware>
       <RandomizedBaseAddress>false</RandomizedBaseAddress>
       <DataExecutionPrevention>
       </DataExecutionPrevention>
@@ -103,14 +100,14 @@
       <IgnoreSpecificDefaultLibraries>MSVCRT;LIBCMT;LIBCMTD</IgnoreSpecificDefaultLibraries>
     </Link>
     <PostBuildEvent>
-      <Command>xcopy ..\src\lib\steam\steam_api.dll $(OutDir)..\..\ /s /d /y
+      <Command>xcopy $(SteamKitDir)\steam_api.dll $(OutDir)..\..\ /s /d /y
 xcopy $(ProjectDir)..\src\Inc\steam_appid.txt $(OutDir)..\..\ /s /d /y</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'">
     <ClCompile>
-      <FavorSizeOrSpeed>Neither</FavorSizeOrSpeed>
-      <AdditionalIncludeDirectories>.\;..\src\lib\AllegianceSecurity\;..\src\lib\Steam;..\src\lib\sol\include;..\src\lib\lua\include;..\src\effect;..\src\engine;..\src\ui;..\src\zlib;..\src\_Utility;..\src\Igc;..\src\clintlib;..\src\soundengine;..\src\AGC;..\src\FedSrv;..\src\training;..\src\lobby;..\src\Inc;..\src\guids;..\src\Zone;.\$(OutDir)..\AGC;.\$(OutDir)..\FedSrv;.\$(OutDir)..\guids;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
+      <AdditionalIncludeDirectories>.\;..\src\lib\AllegianceSecurity\;$(SteamKitDir);..\src\lib\sol\include;..\src\lib\lua\include;..\src\effect;..\src\engine;..\src\ui;..\src\zlib;..\src\_Utility;..\src\Igc;..\src\clintlib;..\src\soundengine;..\src\AGC;..\src\FedSrv;..\src\training;..\src\lobby;..\src\Inc;..\src\guids;..\src\Zone;.\$(OutDir)..\AGC;.\$(OutDir)..\FedSrv;.\$(OutDir)..\guids;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>STEAM_APP_ID=700480;NOMINMAX;SRVLOG;DEBUG;WINTREK;igc_static;IGC_SHIP;_USRDLL;DLL;DIRECTINPUT_VERSION=0x0800;_WINDOWS;WIN32;AFXDLL;EnablePerformanceCounters;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <BufferSecurityCheck>true</BufferSecurityCheck>
@@ -121,14 +118,16 @@ xcopy $(ProjectDir)..\src\Inc\steam_appid.txt $(OutDir)..\..\ /s /d /y</Command>
       </AssemblerOutput>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <DisableSpecificWarnings>4995;4996;%(DisableSpecificWarnings)</DisableSpecificWarnings>
-      <Optimization>Disabled</Optimization>
-      <InlineFunctionExpansion>Disabled</InlineFunctionExpansion>
-      <IntrinsicFunctions>false</IntrinsicFunctions>
+      <Optimization>MaxSpeed</Optimization>
+      <InlineFunctionExpansion>AnySuitable</InlineFunctionExpansion>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
       <EnableEnhancedInstructionSet>NotSet</EnableEnhancedInstructionSet>
       <OmitFramePointers>false</OmitFramePointers>
       <WholeProgramOptimization>false</WholeProgramOptimization>
       <ErrorReporting>None</ErrorReporting>
       <ExceptionHandling>Async</ExceptionHandling>
+      <StringPooling>false</StringPooling>
+      <BasicRuntimeChecks>Default</BasicRuntimeChecks>
     </ClCompile>
     <ResourceCompile>
       <Culture>0x0409</Culture>
@@ -139,7 +138,7 @@ xcopy $(ProjectDir)..\src\Inc\steam_appid.txt $(OutDir)..\..\ /s /d /y</Command>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
     <Link>
-      <AdditionalDependencies>..\src\Lib\AllegianceSecurity\AllegianceSecurity.lib;..\src\Lib\Steam\steam_api.lib;..\src\Lib\lua\lua53.lib;dbghelp.lib;d3d9.lib;d3dx9.lib;dsound.lib;dinput8.lib;$(OutDir)..\zlib\zlib.lib;$(OutDir)..\soundengine\soundengine.lib;$(OutDir)..\_utility\Utility.lib;$(OutDir)..\engine\Engine.lib;$(OutDir)..\ui\Ui.lib;$(OutDir)..\effect\Effect.lib;$(OutDir)..\igc\igc.lib;$(OutDir)..\clintlib\clintlib.lib;$(OutDir)..\Guids\AGCGuid.lib;$(OutDir)..\Guids\guids.lib;$(OutDir)..\training\training.lib;urlmon.lib;winmm.lib;comctl32.lib;version.lib;ws2_32.lib;delayimp.lib;wininet.lib;lz32.lib;netapi32.lib;comsupp.lib;oledb.lib;..\src\Lib\DirectPlay\dxguid.lib;..\src\Lib\OggVorbis\vorbis_nonsse2.lib;..\src\Lib\OggVorbis\ogg_nonsse2.lib;..\src\Lib\OggVorbis\file_nonsse2.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>..\src\Lib\AllegianceSecurity\AllegianceSecurity.lib;$(SteamKitDir)\steam_api.lib;..\src\Lib\lua\lua53.lib;dbghelp.lib;d3d9.lib;dsound.lib;dinput8.lib;$(OutDir)..\zlib\zlib.lib;$(OutDir)..\soundengine\soundengine.lib;$(OutDir)..\_utility\Utility.lib;$(OutDir)..\engine\Engine.lib;$(OutDir)..\ui\Ui.lib;$(OutDir)..\effect\Effect.lib;$(OutDir)..\igc\igc.lib;$(OutDir)..\clintlib\clintlib.lib;$(OutDir)..\Guids\AGCGuid.lib;$(OutDir)..\Guids\guids.lib;$(OutDir)..\training\training.lib;urlmon.lib;winmm.lib;comctl32.lib;version.lib;ws2_32.lib;delayimp.lib;wininet.lib;lz32.lib;netapi32.lib;comsupp.lib;oledb.lib;..\src\Lib\DirectPlay\dxguid.lib;..\src\Lib\OggVorbis\vorbis_nonsse2.lib;..\src\Lib\OggVorbis\ogg_nonsse2.lib;..\src\Lib\OggVorbis\file_nonsse2.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <IgnoreSpecificDefaultLibraries>LIBCMT;LIBCMTD;%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>
       <DelayLoadDLLs>%(DelayLoadDLLs)</DelayLoadDLLs>
@@ -148,13 +147,14 @@ xcopy $(ProjectDir)..\src\Inc\steam_appid.txt $(OutDir)..\..\ /s /d /y</Command>
       </StripPrivateSymbols>
       <GenerateMapFile>true</GenerateMapFile>
       <SubSystem>Windows</SubSystem>
+      <LargeAddressAware>true</LargeAddressAware>
       <RandomizedBaseAddress>false</RandomizedBaseAddress>
       <DataExecutionPrevention>
       </DataExecutionPrevention>
       <TargetMachine>MachineX86</TargetMachine>
     </Link>
     <PostBuildEvent>
-      <Command>xcopy ..\src\lib\steam\steam_api.dll $(OutDir) /s /d /y
+      <Command>xcopy $(SteamKitDir)\steam_api.dll $(OutDir) /s /d /y
 xcopy $(ProjectDir)..\src\Inc\steam_appid.txt $(OutDir) /s /d /y</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
@@ -164,15 +164,22 @@ xcopy $(ProjectDir)..\src\Inc\steam_appid.txt $(OutDir) /s /d /y</Command>
     </ResourceCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="..\src\WinTrek\basescreen.cpp" />
     <ClCompile Include="..\src\WinTrek\CallsignTagInfo.cpp" />
     <ClCompile Include="..\src\WinTrek\cdkeydialog.cpp" />
     <ClCompile Include="..\src\WinTrek\CharInfoScreen.cpp" />
+    <ClCompile Include="..\src\WinTrek\chatpanel.cpp" />
     <ClCompile Include="..\src\WinTrek\chatpane.cpp" />
     <ClCompile Include="..\src\WinTrek\cmdview.cpp" />
     <ClCompile Include="..\src\WinTrek\console.cpp" />
     <ClCompile Include="..\src\WinTrek\consoledata.cpp" />
     <ClCompile Include="..\src\WinTrek\CreateGameDialog.h" />
     <ClCompile Include="..\src\WinTrek\ddstream.cpp" />
+    <ClCompile Include="..\src\WinTrek\flyingpanels.cpp" />
+    <ClCompile Include="..\src\WinTrek\hudgrounds.cpp" />
+    <ClCompile Include="..\src\WinTrek\hudparts.cpp" />
+    <ClCompile Include="..\src\WinTrek\pointerimage.cpp" />
+    <ClCompile Include="..\src\WinTrek\symbolpictures.cpp" />
     <ClCompile Include="..\src\WinTrek\ddvideo.cpp" />
     <ClCompile Include="..\src\WinTrek\downloader.cpp" />
     <ClCompile Include="..\src\WinTrek\gameoverscreen.cpp" />
@@ -184,20 +191,31 @@ xcopy $(ProjectDir)..\src\Inc\steam_appid.txt $(OutDir) /s /d /y</Command>
     <ClCompile Include="..\src\WinTrek\indicator.cpp" />
     <ClCompile Include="..\src\WinTrek\introscreen.cpp" />
     <ClCompile Include="..\src\WinTrek\inventoryimage.cpp" />
+    <ClCompile Include="..\src\WinTrek\weaponrows.cpp" />
+    <ClCompile Include="..\src\WinTrek\scorelines.cpp" />
     <ClCompile Include="..\src\WinTrek\leaderboardscreen.cpp" />
     <ClCompile Include="..\src\WinTrek\load.cpp" />
     <ClCompile Include="..\src\WinTrek\loadout.cpp" />
+    <ClCompile Include="..\src\WinTrek\localtest.cpp" />
     <ClCompile Include="..\src\WinTrek\logon.cpp" />
     <ClCompile Include="..\src\WinTrek\mappreview.cpp" />
     <ClCompile Include="..\src\WinTrek\mappvmaker.cpp" />
     <ClCompile Include="..\src\WinTrek\netinfo.cpp" />
     <ClCompile Include="..\src\WinTrek\newgamescreen.cpp" />
+    <ClCompile Include="..\src\WinTrek\newmessagebox.cpp" />
+    <ClCompile Include="..\src\WinTrek\controlspanel.cpp" />
+    <ClCompile Include="..\src\WinTrek\escapemenu.cpp" />
+    <ClCompile Include="..\src\WinTrek\helppanel.cpp" />
+    <ClCompile Include="..\src\WinTrek\newpanels.cpp" />
+    <ClCompile Include="..\src\WinTrek\homewindows.cpp" />
     <ClCompile Include="..\src\WinTrek\passworddialog.cpp" />
     <ClCompile Include="..\src\WinTrek\pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='FZDebug|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'">Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="..\src\WinTrek\PostTrainingSlideshow.cpp" />
+    <ClCompile Include="..\src\WinTrek\lookhere.cpp" />
+    <ClCompile Include="..\src\WinTrek\panelareas.cpp" />
     <ClCompile Include="..\src\WinTrek\radarimage.cpp" />
     <ClCompile Include="..\src\WinTrek\sectormap.cpp" />
     <ClCompile Include="..\src\WinTrek\selpane.cpp" />
@@ -209,6 +227,19 @@ xcopy $(ProjectDir)..\src\Inc\steam_appid.txt $(OutDir) /s /d /y</Command>
     <ClCompile Include="..\src\WinTrek\teampane.cpp" />
     <ClCompile Include="..\src\WinTrek\teamscreen.cpp" />
     <ClCompile Include="..\src\WinTrek\teleportpane.cpp" />
+    <ClCompile Include="..\src\WinTrek\teleportpanel.cpp" />
+    <ClCompile Include="..\src\WinTrek\investpanel.cpp" />
+    <ClCompile Include="..\src\WinTrek\setupscreen.cpp" />
+    <ClCompile Include="..\src\WinTrek\teamspanel.cpp" />
+    <ClCompile Include="..\src\WinTrek\loadoutscreen.cpp" />
+    <ClCompile Include="..\src\WinTrek\largemap.cpp" />
+    <ClCompile Include="..\src\WinTrek\sectorsight.cpp" />
+    <ClCompile Include="..\src\WinTrek\sectorpick.cpp" />
+    <ClCompile Include="..\src\WinTrek\sectormappanel.cpp" />
+    <ClCompile Include="..\src\WinTrek\livebase.cpp" />
+    <ClCompile Include="..\src\WinTrek\lookpanel.cpp" />
+    <ClCompile Include="..\src\WinTrek\secondview.cpp" />
+    <ClCompile Include="..\src\WinTrek\livewindow.cpp" />
     <ClCompile Include="..\src\WinTrek\trainingscreen.cpp" />
     <ClCompile Include="..\src\WinTrek\TrainingSlideshow.cpp" />
     <ClCompile Include="..\src\WinTrek\trekapp.cpp" />
@@ -225,8 +256,45 @@ xcopy $(ProjectDir)..\src\Inc\steam_appid.txt $(OutDir) /s /d /y</Command>
   <ItemGroup>
     <ClInclude Include="..\src\Lang\Usa\allegiance\resource.h" />
     <ClInclude Include="..\src\WinTrek\artwork.h" />
+    <ClInclude Include="..\src\WinTrek\basescreen.h" />
     <ClInclude Include="..\src\WinTrek\CallsignTagInfo.h" />
+    <ClInclude Include="..\src\WinTrek\chatpanel.h" />
+    <ClInclude Include="..\src\WinTrek\flyingpanels.h" />
+    <ClInclude Include="..\src\WinTrek\hudgrounds.h" />
+    <ClInclude Include="..\src\WinTrek\hudparts.h" />
+    <ClInclude Include="..\src\Inc\flyingtext.h" />
+    <ClInclude Include="..\src\Inc\waitingroomtext.h" />
+    <ClInclude Include="..\src\Inc\moneytext.h" />
+    <ClInclude Include="..\src\Inc\mapicons.h" />
+    <ClInclude Include="..\src\Inc\mapnames.h" />
+    <ClInclude Include="..\src\Inc\livebaserules.h" />
+    <ClInclude Include="..\src\Inc\hangarview.h" />
+    <ClInclude Include="..\src\Inc\setupplace.h" />
+    <ClInclude Include="..\src\Inc\setuprules.h" />
+    <ClInclude Include="..\src\Inc\setupsaved.h" />
+    <ClInclude Include="..\src\Inc\teamsrules.h" />
+    <ClInclude Include="..\src\Inc\resultsrules.h" />
+    <ClInclude Include="..\src\Inc\helpkeys.h" />
+    <ClInclude Include="..\src\Inc\markercolors.h" />
+    <ClInclude Include="..\src\Inc\framesteps.h" />
+    <ClInclude Include="..\src\Inc\lookheremark.h" />
+    <ClInclude Include="..\src\Inc\markernames.h" />
+    <ClInclude Include="..\src\Inc\lessonkeylist.h" />
+    <ClInclude Include="..\src\Inc\lessonkeys.h" />
+    <ClInclude Include="..\src\Inc\trainingpointers.h" />
+    <ClInclude Include="..\src\Inc\weaponrows.h" />
+    <ClInclude Include="..\src\Inc\scoreboard.h" />
+    <ClInclude Include="..\src\Inc\aimshapes.h" />
+    <ClInclude Include="..\src\Inc\commandgrid.h" />
+    <ClInclude Include="..\src\Inc\lineart.h" />
+    <ClInclude Include="..\src\Inc\pointershapes.h" />
+    <ClInclude Include="..\src\WinTrek\pointerimage.h" />
+    <ClInclude Include="..\src\WinTrek\symbolpictures.h" />
+    <ClInclude Include="..\src\Inc\radarmarks.h" />
+    <ClInclude Include="..\src\Inc\radarsymbols.h" />
+    <ClInclude Include="..\src\WinTrek\drawshape.h" />
     <ClInclude Include="..\src\WinTrek\cmdview.h" />
+    <ClInclude Include="..\src\WinTrek\localtest.h" />
     <ClInclude Include="..\src\WinTrek\console.h" />
     <ClInclude Include="..\src\WinTrek\consoledata.h" />
     <ClInclude Include="..\src\WinTrek\ddstream.h" />
@@ -243,11 +311,45 @@ xcopy $(ProjectDir)..\src\Inc\steam_appid.txt $(OutDir) /s /d /y</Command>
     <ClInclude Include="..\src\WinTrek\mappvmaker.h" />
     <ClInclude Include="..\src\WinTrek\passworddialog.h" />
     <ClInclude Include="..\src\WinTrek\pch.h" />
+    <ClInclude Include="..\src\WinTrek\lookhere.h" />
+    <ClInclude Include="..\src\WinTrek\panelareas.h" />
     <ClInclude Include="..\src\WinTrek\radarimage.h" />
     <ClInclude Include="..\src\WinTrek\screen.h" />
+    <ClInclude Include="..\src\WinTrek\scriptvalue.h" />
     <ClInclude Include="..\src\WinTrek\sectorvw.h" />
     <ClInclude Include="..\src\WinTrek\Slideshow.h" />
     <ClInclude Include="..\src\WinTrek\SteamClans.h" />
+    <ClInclude Include="..\src\WinTrek\teleportpane.h" />
+    <ClInclude Include="..\src\WinTrek\teleportpanel.h" />
+    <ClInclude Include="..\src\WinTrek\investpanel.h" />
+    <ClInclude Include="..\src\WinTrek\teamactions.h" />
+    <ClInclude Include="..\src\WinTrek\setupscreen.h" />
+    <ClInclude Include="..\src\WinTrek\teamspanel.h" />
+    <ClInclude Include="..\src\WinTrek\loadoutscreen.h" />
+    <ClInclude Include="..\src\WinTrek\newmessagebox.h" />
+    <ClInclude Include="..\src\WinTrek\gamecontrols.h" />
+    <ClInclude Include="..\src\WinTrek\newpanels.h" />
+    <ClInclude Include="..\src\WinTrek\homewindows.h" />
+    <ClInclude Include="..\src\Inc\homerules.h" />
+    <ClInclude Include="..\src\WinTrek\optionrows.h" />
+    <ClInclude Include="..\src\WinTrek\scriptpopup.h" />
+    <ClInclude Include="..\src\Inc\menusize.h" />
+    <ClInclude Include="..\src\Inc\newscreens.h" />
+    <ClInclude Include="..\src\WinTrek\sectormap.h" />
+    <ClInclude Include="..\src\WinTrek\largemap.h" />
+    <ClInclude Include="..\src\WinTrek\sectorsight.h" />
+    <ClInclude Include="..\src\Inc\radarshape.h" />
+    <ClInclude Include="..\src\Inc\sectormarks.h" />
+    <ClInclude Include="..\src\WinTrek\sectorpick.h" />
+    <ClInclude Include="..\src\Inc\sectorpick.h" />
+    <ClInclude Include="..\src\Inc\sectorviews.h" />
+    <ClInclude Include="..\src\Inc\oldparts.h" />
+    <ClInclude Include="..\src\Inc\twoplaces.h" />
+    <ClInclude Include="..\src\WinTrek\sectormappanel.h" />
+    <ClInclude Include="..\src\WinTrek\livebase.h" />
+    <ClInclude Include="..\src\WinTrek\secondview.h" />
+    <ClInclude Include="..\src\WinTrek\lookpanel.h" />
+    <ClInclude Include="..\src\WinTrek\livewindow.h" />
     <ClInclude Include="..\src\WinTrek\trekctrls.h" />
     <ClInclude Include="..\src\WinTrek\TrekDlgs.h" />
     <ClInclude Include="..\src\WinTrek\Treki.h" />
@@ -290,6 +392,7 @@ xcopy $(ProjectDir)..\src\Inc\steam_appid.txt $(OutDir) /s /d /y</Command>
       <Project>{21c70ca0-24c5-475b-8c47-6f0226a374b0}</Project>
     </ProjectReference>
   </ItemGroup>
+  <Import Project="DirectXTex.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

@@ -3,10 +3,10 @@
 
 #include <cstdint>
 #include <d3d9.h>
-#include <d3dx9tex.h>
 #include <point.h>
 
 class Color;
+struct Picture;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // TEXHANDLE, indicates a particular texture.
@@ -26,11 +26,13 @@ typedef uint32_t TEXHANDLE;
 #define MAKEHANDLE( bank, index )		( ( TEXHANDLE ) ( ( bank << 24 ) | index ) )
 #define BANKINDEX( texHandle )			( ( texHandle & 0xFF000000 ) >> 24 )
 #define TEXINDEX( texHandle )			( texHandle & 0x00FFFFFF )
-#define RENDER_TARGET_STACK_SIZE 32
 
 // DEBUG, converts a sequential number to a handle, used to display texture cycle.
 #define SEQUENTIALTOTEXHANDLE( i )		( ( ( i & ~( BANK_SIZE - 1 )  ) << 18 ) | ( i & ( BANK_SIZE - 1 ) ) )
 
+////////////////////////////////////////////////////////////////////////////////////////////////////
+// The textures of the game, and what is drawn on, for the code that knows them by TEXHANDLE and Direct3D's names. The work is done
+// behind the doorway, in BackendDX9 (see RenderBackend.h).
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 class CVRAMManager
 {
@@ -42,62 +44,12 @@ private:
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 private:
 	////////////////////////////////////////////////////////////////////////////////////////////
-	struct STexture
-	{
-		union
-		{
-			LPDIRECT3DTEXTURE9		pTexture;				// Pointer to created textures interface.
-			BYTE *					pSystemTexture;			// System memory texture.
-		};
-		D3DFORMAT				texFormat;					// Format of texture.
-        uint32_t					dwOriginalWidth;			// Original width of source image.
-        uint32_t					dwOriginalHeight;			// Original height of source image.
-        uint32_t					dwActualWidth;				// Actual width of allocated D3D texture.
-        uint32_t					dwActualHeight;				// Actual width of allocated D3D texture.
-
-		char					szTextureName[32];			// DEBUG, to be removed at some point.
-
-		struct
-		{
-			bool					bValid : 1;
-			bool					bLocked : 1;
-			bool					bRenderTarget : 1;
-			bool					bLocatedInDefaultPool : 1;	// If true, requires releasing and recreating for res change.
-			bool					bResourceEvicted : 1;		// Set to true if in default pool and a device reset occurred.
-			bool					bMipMappedTexture : 1;
-			bool					bSystemMemory : 1;
-		};
-	};
-
-	////////////////////////////////////////////////////////////////////////////////////////////
-	struct SBank
-	{
-        uint32_t					dwNumAllocated;
-		STexture 				pTexArray[ BANK_SIZE ];
-	};
-
-	////////////////////////////////////////////////////////////////////////////////////////////
-	struct SVRAMRenderTarget
-	{
-		LPDIRECT3DSURFACE9		pTargetSurface;
-		TEXHANDLE				hRenderTargetTexture;
-	};
-
-	////////////////////////////////////////////////////////////////////////////////////////////
 	struct SVRAMManagerState
 	{
 		// NOTE: this MUST be the FIRST item in the structure.
 		bool					bInitialised;
 		bool					bMipMapGenerationEnabled;
-
-        uint32_t					dwCurrentBank;							// Current bank to allocate from, if all others are full.
-        uint32_t					dwNumTextures;
-		SBank *					ppBankArray[ NUM_BANKS ];				// Array of bank pointers.
-
-		// Render target management.
-		TEXHANDLE				hCurrentTargetTexture;
-        uint32_t					dwNumTargetsPushed;
-		SVRAMRenderTarget		pTargetStack[RENDER_TARGET_STACK_SIZE];
+		bool					bKeepCopies;
 	};
 
 	////////////////////////////////////////////////////////////////////////////////////////////
@@ -129,9 +81,6 @@ public:
 	////////////////////////////////////////////////////////////////////////////////////////////
 	int			GetTotalTextureCount( );
 
-	// BT - 10/17 - Fixing crash on D3D texture load.
-    HRESULT CreateSystemMemoryTexture(D3DFORMAT texFormat, uint32_t dwWidth, uint32_t dwHeight, STexture * pTexture);
-
 	////////////////////////////////////////////////////////////////////////////////////////////
 	HRESULT		CreateTexture(	TEXHANDLE	texHandle,
 								D3DFORMAT	texFormat,
@@ -143,13 +92,13 @@ public:
 								D3DPOOL		texPool = D3DPOOL_MANAGED );
 
 	////////////////////////////////////////////////////////////////////////////////////////////
-	HRESULT		CreateTextureD3DX(	TEXHANDLE				texHandle,
-									const D3DXIMAGE_INFO *	pImageInfo,
-									const WinPoint *		pTargetSize, 
-									IObject *				pobjectMemory, 
-									const bool				bColorKey,
-									const Color &			cColorKey, 
-									char *					szTextureName = NULL );
+	// Makes a texture of pTargetSize from the picture file in pobjectMemory. If the file can't be loaded, the texture is
+	// see-through all over, and the result is the error.
+	HRESULT		CreateTextureFromFile(	TEXHANDLE			texHandle,
+										const WinPoint *	pTargetSize,
+										IObject *			pobjectMemory,
+										const bool			bColorKey,
+										const char *		szTextureName = NULL );
 
 	////////////////////////////////////////////////////////////////////////////////////////////
 	HRESULT		CreateRenderTarget(	TEXHANDLE	texHandle,
@@ -157,11 +106,18 @@ public:
                                     uint32_t		dwHeight );
 
 	////////////////////////////////////////////////////////////////////////////////////////////
+	// dwLevel is always 0. If pAreaToLock is NULL, the entire area is locked.
 	HRESULT		LockTexture(	TEXHANDLE			texHandle,
-								D3DLOCKED_RECT *	pLockRect,
+								D3DLOCKED_RECT *	pLocked,
                                 uint32_t				dwFlags = 0,
                                 uint32_t				dwLevel = 0,
 								CONST RECT *		pAreaToLock = NULL );
+
+	////////////////////////////////////////////////////////////////////////////////////////////
+	// To read only, from the copy in memory if the texture has one: see CKeepCopies. UnlockTexture ends it as well.
+	HRESULT		LockTextureToRead(	TEXHANDLE			texHandle,
+									D3DLOCKED_RECT *	pLocked,
+									CONST RECT *		pAreaToLock = NULL );
 
 	////////////////////////////////////////////////////////////////////////////////////////////
 	HRESULT		UnlockTexture(	TEXHANDLE			texHandle,
@@ -187,7 +143,23 @@ public:
 	D3DFORMAT	GetTextureFormat( TEXHANDLE texHandle );
 
 	////////////////////////////////////////////////////////////////////////////////////////////
-	HRESULT		GetTextureSurface( TEXHANDLE texHandle, IDirect3DSurface9 ** ppSurface );
+	// The largest version of the texture as Direct3D has it. False if there is none.
+	bool		GetTextureDesc( TEXHANDLE texHandle, D3DSURFACE_DESC * pDesc );
+
+	////////////////////////////////////////////////////////////////////////////////////////////
+	// Holds a texture until the result is released, for FillTexture. See BackendDX9::HoldTexture.
+	HRESULT		HoldTexture( TEXHANDLE texHandle, IDirect3DSurface9 ** ppHeld );
+
+	////////////////////////////////////////////////////////////////////////////////////////////
+	// With a picture of the same size and format.
+	HRESULT		FillTexture( TEXHANDLE texHandle, const Picture & picture );
+
+	////////////////////////////////////////////////////////////////////////////////////////////
+	// Fills a texture with a resized copy of another one of the same format. If it fails, the target may hold anything.
+	HRESULT		ResizeTexture( TEXHANDLE hSource, bool bBlackIsClear, TEXHANDLE hTarget );
+
+	////////////////////////////////////////////////////////////////////////////////////////////
+	void		FillRenderTarget( TEXHANDLE texHandle, const RECT & rect, D3DCOLOR color );
 
 	////////////////////////////////////////////////////////////////////////////////////////////
     HRESULT		PushRenderTarget( TEXHANDLE texHandle, uint32_t dwTargetIndex = 0 );
@@ -199,7 +171,19 @@ public:
 	void		SetEnableMipMapGeneration( bool bEnable );
 
 	////////////////////////////////////////////////////////////////////////////////////////////
-    uint32_t		GetPixelSize( D3DFORMAT pixelFormat );
+	// While one of these exists, new textures keep a copy of their pixels in memory, or don't. For the pictures that are read again
+	// after they were made: those under an animation.
+	class CKeepCopies
+	{
+	private:
+		bool m_bOld;
+
+	public:
+		CKeepCopies( bool bKeep ) : m_bOld( mSingleInstance.m_sVRAM.bKeepCopies )	{ mSingleInstance.m_sVRAM.bKeepCopies = bKeep; }
+		~CKeepCopies()																{ mSingleInstance.m_sVRAM.bKeepCopies = m_bOld; }
+		CKeepCopies( const CKeepCopies & ) = delete;
+		CKeepCopies & operator=( const CKeepCopies & ) = delete;
+	};
 };
 
 #endif // _VRAMMANAGER_H_

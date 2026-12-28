@@ -961,6 +961,8 @@ void ZScramble(char* szDest, PCC szSource, PCC szKey)
     int lengthKey = strlen(szKey);
 
     memcpy(szDest, szSource, length + 1);
+    if (lengthKey == 0)
+        return; // there is nothing to change it with
 
     for (int nRound = 0; nRound < c_cScrambleRounds; nRound++)
     {
@@ -989,6 +991,8 @@ void ZUnscramble(char* szDest, PCC szSource, PCC szKey)
     int lengthKey = strlen(szKey);
 
     memcpy(szDest, szSource, length + 1);
+    if (lengthKey == 0)
+        return; // there is nothing to change it with
 
     for (int nRound = c_cScrambleRounds - 1; nRound >= 0; nRound--)
     {

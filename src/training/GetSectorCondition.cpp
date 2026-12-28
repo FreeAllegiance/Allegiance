@@ -49,14 +49,14 @@ namespace Training
     bool        GetSectorCondition::Evaluate (void)
     {
         ImodelIGC*  pModel = *m_pModel;
-        if (pModel)
+        if (pModel && pModel->GetCluster ()) // a docked ship has none
         {
             // here we know that the model to be tested is valid
             return (static_cast<SectorID> (pModel->GetCluster ()->GetObjectID ()) == m_sector) ? true : false;
         }
         else
         {
-            // here the model is not valid, so we assume the condition is false
+            // here the model is not valid or not in space, so we assume the condition is false
             return false;
         }
     }

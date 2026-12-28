@@ -318,6 +318,7 @@ const TrekKey TK_ToggleCloak                = 94;  // Toggle cloaking
 const TrekKey TK_DropMine                   = 95;  // Drop a minefield
 const TrekKey TK_Ripcord                    = 96;  // Ripcord
 const TrekKey TK_ViewRearLeft               = 97;  // Look back and to the left
+const TrekKey TK_ViewNext                   = 98;  // Step to the next view: first person, third person, then the cockpit if the ship has one
 const TrekKey TK_ViewRearRight              = 99;  // Look back and to the right
 const TrekKey TK_Obsolete1                  = 99;  // Not used - feel free to reuse
 const TrekKey TK_TargetSelf                 =100;  // Target myself
@@ -448,7 +449,17 @@ const TrekKey TK_TargetAlliedBase				= 219; //Imago 8/1/09
 const TrekKey TK_TargetAlliedBaseNearest		= 220;
 const TrekKey TK_TargetAlliedBasePrev			= 221;
 
-const TrekKey TK_Max                            = 222; // Must be last trekkey
+const TrekKey TK_FreeLook                       = 222; // While held, the mouse looks around and the ship flies straight on
+
+const TrekKey TK_LookHandOver                   = 223; // While you look at a sector: who has the mouse, your ship or the map
+const TrekKey TK_NextShipView                   = 224; // The next of the four ways to see your ship meanwhile
+
+const TrekKey TK_NextSector                     = 225; // Look at the next sector, in base and in the command view
+const TrekKey TK_PreviousSector                 = 226;
+
+const TrekKey TK_LookHere                       = 227; // Shows the team the spot under the mouse, in the command view
+
+const TrekKey TK_Max                            = 228; // Must be last trekkey
 
 typedef short   SoundID;
 typedef short   VoiceID;
@@ -504,14 +515,37 @@ typedef int             SquadID;
 typedef ObjectID        WingID;
 const WingID            c_widMax = 10;
 
+inline bool IsWingNumber(int wingID) // for a number that comes from somewhere else. NA means no wing
+{
+    return wingID >= NA && wingID < c_widMax;
+}
+
 const SideID c_cSidesMax = 6;
 const int c_cAlliancesMax = c_cSidesMax/2; // #ALLY max alliances possible (distinct groups of allied teams)
+
+inline char GetUsableAlliance(int alliance) // from a number that comes from somewhere else. NA means no alliance
+{
+    return char(alliance >= 0 && alliance < c_cAlliancesMax ? alliance : NA);
+}
+
+//Xynth #208 A team's manual mark on a sector, cycled by ctrl-right clicking the minimap.
+//Ordered so a cycle is (state + 1) % c_chMax.
+typedef unsigned char   ClusterHighlight;
+const ClusterHighlight  c_chNone      = 0;      //Unmarked
+const ClusterHighlight  c_chImportant = 1;      //Flashes cyan and alerts the team
+const ClusterHighlight  c_chDanger    = 2;      //Flashes red, and the team's pathing treats it as hostile
+const ClusterHighlight  c_chMax       = 3;
+
 
 extern const char*      c_pszWingName[c_widMax];
 
 const DevelopmentID     c_didTeamMoney = 1;
 
 const SideID    SIDE_TEAMLOBBY = -2;
+inline bool IsTeamNumber(int sideID) // a real team, for a number that comes from somewhere else
+{
+    return sideID >= 0 && sideID < c_cSidesMax;
+}
 
 typedef BYTE            Cookie;
 
@@ -537,6 +571,19 @@ const EquipmentType   ET_Cloak          = 5;
 const EquipmentType   ET_Pack           = 6;
 const EquipmentType   ET_Afterburner    = 7;
 const EquipmentType   ET_MAX            = 8;
+inline bool IsDispenserSlot(int et) // whether a part there drops chaff, mines or probes
+{
+    return et == ET_ChaffLauncher || et == ET_Dispenser;
+}
+inline int GetMissilesToFire(int cAsked, int cInRack)
+{
+    return cAsked < 0 || cInRack < 0 ? 0 : cAsked < cInRack ? cAsked : cInRack;
+}
+
+inline float GetUsableLock(float lock) // a missile's lock is from 0 to 1. This is 0 if it isn't a number
+{
+    return lock >= 1.0f ? 1.0f : lock > 0.0f ? lock : 0.0f;
+}
 
 typedef short     AbilityType; // Imago added
 const AbilityType	  AT_Hull			= 0;
@@ -845,11 +892,38 @@ typedef short RankID;
 const Mount c_maxCargo = 5;
 const Mount c_mountNA = -c_maxCargo - 1;
 
+// Cash aboard a ship, one piece in each slot: first the cash-only slots, which parts can't use and which GetCashOnlySlots
+// counts, then the normal cargo slots. The mounts of cash-only slots come after c_mountNA. Only cash code may use those.
+const int c_cCashOnlyMax = 5;
+const int c_cCashSlots = c_cCashOnlyMax + c_maxCargo;
+
+//Where a piece of cash first came from. It stays so however often it changes hands. Sent in S_CASH_HOLD.
+enum CashSource
+{
+    c_csMap,            //what the map has from the start, and whatever else makes cash
+    c_csMiner,          //a destroyed miner's box
+    c_csPilot           //the share of the payday that a podded player dropped
+};
+const int c_cCashSources = 3;
+
+inline Mount MountFromCashSlot(int slot)
+{
+    return Mount(slot < c_cCashOnlyMax ? c_mountNA - 1 - slot : c_cCashOnlyMax - 1 - slot);
+}
+inline int CashSlotFromMount(Mount mount)
+{
+    return mount < c_mountNA ? c_mountNA - 1 - mount : c_cCashOnlyMax - 1 - mount;
+}
+
 const Command c_cmdQueued   = 0;
 const Command c_cmdAccepted = 1;
 const Command c_cmdCurrent  = 2;
 const Command c_cmdPlan     = 3;
 const Command c_cmdMax      = 4;
+inline bool IsCommandSlot(int cmd) // for an order that comes from somewhere else
+{
+    return cmd >= 0 && cmd < c_cmdMax;
+}
 
 typedef unsigned char Axis;
 const Axis c_axisYaw       = 0;
@@ -861,6 +935,17 @@ const Axis c_axisMax       = 4;
 //Constants used to avoid having to allocate arrays.
 const Mount   c_maxUnmannedWeapons = 4;
 const Mount   c_maxMountedWeapons = 8;
+inline bool IsPartPlace(int et, int mount) // whether a ship can have such a place, in its hold (below 0) or mounted
+{
+    return mount < 0 ? mount >= -c_maxCargo
+                     : et == ET_Weapon ? mount < c_maxMountedWeapons
+                                       : et >= 0 && et < ET_MAX && mount == 0;
+}
+
+inline bool IsTurretPlace(int turretID, int cFixed, int cWeapons) // whether a hull with these numbers of weapons has such a turret
+{
+    return turretID >= 0 && turretID >= cFixed && turretID < cWeapons && turretID < c_maxMountedWeapons;
+}
 
 struct  CommandData
 {
@@ -910,6 +995,10 @@ const CommandID   c_cidMine         =  8;
 const CommandID   c_cidBuild        =  9;
 
 const CommandID   c_cidMax = 10;
+inline bool IsCommandID(int cid) // for an order that comes from somewhere else
+{
+    return cid >= c_cidDoNothing && cid < c_cidMax;
+}
 extern const CommandData   c_cdAllCommands[c_cidMax];
 
 struct GlobalAttributeSet
@@ -1002,7 +1091,10 @@ const int c_cbGamePassword = 17;
 #define IGC_TRAINING_CORE_FILENAME  "PCore014"
 
 
-const float c_fMissionBriefingCountdown = 15.0f; // seconds
+const float c_fMissionBriefingCountdown = 3.0f; // seconds from pressing Launch to the game starting
+
+// Auto-restart games force every team ready this many seconds before they start, and warn at twice this.
+const float c_fAutoRestartFinalCountdown = 15.0f;
 
 const int c_cUnlimitedLives = 0x7fff;
 
@@ -1154,7 +1246,9 @@ public:
     bool        bAutoRestart        : 1;                //Does the game restart automatically
     bool        bAllowRestart       : 1;                //Can the game be restarted at all?
 	bool        bExperimental       : 1;                // mmf 10/07 Experimental game type
+    bool        bWaitingRoom        : 1;                //Is everyone flying on one team until the game starts? Only the server sets it
 	KB			KBlevel;								//Spunky #300
+    unsigned int featuresChanged;                       //The new rules that aren't as in Helium Run, one bit each (features.h). 0: all of them are
 	float       fGoalTeamMoney;                         //Cost of win the game tech = fGoalTeamMoney * WinTheGameMoney, 0 == no win the game tech
     int         verIGCcore;                             //this is set only by the server, so the client can know whether it needs to get a new igc static core
     float       nPlayerSectorTreasureRate;              //# of treasures that generate/second in player sectors
@@ -1268,6 +1362,7 @@ public:
         bAutoRestart                    = false;
         bAllowRestart                   = true;
 		bExperimental                   = false; // mmf 10/07 Experimental game type
+        bWaitingRoom                    = false;
         nInvitationListID               = 0;
 
         fStartCountdown                 = 15.0f;
@@ -1357,7 +1452,37 @@ public:
             }
         }
 
-        if (nInitialMinersPerTeam > nMaxDronesPerTeam)
+        // written so that something that isn't a number fails too
+        const float c_fMost = 1.0e6f;
+        if (!(nPlayerSectorTreasureRate >= 0.0f && nNeutralSectorTreasureRate >= 0.0f))
+        {
+            return "The treasure rates must not be below 0.";
+        }
+        else if (!(dtGameLength >= 0.0f && dtGameLength <= c_fMost))
+        {
+            return "The length of the game isn't valid.";
+        }
+        else if (!(fStartCountdown >= 0.0f && fStartCountdown <= c_fMost && fRestartCountdown >= 0.0f && fRestartCountdown <= c_fMost))
+        {
+            return "The countdown isn't valid.";
+        }
+        else if (!(fHe3Density >= 0.0f && fGoalTeamMoney >= 0.0f && fStartingMoney >= 0.0f))
+        {
+            return "He3Density, GoalTeamMoney and StartingMoney must not be below 0.";
+        }
+        else if (mmMapType < 0 || mmMapType >= c_mmMax)
+        {
+            return "Invalid map type";
+        }
+        else if (nInitialMinersPerTeam < 0 || nMaxDronesPerTeam < 0
+                 || nPlayerSectorAsteroids < 0 || nNeutralSectorAsteroids < 0
+                 || nPlayerSectorTreasures < 0 || nNeutralSectorTreasures < 0
+                 || nPlayerSectorMineableAsteroids < 0 || nNeutralSectorMineableAsteroids < 0
+                 || nPlayerSectorSpecialAsteroids < 0 || nNeutralSectorSpecialAsteroids < 0)
+        {
+            return "The numbers of miners, drones, asteroids and treasures must not be below 0.";
+        }
+        else if (nInitialMinersPerTeam > nMaxDronesPerTeam)
         {
             return "Initial miners per team must be less than max miners per team.";
         }
@@ -1502,6 +1627,36 @@ public:
         }
 
         return ImapMakerIGC::IsValid(this);
+    }
+
+    //
+    // The rules in force now. A waiting room has its own, and the settings above, which are the real game's, apply again
+    // as soon as bWaitingRoom is off. Use these to decide what happens, and the settings to show what was chosen.
+    //
+
+    bool IsFriendlyFireOn() const
+    {
+        return bAllowFriendlyFire || bWaitingRoom;
+    }
+
+    bool AreEjectPodsOn() const
+    {
+        return bEjectPods && !bWaitingRoom;
+    }
+
+    bool AreStationsInvulnerable() const
+    {
+        return bInvulnerableStations || bWaitingRoom;
+    }
+
+    bool CanWinByStations() const   // destroying, capturing or building them
+    {
+        return (IsConquestGame() || IsTerritoryGame()) && !bWaitingRoom;
+    }
+
+    bool DoStatsCount() const       // scores, kills, deaths and Steam achievements
+    {
+        return !bWaitingRoom;       // bScoresCount isn't used: they always count in a real game
     }
 
     //
@@ -2706,6 +2861,39 @@ struct DataDroneTypeIGC : public DataBuyableIGC
     ExpendableTypeID    etidLaid;
 };
 
+// Whether a game server sends objects of this type to players as they are, in this size. The others hold pointers, are made from
+// messages of their own, or come from the static core file, as everything that ends in "type" does. Mines, probes and building effects come in two forms, and only the exported one has no pointers.
+inline bool IsExportedObject(ObjectType type, const void * data, int size)
+{
+    if (!data || size <= 0)
+        return false;
+    switch (type)
+    {
+        case OT_mine:
+            return size == sizeof(DataMineExport) && static_cast<const DataMineBase *>(data)->exportF;
+        case OT_probe:
+            return size == sizeof(DataProbeExport) && static_cast<const DataProbeBase *>(data)->exportF;
+        case OT_buildingEffect:
+            return size == sizeof(DataBuildingEffectExport);
+        case OT_station:
+            return size == sizeof(DataStationIGC);
+        case OT_asteroid:
+            return size == sizeof(DataAsteroidIGC);
+        case OT_warp:
+            return size == sizeof(DataWarpIGC);
+        case OT_treasure:
+            return size == sizeof(DataTreasureIGC);
+        case OT_buoy:
+            return size == sizeof(DataBuoyIGC);
+        case OT_side:
+            return size == sizeof(DataSideIGC);
+        case OT_cluster:
+            return size == sizeof(DataClusterIGC);
+        default:
+            return false;
+    }
+}
+
 struct DataBucketIGC
 {
     IbuyableIGC*        buyable;
@@ -2736,6 +2924,11 @@ enum ChatTarget // if you change this please update AGCChatTarget in AGCIDL.idl
     CHAT_NOSELECTION,
     CHAT_MAX,
 };
+
+inline bool IsChatTarget(int target) // for a number that comes from somewhere else
+{
+    return target >= CHAT_EVERYONE && target < CHAT_MAX;
+}
 
 //Interfaces ....
 class IstaticIGC
@@ -2902,6 +3095,7 @@ class ImissionIGC : public IstaticIGC
                                                    IpartTypeIGC*    ppt) = 0;
 
         virtual BuoyID                  GenerateNewBuoyID(void) = 0;
+        virtual BuoyID                  GenerateProvisionalBuoyID(void) = 0;
         virtual ShipID                  GenerateNewShipID(void) = 0;
         virtual AsteroidID              GenerateNewAsteroidID(void) = 0;
         virtual StationID               GenerateNewStationID(void) = 0;
@@ -3196,6 +3390,12 @@ class IshipIGC : public IscannerIGC
 
         virtual Money                GetValue(void) const = 0;
 
+        // How much of the hull's price was paid with bonus cash, which another hull starts without, and how much of GetValue
+        // was. Only the server keeps track.
+        virtual Money                GetHullBonusPaid(void) const = 0;
+        virtual void                 SetHullBonusPaid(Money m) = 0;
+        virtual Money                GetBonusValue(void) const = 0;
+
         virtual IstationIGC*         GetStation(void) const = 0;
         virtual void                 SetStation(IstationIGC* s) = 0;
 
@@ -3255,6 +3455,17 @@ class IshipIGC : public IscannerIGC
         virtual CommandID            GetCommandID(Command i) const = 0;
         virtual void                 SetCommand(Command i, ImodelIGC* target, CommandID cid) = 0;
 
+        //The warp this ship has committed to leaving its current cluster by. The AI picks
+        //one when a plan is set and then flies that leg to the end (GotoPlan::SetControls
+        //caches it in m_wpWarp), so it is a decision, not something a client can recompute:
+        //recomputing from a later position finds a different aleph and draws a route the
+        //ship is not flying. The server replicates the choice instead.
+        virtual IwarpIGC*            GetWaypointWarp(void) const = 0;
+        virtual void                 SetWaypointWarp(IwarpIGC* pwarp) = 0;
+
+        //Drop the committed leg and let the ship choose a route again on its next move.
+        virtual void                 ReplanRoute(void) = 0;
+
         virtual void                 PreplotShipMove(Time          timeStop) = 0;
         virtual void                 PlotShipMove(Time          timeStop) = 0;
         virtual void                 ExecuteShipMove(Time          timeStop) = 0;
@@ -3309,6 +3520,19 @@ class IshipIGC : public IscannerIGC
         virtual void                ReInitialize(DataShipIGC * dataShip, Time now) = 0;
 
         virtual Mount               HitTreasure(TreasureCode treasureCode, ObjectID objectID, short amount) = 0;
+
+        //What the piece of cash in a slot is worth, 0 for none. The server decides; a client only knows its own ship's.
+        virtual short               GetCash(int slot) const = 0;
+        virtual void                SetCash(int slot, short amount, CashSource source = c_csMap) = 0;
+        virtual Money               GetCashAboard(void) const = 0;
+
+        //Where that piece came from, see ItreasureIGC::GetCashSource. Only the server keeps track.
+        virtual CashSource          GetCashSource(int slot) const = 0;
+        //How much of it players dropped. Only the server knows.
+        virtual Money               GetPlayerCashAboard(void) const = 0;
+
+        //Where the next piece goes: a cash-only slot, then a normal cargo slot with nothing in it. NA if there is none.
+        virtual int                 FindCashSlot(void) const = 0;
 
         virtual ImissileIGC*        GetLastMissileFired(void) const = 0;
         virtual void                SetLastMissileFired(ImissileIGC* pmissile) = 0;
@@ -3379,7 +3603,12 @@ class IshipIGC : public IscannerIGC
 
         virtual ImodelIGC*          GetRipcordModel(void) const = 0;
         virtual void                SetRipcordModel(ImodelIGC*  pmodel) = 0;
-        virtual ImodelIGC*          FindRipcordModel(IclusterIGC*   pcluster) = 0;
+        //ppositionGoal, when given, is where in pcluster the pilot is trying to end up, and
+        //overrides anything this ship's own command slots suggest. A player's waypoint is a
+        //buoy their client minted and never handed over, so the server's copy of the ship has
+        //no idea it exists: the client passes the point along with the ripcord request instead.
+        virtual ImodelIGC*          FindRipcordModel(IclusterIGC*   pcluster,
+                                                     const Vector*  ppositionGoal = NULL) = 0;
 
         virtual float               GetRipcordDebt(void) const = 0;
         virtual void                AdjustRipcordDebt(float delta) = 0;
@@ -3523,6 +3752,9 @@ class IprobeIGC : public IscannerIGC
 		virtual IshipIGC*			GetProbeLauncherShip() const = 0;
 };
 
+//How many slots a ship has that only hold cash
+int     GetCashOnlySlots(const IhullTypeIGC*    pht);
+
 class IstationIGC : public IscannerIGC
 {
     public:
@@ -3531,7 +3763,7 @@ class IstationIGC : public IscannerIGC
         virtual IshipIGC*               GetShip(ShipID shipID) const = 0;
         virtual const ShipListIGC*      GetShips(void) const = 0;
         virtual void                    RepairAndRefuel(IshipIGC*   pship) const = 0;
-        virtual void                    Launch(IshipIGC* pship) = 0;
+        virtual void                    Launch(IshipIGC* pship, int door = -1) = 0; // the door it chose, or c_nextDoor (launchrules.h)
         virtual bool                    InGarage(IshipIGC*  pship, const Vector& position) = 0;
 		
 		//Imago #121
@@ -3913,6 +4145,14 @@ class IpartIGC : public IbaseIGC
 
         virtual short            GetAmount(void) const { return 1; }
         virtual void             SetAmount(short a) {}
+
+        // How much of its price was paid with bonus cash. Only the server keeps track. Never more than the part is worth now,
+        // so what has been fired comes out of normal money first.
+        Money                    GetBonusPaid(void) const { return std::min(m_moneyBonusPaid, GetPrice()); }
+        void                     SetBonusPaid(Money m)    { m_moneyBonusPaid = m; }
+
+    private:
+        Money                    m_moneyBonusPaid = 0;
 };
 
 class IweaponIGC : public IpartIGC
@@ -4124,6 +4364,7 @@ class IclusterIGC : public IbaseIGC
 
         virtual void             FlushCollisionQueue(void) = 0;
         virtual void             MakeModelStatic(ImodelIGC* pmodel) = 0;
+        virtual void             MakeModelMoving(ImodelIGC* pmodel) = 0;
         virtual void             MakeModelUnhitable(ImodelIGC* pmodel) = 0;
         virtual void             FreeThingSite(ModelAttributes  mt, ImodelIGC*   pmodel, HitTest* pht) = 0;
 
@@ -4131,8 +4372,8 @@ class IclusterIGC : public IbaseIGC
         virtual float            GetPendingTreasures(void) const = 0;
         virtual void             SetPendingTreasures(float  fpt) = 0;
         virtual float            GetCost(void) const = 0;
-		virtual void			 SetHighlight(bool hl) = 0; //Xynth #208
-		virtual bool			 GetHighlight(void) const = 0;
+		virtual void			 SetHighlight(SideID sid, ClusterHighlight ch) = 0; //Xynth #208
+		virtual ClusterHighlight GetHighlight(SideID sid) const = 0;
 };
 
 class IasteroidIGC : public IdamageIGC
@@ -4188,6 +4429,32 @@ class ItreasureIGC : public ImodelIGC
         virtual void                SetAmount(short a) = 0;
         virtual void                ResetExpiration(Time    now) = 0;
         virtual void                SetCreateNow (void) = 0;
+
+        // For a part that was dropped: how much of its price was paid with bonus cash. Only the server keeps track.
+        Money                       GetBonusPaid(void) const { return m_moneyBonusPaid; }
+        void                        SetBonusPaid(Money m)    { m_moneyBonusPaid = m; }
+
+        // For cash: where it first came from. Only c_csPilot earns a kill bonus when it is docked. Only the server keeps track.
+        CashSource                  GetCashSource(void) const        { return m_cashSource; }
+        void                        SetCashSource(CashSource source) { m_cashSource = source; }
+
+        // For cash: who threw it out of their ship, or NA. Their own cash magnet leaves it alone. Only the server keeps track.
+        ShipID                      GetThrownOutBy(void) const { return m_shipidThrownOutBy; }
+        void                        SetThrownOutBy(ShipID sid) { m_shipidThrownOutBy = sid; }
+
+        // It goes on from here with this velocity, slowing down as it always does. It still expires when it would have.
+        virtual void                ChangePath(const Vector& position, const Vector& velocity, Time timeServer) = 0;
+
+        // How long it had been in space when its path last changed, which is when the time0 of its data is
+        float                       GetAgeAtPathChange(void) const { return m_ageAtPathChange; }
+
+    protected:
+        float                       m_ageAtPathChange = 0.0f;
+
+    private:
+        Money                       m_moneyBonusPaid = 0;
+        CashSource                  m_cashSource = c_csMap;
+        ShipID                      m_shipidThrownOutBy = NA;
 };
 
 
@@ -4553,7 +4820,41 @@ float    turnToFace(const Vector&       deltaTarget,
                     ControlData*        controls,
                     float               skill = 1.0f);
 
-IwarpIGC*   FindPath(IshipIGC* pShip, ImodelIGC* pTarget, bool bCowardly);
+IwarpIGC* FindPath(ImodelIGC* pOrigin, ImodelIGC* pTarget, bool bCowardly, bool bAvoidDanger = true);
+IwarpIGC*   FindPath(IshipIGC* pShip, ImodelIGC* pTarget, bool bCowardly, bool bAvoidDanger = true);
+
+struct Path
+{
+    IwarpIGC* pwarpStart;       //First warp leaving the origin cluster
+    IwarpIGC* pwarp;            //Warp taken on this hop
+    float       distance;
+    const Path* pprev;          //Previous hop while searching; always NULL in a returned PathList
+};
+typedef Slist_utl<Path> PathList;
+typedef Slink_utl<Path> PathLink;
+
+
+PathList* FindPathList(ImodelIGC* pmodelOrigin, ImodelIGC* pmodelTarget, bool bCowardly, bool bAvoidDanger = true);
+
+//As above, but with the origin supplied explicitly. Needed on the client, where a ship
+//outside the sector being viewed has no cluster of its own (the server only sends ship
+//updates to players flying in that sector) but its last known sector is still known.
+PathList* FindPathList(IclusterIGC*  pclusterOrigin,
+                       const Vector& positionOrigin,
+                       IsideIGC*     pside,
+                       ImodelIGC*    pmodelTarget,
+                       bool          bCowardly,
+                       bool          bAvoidDanger = true);
+
+//The route a ship will actually fly. Staying in friendly space and keeping out of sectors
+//the side marked dangerous are both preferences, dropped in that order when no route obeys
+//them. Route drawing calls this too, so the line drawn is the line flown.
+PathList* FindRouteList(IclusterIGC*  pclusterOrigin,
+                        const Vector& positionOrigin,
+                        IsideIGC*     pside,
+                        ImodelIGC*    pmodelTarget,
+                        bool          bCowardly);
+IwarpIGC* FindRoute(IshipIGC* pship, ImodelIGC* pmodelTarget, bool bCowardly);
 
 const char* GetModelType(ImodelIGC* pmodel);
 const char* GetModelName(ImodelIGC* pmodel);
@@ -4880,6 +5181,9 @@ class IIgcSite : public IObject
                                    IclusterIGC* pclusterOld,
                                    IclusterIGC* pclusterNew)  {}    //changing clusters
         virtual void CommandChangedEvent(Command i, IshipIGC * pship, ImodelIGC* ptarget, CommandID cid) {};
+
+        //The ship has committed to (or abandoned) a warp out of its current cluster.
+        virtual void WarpWaypointChangedEvent(IshipIGC* pship, IwarpIGC* pwarp) {};
         virtual bool HandlePickDefaultOrder(IshipIGC* pship) { return false; }
 
         virtual void Preload(const char*    pszModelName,
@@ -5171,9 +5475,9 @@ inline void        DeleteIbaseIGC(BaseListIGC*     list, IbaseIGC* base)
 		}
 #ifndef __GNUC__
     }
-	__except (StackTracer::ExceptionFilter(GetExceptionInformation()))
+	__except (CrashLog::Keep(GetExceptionInformation()))
 	{
-		StackTracer::OutputStackTraceToDebugF();
+		CrashLog::Write();
 	}
 #endif
 }
@@ -5332,6 +5636,16 @@ class   GotoPlan
 
             m_pvOldCluster = m_pship->GetCluster();
             m_pvOldClusterTarget = pmodelTarget->GetCluster();
+        }
+
+        //Throw away the leg being flown, keeping the target, so the next Execute searches
+        //for a route again. The search is only run when a plan is set or the target
+        //changes sector, which is what makes a ship in flight keep to a route the map has
+        //since made a bad one - a sector marked dangerous under it, say.
+        void    ReplanRoute(void)
+        {
+            m_wpWarp.Reset();
+            m_maskWaypoints &= ~c_wpWarp;
         }
 
         int     GetMaskWaypoints(void) const
@@ -6175,6 +6489,12 @@ bool    DumpIGCFile (const char* name, ImissionIGC* pMission, int64_t iMaskExpor
                      void (*munge)(int size, char* data) = NULL);
 bool    LoadIGCFile (const char* name, ImissionIGC* pMission, void (*munge)(int size, char* data) = NULL);
 
+// Whether a size that an igc file gives can be right, with cbLeft bytes left in the file after it. Ask before making room for it.
+inline bool IsIGCDataSize (int cb, int64_t cbLeft)
+{
+    return cb >= 0 && cb <= cbLeft;
+}
+
 //------------------------------------------------------------------------------
 // static data core files are dealt with by these functions. They are
 // almost identical to the normal igc file loaders, but there is a version
@@ -6184,5 +6504,11 @@ bool    LoadIGCFile (const char* name, ImissionIGC* pMission, void (*munge)(int 
 bool    DumpIGCStaticCore (const char* name, ImissionIGC* pMission, int64_t iMaskExportTypes, void (*munge)(int size, char* data) = NULL);
 int     LoadIGCStaticCore (const char* name, ImissionIGC* pMission, bool fGetVersionOnly, void (*munge)(int size, char* data) = NULL);
 int     CacheIGCStaticCore (const char* name, ImissionIGC* pMission, bool fGetVersionOnly, void (*munge)(int size, char* data) = NULL);
+
+//------------------------------------------------------------------------------
+// Gets an object from a game server ready for CreateObject: ends its texts, and returns false if it isn't an exported object (see
+// IsExportedObject) or belongs to a sector, team or type that isn't there.
+//------------------------------------------------------------------------------
+bool    PrepareExportedObject (const ImissionIGC* pMission, ObjectType type, void* data, int size);
 
 #endif

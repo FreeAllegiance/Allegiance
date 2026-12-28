@@ -14,6 +14,17 @@
 #include "UiState.h"
 
 #include "ui_types.h"
+#include "scriptclose.h"
+
+template <typename T>
+sol::object MakeScriptObject(lua_State* L, T& value) {
+    return sol::make_object<T>(L, value);
+}
+
+// An event of the game: the script gets its own copy. An event with values (TEvent) would need the same.
+inline sol::object MakeScriptObject(lua_State* L, TRef<IEventSource>& psource) {
+    return sol::make_object<TRef<IEventSource>>(L, ScriptEventSource::Create(L, psource));
+}
 
 template <typename T>
 class TypeExposer : public Exposer {
@@ -28,7 +39,7 @@ public:
     }
 
     sol::object ExposeSolObject(lua_State* L) {
-        return sol::make_object<T>(L, *std::static_pointer_cast<T>(m_pobject));
+        return MakeScriptObject(L, *std::static_pointer_cast<T>(m_pobject));
     }
 
     operator T() const {

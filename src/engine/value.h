@@ -124,7 +124,8 @@ private:
     TVector<TRef<Value> > m_pchildren;    // 2 DWORDS
     TList<Value*>         m_listParents;  // 3 DWORDS
     TRef<INameSpaceInfo>  m_pnsInfo;      // 1 DWORD
-    bool                  m_bChanged;     // 1 DWORD
+    bool                  m_bChanged;     // 1 DWORD, with the next one
+    bool                  m_bUnchanged = false;  // nothing changed since SetUnchanged()
 
     virtual void        InternalUpdate();
     virtual void        Evaluate();
@@ -148,6 +149,10 @@ protected:
     virtual void ChildChanged(Value* pvalue, Value* pvalueNew);
 
     virtual void OnNoParents() {}
+
+    // For what is made from a value and kept as long as it is good. Any change of the value or its children ends it.
+    void   SetUnchanged()        { m_bUnchanged = true; }
+    bool   IsUnchanged() const   { return m_bUnchanged; }
 
     void   Changed();
     void   AddChild(Value* pchild);

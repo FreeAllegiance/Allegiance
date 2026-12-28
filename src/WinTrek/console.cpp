@@ -1,13 +1,26 @@
 #include "pch.h"
 #include "consoledata.h"
+#include "teamcolor.h"
 #include "trekctrls.h"
 #include "loadout.h"
 #include "trekmdl.h"
 #include "training.h"
 #include "badwords.h"
+#include "basescreen.h"
+#include "sectorpick.h"
+#include "typingbox.h"
+#include <sectorviews.h>
+#include "sectormap.h"
+#include "flyingpanels.h"
+#include "lookpanel.h"
+#include "panelareas.h"
+#include "drawshape.h"
 
 #include <button.h>
 #include <controls.h>
+#include <lookheremark.h>
+#include <markernames.h>
+#include <pointname.h>
 
 const int   c_iRecipientOther   = -1;
 const int   c_iRecipientMe      =  0;
@@ -273,7 +286,7 @@ struct ChatSubject
     {
         PurgeSubjects();
 
-        if ((ct != CHAT_NOSELECTION) && (ct != CHAT_ADMIN))
+        if ((ct != CHAT_NOSELECTION) && (ct != CHAT_ADMIN) && !(c_bTypingBox && ct == CHAT_LEADERS))
         {
             if (ct == CHAT_GROUP)
             {
@@ -458,6 +471,8 @@ struct ChatSubject
     }
 };
 
+bool DrawPointName(Context* pcontext, const Point& mouse, bool active, bool covered);    // radarimage.cpp
+
 class ConsoleDataImpl : 
     public ConsoleData, 
     EventTargetContainer<ConsoleDataImpl>,
@@ -554,6 +569,7 @@ private:
     TRef<ModifiableNumber> m_pnumberBoardState;
 
     Vector                 m_positionStart;
+    SectorID               m_sectorStart = NA;     // where that is
     Vector                 m_positionStop;
 
     /*
@@ -608,6 +624,25 @@ private:
     Point                  m_pointMouseStart;
     Point                  m_pointMouseStop;
     int                    m_maskMouseState;
+
+    struct MapPress
+    {
+        bool    active = false;
+        bool    canceled = false;
+        bool    selected = false;
+        MapDrag drag = MapDrag::Wait;
+        Time    start;
+    } m_mapPress;
+
+    struct SectorPull
+    {
+        int button = -1;
+        int sector = -1;
+        ViewArea picture;
+        bool take = false;
+        SectorTap down;
+        unsigned tapId = 0;
+    } m_sectorPull;
 
     TRef<ModifiableColorValue> m_pcolorTargetSide;
 
@@ -867,50 +902,16 @@ public:
         }
         
         {
-            IclusterIGC*    pcluster = trekClient.GetCluster();
+            IclusterIGC*    pcluster = GetWindow()->GetSceneCluster();
             if (pcluster)
                 m_pstringSectorName->SetValue(pcluster->GetName());
         }
 
-        {
-            static char bfr[100];
-            CommandID   cid = trekClient.GetShip()->GetCommandID(c_cmdAccepted);
-            if (cid != c_cidNone)
-            {
-                strcpy(bfr, c_cdAllCommands[cid].szVerb);
-                ImodelIGC*  pmodel = trekClient.GetShip()->GetCommandTarget(c_cmdAccepted);
-                if (pmodel)
-                {
-                    int l = strlen(bfr);
-                    bfr[l] = ' ';
-                    strcpy(bfr + l + 1, GetModelName(pmodel));
-                }
-            }
-            else
-                bfr[0] = '\0';
-            m_pstringAcceptedOrder->SetValue(bfr);
-        }
-        {
-            static char bfr[100];
-            CommandID   cid = trekClient.GetShip()->GetCommandID(c_cmdQueued);
-            if (cid != c_cidNone)
-            {
-                strcpy(bfr, c_cdAllCommands[cid].szVerb);
-                ImodelIGC*  pmodel = trekClient.GetShip()->GetCommandTarget(c_cmdQueued);
-                if (pmodel)
-                {
-                    int l = strlen(bfr);
-                    bfr[l] = ' ';
-                    strcpy(bfr + l + 1, GetModelName(pmodel));
-                }
-            }
-            else
-                bfr[0] = '\0';
-            m_pstringQueuedOrder->SetValue(bfr);
-        }
+        m_pstringAcceptedOrder->SetValue(GetOrderText(c_cmdAccepted));
+        m_pstringQueuedOrder->SetValue(GetOrderText(c_cmdQueued));
 
         // turn off tip text if it is expired
-        float   fTipTextDuration = Training::IsTraining () ? 30.0f : 7.5f;
+        float   fTipTextDuration = GetTipTextDuration();
         if (now - m_timeLastCriticalTipSet0 >= fTipTextDuration)
         {
             m_pstringCriticalTipText0->SetValue("");
@@ -942,7 +943,7 @@ public:
                 !(m_rPreviousMissileLock > 0.0f && m_rPreviousMissileLock < 1.0f))
             trekClient.PostText(false, "Partial missile lock - center the target on screen to improve the lock.");
         else if (rMissileLock == 1.0f && m_rPreviousMissileLock != 1.0f)
-            trekClient.PostText(false, "%s", (const char*)(ZString("Missile lock acquired - press the right mouse button to fire a ")
+            trekClient.PostText(false, "%s", (const char*)(ZString("Missile lock acquired - press 5 to fire a ")
                 + magazine->GetMissileType()->GetName() + " missile at the target."));
         else if (rMissileLock == 0.0f && m_rPreviousMissileLock != 0.0f && !m_fTargetChanged)
             trekClient.PostText(false, "Missile lock lost.");
@@ -995,6 +996,111 @@ public:
         m_pnumberTargetInRangeFlag->SetValue(bInRange ? 1.0f : 0.0f);
     }
 
+    // Who gets the next order or chat, as a number for OnRecipientButton
+    int GetRecipientButton()
+    {
+        switch (m_pchsCurrent->m_ctRecipient)
+        {
+            case CHAT_INDIVIDUAL:
+                return (IbaseIGC*)m_pchsCurrent->m_pbaseRecipient == (IbaseIGC*)trekClient.GetShip() ? c_iRecipientMe : c_iRecipientOther;
+            case CHAT_FRIENDLY_SECTOR:
+                return c_iRecipientSector;
+            case CHAT_TEAM:
+                return c_iRecipientTeam;
+            case CHAT_EVERYONE:
+                return c_iRecipientAll;
+            case CHAT_WING:
+            {
+                // NA is the player's own wing, and a player without one counts as in the first (UpdateComposedChat)
+                const ObjectID wid = m_pchsCurrent->m_oidRecipient == NA ? trekClient.GetShip()->GetWingID() : m_pchsCurrent->m_oidRecipient;
+                return c_iRecipientWing0 + (wid >= 0 && wid < c_widMax ? wid : 0);
+            }
+            default:
+                return c_iRecipientOther;
+        }
+    }
+
+    // For "To ...", also while nothing is being composed, when UpdateComposedChat doesn't work it out
+    ZString GetRecipientName()
+    {
+        const int iRecipient = GetRecipientButton();
+        IbaseIGC* pbase = m_pchsCurrent->m_pbaseRecipient;
+        switch (m_pchsCurrent->m_ctRecipient)
+        {
+            case CHAT_INDIVIDUAL:
+                return iRecipient == c_iRecipientMe ? ZString("yourself") : pbase ? CensorBadWords(((IshipIGC*)pbase)->GetName()) : ZString();
+            case CHAT_FRIENDLY_SECTOR:
+            case CHAT_ALL_SECTOR:
+                return pbase ? ((IclusterIGC*)pbase)->GetName() : "sector";
+            case CHAT_TEAM:
+                return "team";
+            case CHAT_EVERYONE:
+                return "all";
+            case CHAT_WING:
+                return c_pszWingName[iRecipient - c_iRecipientWing0];
+            case CHAT_GROUP:
+                return "group";
+            case CHAT_LEADERS:
+                return "leaders";
+            case CHAT_SHIP:
+                return "ship";
+            default:
+                return "nobody";
+        }
+    }
+
+    void ReadOrders(OrderValues& values)
+    {
+        values.recipient = GetRecipientButton();
+        values.strRecipient = GetRecipientName();
+        if (m_csComposeState == c_csComposeCommand && m_cidVerb >= c_cidAttack && m_cidVerb < c_cidMax)
+        {
+            values.verb = m_cidVerb - c_cidAttack;
+            values.bBuildsAnywhere = m_pchsCurrent->ContainsLayer();    // see PickObject
+        }
+        for (int i = 0; i < _countof(values.rgbVerbOn); ++i)
+            values.rgbVerbOn[i] = m_pbuttonbarVerbs->GetEnabled(i);
+    }
+
+    FlyingValues GetFlyingValues()
+    {
+        FlyingValues values;
+        values.pdataMe = m_pmodelDataMe;
+        values.pdataMyStation = m_pmodelDataMyStation;
+        values.boardState = (int)m_pnumberBoardState->GetValue();
+        values.pdataTarget = m_pmodelDataTarget;
+        values.fTargetExperience = m_pnumberTargetExperience->GetValue();
+        values.bTargetInRange = m_pnumberTargetInRangeFlag->GetValue() != 0.0f;
+        values.tips = GetCurrentTips();
+        values.bHasVote = m_pnumberHasVote->GetValue() != 0.0f;
+        values.strVote = m_pstringCurrentVote->GetValue();
+        values.bTyping = m_csComposeState != c_csNotComposing;
+        if (GetWindow()->IsModernHUD())
+        {
+            OrderValues orders;
+            ReadOrders(orders);
+            values.recipient = orders.recipient;
+            values.strRecipient = orders.strRecipient;
+            values.verb = orders.verb;
+            values.bBuildsAnywhere = orders.bBuildsAnywhere;
+            std::copy(std::begin(orders.rgbVerbOn), std::end(orders.rgbVerbOn), values.rgbVerbOn);
+        }
+        values.strSector = m_pstringSectorName->GetValue();
+        values.strQueuedOrder = m_pstringQueuedOrder->GetValue();
+        values.strAcceptedOrder = m_pstringAcceptedOrder->GetValue();
+        values.bLives = m_pnumberLivesOn->GetValue() != 0.0f;
+        values.fLives = m_pnumberLives->GetValue();
+        values.bKills = m_pnumberKillsOn->GetValue() != 0.0f;
+        values.fKills = m_pnumberKills->GetValue();
+        values.fSignature = m_pnumberSignature->GetValue();
+        values.fExperience = m_pnumberExperience->GetValue();
+        values.bAutopilot = m_pnumberAutopilotOn->GetValue() != 0.0f;
+        values.bArtifact = m_pnumberGotArtifact->GetValue() != 0.0f;
+        values.bFlag = m_pnumberGotFlag->GetValue() != 0.0f;
+        values.bSeen = m_pnumberDetected->GetValue() == 0.0f;   // the other way around, as RadarDetectPane in dialog.mdl reads it
+        return values;
+    }
+
     void SetTarget(ImodelIGC* pmodel)
     {
         if (m_pmodelDataTarget->GetModel() != pmodel)
@@ -1008,7 +1114,8 @@ public:
     {
         m_pnumberOverlayFlags->SetValue((float)om);
 
-        bool    bNew = (om & m_omRecipientsVisible) != 0;
+        // the live base has the order buttons too
+        bool    bNew = (om & m_omRecipientsVisible) != 0 || GetWindow()->IsShowingLiveBase();
 
         if (bNew != m_bRecipientVisible)
         {
@@ -1028,9 +1135,120 @@ public:
     {
         GetWindow()->SetCursor(AWF_CURSOR_DEFAULT);
         m_maskMouseState = 0;
+        if (c_bSectorTaps && m_sectorPull.button >= 0)
+            CancelSectorClick();
+        m_sectorPull = SectorPull();
+        m_mapPress = MapPress();
+        GetWindow()->EndPull();     // the button's release doesn't come here any more
 
         if (m_csComposeState == c_csComposeMouseCommand)
             QuitComposing();
+    }
+
+    static float GetTipTextDuration()
+    {
+        return Training::IsTraining() ? 30.0f : 7.5f;
+    }
+
+    ConsoleTips GetCurrentTips()
+    {
+        ConsoleTips tips;
+        // Update clears these when they run out
+        for (const auto& pstring : { m_pstringCriticalTipText0, m_pstringCriticalTipText1, m_pstringCriticalTipText2, m_pstringCriticalTipText3 }) {
+            if (!pstring->GetValue().IsEmpty())
+                tips.warnings.push_back(pstring->GetValue());
+        }
+        // and these stay until newer ones push them out
+        const Time now = Time::Now();
+        auto fnAdd = [&](const ZString& str, const Time& time) {
+            if (str.IsEmpty())
+                return;
+            tips.tips.push_back(str);
+            if (now - time < GetTipTextDuration())
+                ++tips.cRecentTips;
+        };
+        fnAdd(m_pstringTipText0->GetValue(), m_timeLastTipSet0);
+        fnAdd(m_pstringTipText1->GetValue(), m_timeLastTipSet1);
+        fnAdd(m_pstringTipText2->GetValue(), m_timeLastTipSet2);
+        return tips;
+    }
+
+    int TypingButton()
+    {
+        if (!c_bTypingBox || m_csComposeState != c_csComposeChat)
+            return -1;
+
+        IshipIGC* pship = trekClient.GetShip();
+        if (!pship || !pship->GetSide())
+            return 0;
+
+        const ObjectID id = m_pchsCurrent->m_oidRecipient;
+        switch (m_pchsCurrent->m_ctRecipient)
+        {
+            case CHAT_TEAM:
+                return id == NA || id == pship->GetSide()->GetObjectID() ? 1 : 0;
+            case CHAT_EVERYONE:
+                return 2;
+            case CHAT_WING:
+            {
+                const int wing = pship->GetWingID();
+                return wing >= 0 && wing < c_widMax && (id == NA || id == wing) ? 3 : 0;
+            }
+            case CHAT_LEADERS:
+                return 4;
+            default:
+                return 0;
+        }
+    }
+
+    void ChooseTypingButton(int button)
+    {
+        IshipIGC* pship = trekClient.GetShip();
+        if (!pship || !pship->GetSide())
+            return;
+
+        const int wing = pship->GetWingID();
+        ChatTarget target;
+        switch (TypingChoice(button, m_csComposeState == c_csComposeChat, wing >= 0 && wing < c_widMax))
+        {
+            case TalkTo::team:     target = CHAT_TEAM; break;
+            case TalkTo::everyone: target = CHAT_EVERYONE; break;
+            case TalkTo::wing:     target = CHAT_WING; break;
+            case TalkTo::leaders:  target = CHAT_LEADERS; break;
+            default: return;
+        }
+        m_pchsCurrent->SetRecipient(target, NA, NULL);
+        UpdateComposedChat();
+    }
+
+    bool GetComposedChat(ZString& strTo, ZString& strText)
+    {
+        strTo = "";
+        strText = "";
+        if (m_csComposeState == c_csNotComposing)
+            return false;
+
+        TypingKind kind = TypingKind::chat;
+        const char* verb = "";
+        switch (m_csComposeState)
+        {
+            case c_csComposeShell:        kind = TypingKind::shell; break;
+            case c_csComposeQuick:        kind = TypingKind::quick; break;
+            case c_csComposeMouseCommand: kind = TypingKind::target; break;
+            case c_csComposeCommand:
+                kind = TypingKind::command;
+                if (m_cidVerb > c_cidNone && m_cidVerb < c_cidMax)
+                    verb = c_cdAllCommands[m_cidVerb].szVerb;
+                break;
+        }
+
+        std::string recipient;
+        if (kind != TypingKind::shell && (kind != TypingKind::quick || m_pchsCurrent->m_ctRecipient != CHAT_NOSELECTION))
+            recipient = m_pstringChatRecipient->GetValue();
+        const TypingLine line = ReadTypingLine(kind, recipient, verb, std::string(m_pstringChatText->GetValue()));
+        strTo = line.to.c_str();
+        strText = line.text.c_str();
+        return true;
     }
 
     void SetTipText(const ZString& strHelp)
@@ -1069,10 +1287,19 @@ public:
             SetCriticalTipText("");
     }
 
+    void DropCriticalTipText(const ZString& strHelp)
+    {
+        for (const auto& pstring : { m_pstringCriticalTipText0, m_pstringCriticalTipText1, m_pstringCriticalTipText2, m_pstringCriticalTipText3 })
+        {
+            if (pstring->GetValue() == strHelp)
+                pstring->SetValue("");
+        }
+    }
+
     void SetComposeState(ComposeState cs)
     {
         {
-            IclusterIGC*    pcluster = trekClient.GetCluster();
+            IclusterIGC*    pcluster = GetWindow()->GetSceneCluster();
             if (pcluster)
             {
                 //Clear subject masks for all ships and legal objects
@@ -1086,6 +1313,15 @@ public:
                     }
                 }
             }
+        }
+        if (c_bTypingBox && m_csComposeState == c_csComposeChat && cs != c_csComposeChat
+            && m_pchsCurrent->m_ctRecipient == CHAT_LEADERS)
+        {
+            // Leaders lasts for this draft only.
+            if (trekClient.GetShip() && trekClient.GetShip()->GetSide())
+                m_pchsCurrent->SetRecipient(CHAT_TEAM, NA, NULL);
+            else
+                m_pchsCurrent->m_ctRecipient = CHAT_TEAM;
         }
         m_csComposeState = cs;
         m_pnumberComposeState->SetValue((float)(int)cs);
@@ -1125,7 +1361,8 @@ public:
 
     bool OnBackButton()
     {
-        if (!Training::IsTraining () && !trekClient.GetShip()->IsGhost())
+        // a training mission can have locked the command view, and then its key does nothing either
+        if (!trekClient.GetShip()->IsGhost() && !GetWindow()->IsLostInCommand() && (!Training::IsTraining() || Training::RecordKeyPress(TK_ViewCommand)))
             GetWindow()->SetViewMode(trekClient.flyingF() ? TrekWindow::vmCombat : TrekWindow::vmHangar);
 
         return true;
@@ -1451,7 +1688,9 @@ public:
                           ImodelIGC*  pmodel)
     {
         m_pchsCurrent->Reset();
-        if ((m_pchsCurrent->m_shipsSubject.n() != 0) || (m_pchsCurrent->m_ctRecipient == CHAT_ADMIN))
+        if ((m_pchsCurrent->m_shipsSubject.n() != 0) || (m_pchsCurrent->m_ctRecipient == CHAT_ADMIN)
+            || AllowsLeaderText(m_pchsCurrent->m_ctRecipient == CHAT_LEADERS, m_csComposeState == c_csComposeChat,
+                                pszText && *pszText, idSonicChat != NA, cid != c_cidNone))
         {
             ObjectType  otTarget = NA;
             ObjectID    oidTarget = NA;
@@ -1469,14 +1708,32 @@ public:
 
             if (m_pchsCurrent->m_ctRecipient == CHAT_GROUP)
             {
-                ChatTarget ct = CHAT_GROUP;
+                //One member of the group carries the echo: the message that comes back to us,
+                //puts the line in our own chat log and, if it is addressed to us, gives our ship
+                //the order. Give it to our own ship whenever we are in the group - an order we
+                //included ourselves in is one we have given ourselves, and if the echo goes to
+                //some other member instead we never act on it at all.
+                IshipIGC*   pshipEcho = NULL;
+                for (ShipLinkIGC*   psl = m_pchsCurrent->m_shipsSubject.first(); (psl != NULL); psl = psl->next())
+                {
+                    if (psl->data() == trekClient.GetShip())
+                    {
+                        pshipEcho = psl->data();
+                        break;
+                    }
+                }
+
                 for (ShipLinkIGC*   psl = m_pchsCurrent->m_shipsSubject.first(); (psl != NULL); psl = psl->next())
                 {
                     IshipIGC* pship = psl->data();
 
+                    //Nobody in the group is us, so the first one carries it, as before.
+                    if (pshipEcho == NULL)
+                        pshipEcho = pship;
+
                     trekClient.SendChat(
                         trekClient.GetShip(),
-                        ct, 
+                        (pship == pshipEcho) ? CHAT_GROUP : CHAT_GROUP_NOECHO, 
                         pship->GetObjectID(),
                         idSonicChat, 
                         pszText,
@@ -1485,8 +1742,6 @@ public:
                         oidTarget, 
                         pmodel
                     );
-
-                    ct = CHAT_GROUP_NOECHO;
                 }
             }
             else
@@ -1746,6 +2001,11 @@ public:
 
             UpdateComposedChat();
         }
+        else if (HasOrderNoWay(pcluster))
+        {
+            // whoever gets the order stays picked, for a click on another sector
+            TellNoWay(pcluster);
+        }
         else
         {
             if (m_csComposeState != c_csComposeCommand)
@@ -1785,6 +2045,7 @@ public:
             db.position = Vector(0, 0, 0);
             db.clusterID = pcluster->GetObjectID();
             db.type = c_buoyCluster;
+            db.buoyID = trekClient.m_pCoreIGC->GenerateProvisionalBuoyID();  //The server stamps the real one
 
             IbuoyIGC*   b = (IbuoyIGC*)(trekClient.m_pCoreIGC->CreateObject(trekClient.m_now, OT_buoy, &db, sizeof(db)));
             assert (b);
@@ -1819,6 +2080,21 @@ public:
     IbaseIGC*  GetPickedObject (void)
     {
         return m_pchsCurrent->m_pbaseRecipient;
+    }
+
+    bool HasOrderNoWay(IclusterIGC* pcluster)
+    {
+        if (!HasFoundNothing(pcluster))
+            return false;
+
+        const ChatSubject* pchs = (m_csComposeState == c_csNotComposing) ? &m_chsCommand : m_pchsCurrent;
+        for (ShipLinkIGC* psl = pchs->m_shipsSubject.first(); psl != NULL; psl = psl->next())
+        {
+            IshipIGC* pship = psl->data();
+            if (pship->GetMission() && pship->GetSide() == trekClient.GetSide() && !HasNoWay(pcluster, pship))
+                return false;
+        }
+        return true;
     }
 
     /* NYI ... twizzle implementation once exact usage is defined
@@ -1911,16 +2187,50 @@ public:
         return pmodelMin;
     }
 
-    void    PickObject(IclusterIGC* pcluster, const Point& pointPick, int button)
+    bool GetPointedSpot(Vector& position) override
     {
-        ImodelIGC*  pmodelMin = ResolvePick(pcluster, pointPick, button);
+        IclusterIGC*    pcluster = GetWindow()->GetSceneCluster();
+        if (!m_bMouseIn || IsSpaceCovered() || !pcluster)
+            return false;
+
+        if (ImodelIGC* pmodel = ResolvePick(pcluster, m_pointMouseStop, -1))
+        {
+            position = pmodel->GetPosition();
+            return true;
+        }
+
+        const Rect      rectImage = GetWindow()->GetViewport()->GetViewRect()->GetValue();
+        Camera*         pcamera = GetWindow()->GetCamera();
+        const Vector    direction = pcamera->TransformImageToDirection((m_pointMouseStop - rectImage.Center()) / (0.5f * rectImage.XSize()));
+        const Vector    positionCamera = pcamera->GetPosition();
+        float           t;
+        if (!FindGridSpot(positionCamera.z, direction.z, t))
+            return false;
+        position = positionCamera + t * direction;
+        return true;
+    }
+
+    bool OverSmallMap(const Point& point)
+    {
+        if (!c_bViewClick || !GetWindow()->IsMapInWindow())
+            return false;
+        LookPanelInfo info;
+        GetWindow()->GetLookPanelInfo(info);
+        const float y = info.layout.large.bottom - 1.0f - point.Y();
+        return GetViewHit(info.view, info.layout, point.X(), y, true, true) == ViewHit::Block;
+    }
+
+    void    PickObject(IclusterIGC* pcluster, const Point& pointPick, int button, ImodelIGC* sectorModel = nullptr, const Vector* grid = nullptr)
+    {
+        const bool resolved = sectorModel || grid;
+        ImodelIGC*  pmodelMin = resolved ? sectorModel : ResolvePick(pcluster, pointPick, button);
 		
 		//AEM - We don't want to go to an object the mouse cursor happens to be over if we are picking
 		//      a coordinate above or below the grid (6/10/07)
 		bool goToObject = true;
 		//		Check to see if the mouse moved, allowing some room for error when you are moving the mouse around fast to select a object target 
-		if ( ( ( m_pointMouseStart.X() - m_pointMouseStop.X() ) * ( m_pointMouseStart.X() - m_pointMouseStop.X() ) )+
-			( ( m_pointMouseStart.Y() - m_pointMouseStop.Y() ) * ( m_pointMouseStart.Y() - m_pointMouseStop.Y() ) ) > 100 ) //Imago Reduced 6/10 #33
+		if (!resolved && ( ( ( m_pointMouseStart.X() - m_pointMouseStop.X() ) * ( m_pointMouseStart.X() - m_pointMouseStop.X() ) )+
+			( ( m_pointMouseStart.Y() - m_pointMouseStop.Y() ) * ( m_pointMouseStart.Y() - m_pointMouseStop.Y() ) ) > 100 )) //Imago Reduced 6/10 #33
 			goToObject = false;
 
         if (pmodelMin && goToObject) //was if (pmodelMin)
@@ -1938,12 +2248,19 @@ public:
             SetChatObject(pmodelMin);
             SendChat();
         }
-        else if (m_bRecipientVisible)
+        else if (grid || m_bRecipientVisible)
         {
             if ((m_csComposeState != c_csComposeCommand) ||
                 (m_cidVerb == c_cidGoto) ||
                 ((m_cidVerb == c_cidBuild) && m_pchsCurrent->ContainsLayer()))
             {
+                // F3 can show a sector that no ship of ours finds yet
+                if (HasOrderNoWay(pcluster))
+                {
+                    TellNoWay(pcluster);
+                    return;
+                }
+
                 //Pick an arbitrary point in space
                 if (m_csComposeState != c_csComposeCommand)
                 {
@@ -1956,11 +2273,13 @@ public:
                 }
                                                                 
                 DataBuoyIGC db;
-                UpdatePick3D();
+                if (!grid)
+                    UpdatePick3D();
 
-                db.position = m_positionStop;
-                db.clusterID = trekClient.GetCluster()->GetObjectID();
+                db.position = grid ? *grid : m_positionStop;
+                db.clusterID = pcluster->GetObjectID();
                 db.type = c_buoyWaypoint;
+                db.buoyID = trekClient.m_pCoreIGC->GenerateProvisionalBuoyID();  //The server stamps the real one
 
                 IbuoyIGC*   b = (IbuoyIGC*)(trekClient.m_pCoreIGC->CreateObject(trekClient.m_now, OT_buoy, &db, sizeof(db)));
                 assert (b);
@@ -1977,14 +2296,263 @@ public:
         }
     }                
 
+    bool HasMapRecipient()
+    {
+        const ChatSubject* pchs = (m_csComposeState == c_csNotComposing) ? &m_chsCommand : m_pchsCurrent;
+        const bool bSelected = pchs->m_ctRecipient == CHAT_INDIVIDUAL || pchs->m_ctRecipient == CHAT_GROUP;
+        for (ShipLinkIGC* psl = pchs->m_shipsSubject.first(); psl != NULL; psl = psl->next())
+        {
+            IshipIGC* pship = psl->data();
+            const bool bLive = pship->GetMission() != NULL;
+            if (IsMapRecipient(bSelected, bLive, pship->GetSide() == trekClient.GetSide(), pship == trekClient.GetShip(),
+                               bLive && pship->LegalCommand(c_cidGoto)))
+                return true;
+        }
+        return false;
+    }
+
+    bool CheckMapPress(IclusterIGC* pcluster)
+    {
+        if (m_mapPress.canceled)
+            return false;
+        if (!pcluster || pcluster->GetObjectID() != m_sectorStart ||
+            (m_mapPress.drag != MapDrag::Height && !GetWindow()->IsPullReady()))
+        {
+            m_mapPress.canceled = true;
+            GetWindow()->EndPull();
+            return false;
+        }
+        return true;
+    }
+
+    void MoveMapPress(IclusterIGC* pcluster, const Point& point)
+    {
+        m_pointMouseStop = point;
+        if (!CheckMapPress(pcluster))
+            return;
+
+        const Point moved = point - m_pointMouseStart;
+        const MapDrag last = m_mapPress.drag;
+        m_mapPress.drag = GetMapDrag(last, m_mapPress.selected, Time::Now() - m_mapPress.start,
+                                     moved.X(), moved.Y(), c_pullStart, (GetKeyState(VK_CONTROL) & 0x8000) != 0);
+        if (m_mapPress.drag == MapDrag::Height && last != MapDrag::Height)
+            GetWindow()->EndPull();
+        else if (m_mapPress.drag == MapDrag::Slide || m_mapPress.drag == MapDrag::Turn)
+            GetWindow()->Pull(point);
+    }
+
+    bool InsideSector(const ViewArea& area, const Point& point)
+    {
+        const float y = GetWindow()->GetRenderRectValue()->GetValue().YSize() - 1.0f - point.Y();
+        return point.X() >= area.left && point.X() < area.right && y >= area.top && y < area.bottom;
+    }
+
+    ImodelIGC* SectorHit(const LookPanelInfo& info, const Point& point)
+    {
+        ImodelIGC* hit = nullptr;
+        float best = FLT_MAX;
+        for (ModelLinkIGC* link = info.sector->GetPickableModels()->first(); link; link = link->next()) {
+            Point center;
+            float radius;
+            if (!info.live->SectorMark(link->data(), center, radius))
+                continue;
+            const Point delta = center - point;
+            if (NearSectorMark(delta.X(), delta.Y(), radius, best, true, true)) {
+                hit = link->data();
+                best = delta.X() * delta.X() + delta.Y() * delta.Y();
+            }
+        }
+        return hit;
+    }
+
+    void CancelSectorClick()
+    {
+        LookPanelInfo info;
+        GetWindow()->GetLookPanelInfo(info);
+        if (info.tap)
+            info.tap({});
+        m_sectorPull.down.part = SectorPart::Other;
+    }
+
+    void CheckTakeMove(const Point& point)
+    {
+        const SectorTap& down = m_sectorPull.down;
+        const float dx = point.X() - down.x, dy = point.Y() - down.y;
+        if (down.part == SectorPart::Space && dx * dx + dy * dy >= c_pullStart * c_pullStart)
+            CancelSectorClick();
+    }
+
+    void FinishSectorClick(int button, const Point& point, const LookPanelInfo& info, const SectorPull& press)
+    {
+        Camera* camera = c_bSmallPick && info.sector && info.live && !IsTakingKeystrokes() && trekClient.GetShip()
+            ? info.live->SectorCamera(info.sector) : nullptr;
+        if (!camera) {
+            if (info.tap)
+                info.tap({});
+            return;
+        }
+
+        ImodelIGC* model = SectorHit(info, point);
+        if (button == 0 && info.tap)
+            info.tap(!model && press.tapId == info.tapId ? press.down : SectorTap{});
+        // A left click on your own ship takes back who gets the orders, as in F3. A right click gives it none
+        if (press.take || (button == 1 && model && model == trekClient.GetShip()->GetSourceShip()))
+            return;
+
+        bool legal = false, grid = false;
+        Vector position;
+        if (button == 1) {
+            ChatSubject* pchs = m_csComposeState == c_csNotComposing ? &m_chsCommand : m_pchsCurrent;
+            for (ShipLinkIGC* link = pchs->m_shipsSubject.first(); link; link = link->next()) {
+                if (link->data()->GetMission()) {
+                    legal = model ? pchs->LegalCommand(c_cidDefault, model) : pchs->LegalCommand(c_cidGoto);
+                    break;
+                }
+            }
+            if (!model && legal) {
+                const ViewArea& area = info.layout.second;
+                const float height = GetWindow()->GetRenderRectValue()->GetValue().YSize();
+                const Rect rect(area.left, height - area.bottom, area.right, height - area.top);
+                const Vector direction = camera->TransformImageToDirection((point - rect.Center()) / (0.5f * rect.XSize()));
+                const Vector origin = camera->GetPosition();
+                float t;
+                grid = FindGridSpot(origin.z, direction.z, t);
+                if (grid)
+                    position = origin + t * direction;
+            }
+        }
+
+        const bool ship = model && model->GetObjectType() == OT_ship;
+        const bool rock = model && model->GetObjectType() == OT_asteroid;
+        switch (SectorChoice(button, model != nullptr, ship, ship && model->GetSide() == trekClient.GetSide(), rock, legal, grid)) {
+            case SectorAction::Recipient:
+                PickShip((IshipIGC*)model);
+                break;
+            case SectorAction::Target:
+                GetWindow()->SetTarget(model, c_cidDefault);
+                break;
+            case SectorAction::Order:
+                PickObject(info.sector, point, button, model);
+                break;
+            case SectorAction::Waypoint:
+                PickObject(info.sector, point, button, nullptr, &position);
+                break;
+            case SectorAction::None:
+                break;
+        }
+    }
+
     MouseResult Button(IInputProvider* pprovider, const Point& point, int button, bool bCaptured, bool bInside, bool bDown)
-    {     
+    {
+        const bool ship = c_bSmallMove && GetWindow()->IsMapInWindow();
+        const bool pulling = m_sectorPull.button >= 0;
+        if (c_bSectorTaps && (ship || pulling) && bDown && button != 0)
+            CancelSectorClick();
+        if (pulling && button <= 1) {
+            if (bDown || button != m_sectorPull.button)
+                return MouseResultHit();
+
+            if (m_sectorPull.take)
+                CheckTakeMove(point);
+            else
+                GetWindow()->Pull(point);
+            LookPanelInfo info;
+            GetWindow()->GetLookPanelInfo(info);
+            const bool same = (m_sectorPull.take || GetWindow()->IsPullReady()) && info.sectorPointer && info.sectorOwns && !info.sectorTurning
+                && info.sector->GetObjectID() == m_sectorPull.sector && info.layout.second == m_sectorPull.picture;
+            const bool dragged = !m_sectorPull.take && GetWindow()->EndPull();
+            const bool click = SectorClick(m_sectorPull.button, button, dragged, same, InsideSector(info.layout.second, point));
+            const SectorPull press = m_sectorPull;
+            m_sectorPull = SectorPull();
+            if (click)
+                FinishSectorClick(button, point, info, press);
+            else if (info.tap)
+                info.tap({});
+            return MouseResultRelease();
+        }
+
+        // The ship can take the mouse while the right button is down, and then its release never comes here
+        // A new press of it, the left button and the wheel all show that it is over
+        if (c_bViewClick && bDown && (button == 1 || !SectorButtonHeld(1)))
+            m_maskMouseState &= ~c_maskMouseRightDown;
+
+        bool canTurn = true;
+        if (ship && bDown && (button <= 2 || button == 8 || button == 9)) {
+            LookPanelInfo info;
+            GetWindow()->GetLookPanelInfo(info);
+            const float y = GetWindow()->GetRenderRectValue()->GetValue().YSize() - 1.0f - point.Y();
+            const bool busy = bCaptured || m_maskMouseState || info.sectorTurning || pulling || GetWindow()->IsPullReady();
+            const SectorPress press = SectorDown(info.view, info.layout.second, point.X(), y, button,
+                info.sectorPointer, info.sectorOwns, busy);
+            if (button == 0 && info.tap && (press == SectorPress::Pass || press == SectorPress::Block))
+                info.tap({});
+            switch (press) {
+                case SectorPress::Block:
+                    return MouseResultHit();
+                case SectorPress::Take:
+                case SectorPress::Slide:
+                case SectorPress::Turn: {
+                    SectorPull hold;
+                    hold.button = button;
+                    hold.sector = info.sector->GetObjectID();
+                    hold.picture = info.layout.second;
+                    if (button == 0 && info.tap) {
+                        hold.down = { SectorPart::Space, hold.sector, point.X(), point.Y(), Time::Now().clock() };
+                        if (SectorHit(info, point)) {
+                            hold.down = {};
+                            info.tap({});
+                        }
+                        hold.tapId = info.tapId;
+                    }
+                    if (press == SectorPress::Take) {
+                        const bool taken = GetWindow()->OnSecondPictureClick(point);
+                        if (!taken || hold.down.part != SectorPart::Space)
+                            return MouseResultHit();
+                        GetWindow()->GetLookPanelInfo(info);
+                        if (!info.tap || !info.sectorOwns || info.sector->GetObjectID() != hold.sector)
+                            return MouseResultHit();
+                        hold.take = true;
+                        hold.tapId = info.tapId;
+                    } else {
+                        info.beginPull(button, point);
+                        if (!GetWindow()->IsPullReady()) {
+                            if (info.tap)
+                                info.tap({});
+                            return MouseResultHit();
+                        }
+                    }
+                    m_sectorPull = hold;
+                    return MouseResultCapture();
+                }
+                case SectorPress::Pass:
+                    if ((button == 8 || button == 9) && GetWindow()->IsMouseOnMap())
+                        return MouseResultHit();
+                    if (button <= 1 && GetWindow()->IsCursorWanted()
+                        && (InsideSector(info.layout.frame, point) || InsideSector(info.layout.second, point)))
+                        return MouseResultHit();
+                    if (button == 2 && GetWindow()->IsCursorWanted())
+                        canTurn = info.sectorPointer && !busy && InsideSector(info.layout.second, point);
+                    break;
+                case SectorPress::Zoom:
+                    break;  // use the wheel binding below
+            }
+        }
+        if (pulling && bDown)
+            return MouseResultHit();
+        if (ship && !bDown && button <= 1 && !(m_maskMouseState & (c_maskMouseLeftDown << button))) {
+            if (bCaptured && !m_maskMouseState)
+                return MouseResultRelease();    // CheckMapRelease saw it first
+            return MouseResultHit();
+        }
+
         //Imago 8/15/09
         if (button > 1) {
             TRef<TrekInput> pinput = GetWindow()->GetInput();
             TRef<Boolean> pboolDown = new Boolean(bDown);
             switch(button) {
                 case 2:
+                    if (canTurn && GetWindow()->OnCommandTurnButton(bDown))
+                        break;
                     pinput->SetMouseTrekKey(pinput->OnWheelClick(),pboolDown);
                     break;
                 case 3:
@@ -2004,21 +2572,21 @@ public:
                     break;
                 case 8:
                     if (bDown) {
-                        if (GetWindow()->CommandCamera(GetWindow()->GetCameraMode()) || !GetWindow()->NoCameraControl(GetWindow()->GetCameraMode()))
+                        if (GetWindow()->CommandCamera(GetWindow()->GetCameraMode()) || !GetWindow()->NoCameraControl(GetWindow()->GetCameraMode()) || GetWindow()->IsMouseOnMap())
                             pinput->GetInputSite()->OnTrekKey((pinput->OnWheelDown() == TK_ZoomIn) ? TK_ZoomIn : TK_ZoomOut);
-                        else if (GetWindow()->GetCameraMode() == TrekWindow::cmCockpit && trekClient.GetShip()->GetTurretID() != NA)
+                        else if (TrekWindow::InternalCamera(GetWindow()->GetCameraMode()) && trekClient.GetShip()->GetTurretID() != NA)
                             pinput->GetInputSite()->OnTrekKey((pinput->OnWheelDown() == TK_ThrottleDown) ? TK_ThrottleDown : TK_ThrottleUp);
-                        else
+                        else if (Training::RecordKeyPress(pinput->OnWheelDown()))
                             pinput->GetInputSite()->OnTrekKey(pinput->OnWheelDown());
                     }
                     break;
                 case 9:
                     if (bDown) {
-                        if (GetWindow()->CommandCamera(GetWindow()->GetCameraMode()) || !GetWindow()->NoCameraControl(GetWindow()->GetCameraMode()))
+                        if (GetWindow()->CommandCamera(GetWindow()->GetCameraMode()) || !GetWindow()->NoCameraControl(GetWindow()->GetCameraMode()) || GetWindow()->IsMouseOnMap())
                             pinput->GetInputSite()->OnTrekKey((pinput->OnWheelUp() == TK_ZoomOut) ? TK_ZoomOut : TK_ZoomIn);
-                        else if (GetWindow()->GetCameraMode() == TrekWindow::cmCockpit && trekClient.GetShip()->GetTurretID() != NA)
+                        else if (TrekWindow::InternalCamera(GetWindow()->GetCameraMode()) && trekClient.GetShip()->GetTurretID() != NA)
                             pinput->GetInputSite()->OnTrekKey((pinput->OnWheelUp() == TK_ThrottleUp) ? TK_ThrottleUp : TK_ThrottleDown);
-                        else
+                        else if (Training::RecordKeyPress(pinput->OnWheelUp()))
                             pinput->GetInputSite()->OnTrekKey(pinput->OnWheelUp());
                     }
                     break;
@@ -2027,18 +2595,30 @@ public:
                     break;
             }
 
+            if (pulling || (ship && m_maskMouseState))
+                return MouseResultHit();
             return MouseResultRelease();
+        }
+
+        if (button == 0 && bDown) {
+            if (c_bViewClick && (bCaptured || m_maskMouseState) && GetWindow()->IsLooking())
+                return MouseResultHit();
+            if (GetWindow()->OnSecondPictureClick(point) || OverSmallMap(point))
+                return MouseResultHit();
         }
 
         MouseResult rc = MouseResultHit();
 
-        IclusterIGC*    pcluster = trekClient.GetCluster();
-        if (pcluster && (m_csComposeState != c_csComposeShell))
+        // In F3 in flight it can be another sector than ours, and orders work there as well
+        IclusterIGC*    pcluster = GetWindow()->GetSceneCluster();
+        const bool bCanPick = pcluster && m_csComposeState != c_csComposeShell;
+        if (bCanPick || (button == 1 && !bDown && m_mapPress.active))
         {
             if (bDown)
             {
                 rc = MouseResultCapture();
 
+                m_sectorStart = pcluster->GetObjectID();
                 m_pointMouseStart = m_pointMouseStop = point;
                 {
                     Camera* pcamera = GetWindow()->GetCamera();
@@ -2060,24 +2640,54 @@ public:
                 }
 
                 if (button == 1)
+                {
                     m_maskMouseState |= c_maskMouseRightDown;
+                    GetWindow()->OnFreeLookButton(true);
+                    m_mapPress = MapPress();
+                    if (c_bMapRightDrag && GetWindow()->GetViewMode() == TrekWindow::vmCommand)
+                    {
+                        if (GetWindow()->IsPullReady())
+                            GetWindow()->EndPull();     // the last release hasn't reached us
+                        GetWindow()->StartPull(point);
+                        if (GetWindow()->IsPullReady())
+                        {
+                            m_mapPress.active = true;
+                            m_mapPress.start = Time::Now();
+                            m_mapPress.selected = HasMapRecipient();
+                        }
+                    }
+                    else if (GetKeyState(VK_SHIFT) & 0x8000)
+                        GetWindow()->StartPull(point);
+                }
                 else if (button == 0)
                     m_maskMouseState |= c_maskMouseLeftDown;
             }
             else if ((m_maskMouseState & (c_maskMouseLeftDown << button)) != 0)
             {
+                // no order if the screen went on to another sector while the button was down
+                const bool bSameSector = bCanPick && pcluster->GetObjectID() == m_sectorStart;
                 if (button == 1)
                 {
                     m_maskMouseState &= ~c_maskMouseRightDown;
 
-                    PickObject(pcluster, point, 1);
+                    if (m_mapPress.active && bSameSector)
+                        MoveMapPress(pcluster, point);
+                    const bool bPick = !m_mapPress.canceled && (m_mapPress.drag == MapDrag::Wait || m_mapPress.drag == MapDrag::Height);
+                    m_mapPress = MapPress();
+                    const bool bPulled = GetWindow()->EndPull();
+                    if (!GetWindow()->OnFreeLookButton(false) && !bPulled && bSameSector && bPick
+                        && !OverSmallMap(m_pointMouseStart) && !OverSmallMap(point))
+                        PickObject(pcluster, point, 1);
                 }
                 else if (button == 0)
                 {
                     m_maskMouseState &= ~c_maskMouseLeftDown;
 
                     if (m_csComposeState == c_csComposeCommand)
-                        PickObject(pcluster, point, 0);
+                    {
+                        if (bSameSector)
+                            PickObject(pcluster, point, 0);
+                    }
                     else if (LegalRectangle(m_pointMouseStart, m_pointMouseStop))
                     {
                         ShipListIGC     ships;
@@ -2181,25 +2791,47 @@ public:
                         {
                             //m_pchsCurrent->SetRecipient(CHAT_NOSELECTION, NA, NULL);      //NYI why are we doing this?
                             QuitComposing();
+                            ClickWormhole(pcluster, point);
                         }
                     }
                 }
 
-                if (!m_maskMouseState)
-                    rc = MouseResultRelease();
+            }
+            else if (button == 1)
+            {
+                // CheckMapRelease saw it first
+                GetWindow()->EndPull();
+                GetWindow()->OnFreeLookButton(false);
             }
         }
+        if (!bDown && !m_maskMouseState)
+            rc = MouseResultRelease();
 
         return rc;
     }
 
     void MouseMove(IInputProvider* pprovider, const Point& point, bool bCaptured, bool bInside)
     {
-        m_pointMouseStop = point;
+        if (m_sectorPull.button >= 0) {
+            m_pointMouseStop = point;
+            if (m_sectorPull.take)
+                CheckTakeMove(point);
+            else
+                GetWindow()->Pull(point);
+            return;
+        }
+        if (m_mapPress.active)
+            MoveMapPress(GetWindow()->GetSceneCluster(), point);
+        else
+        {
+            m_pointMouseStop = point;
+            GetWindow()->Pull(point);
+        }
     }
 
     void MouseEnter(IInputProvider* pprovider, const Point& point)
     {
+        m_pointMouseStop = point;   // no move comes with it, and the mouse can have been anywhere since the last one
         m_bMouseIn = true;
     }
 
@@ -2209,19 +2841,41 @@ public:
         m_bMouseIn = false;
     }
 
+    void CheckMapRelease()
+    {
+        if (m_sectorPull.button >= 0 && !GetWindow()->IsPullReady() && !SectorButtonHeld(m_sectorPull.button)) {
+            // The release can still be on its way.
+            if (!m_sectorPull.take || Time::Now().clock() - m_sectorPull.down.time > 500u) {
+                if (c_bSectorTaps)
+                    CancelSectorClick();
+                m_sectorPull = SectorPull();
+            }
+        }
+        if (m_mapPress.active && !CheckMapPress(GetWindow()->GetSceneCluster()) &&
+            (::GetAsyncKeyState(::GetSystemMetrics(SM_SWAPBUTTON) ? VK_LBUTTON : VK_RBUTTON) & 0x8000) == 0)
+        {
+            m_mapPress = MapPress();
+            m_maskMouseState &= ~c_maskMouseRightDown;
+        }
+    }
+
     void RenderDropLine(Context* pcontext)
     {
+        CheckMapRelease();
+        if (m_mapPress.active && (m_mapPress.canceled || m_mapPress.drag != MapDrag::Height))
+            return;
+
         if ((((m_csComposeState != c_csComposeCommand) && (m_maskMouseState & c_maskMouseRightDown)) ||
              ((m_csComposeState == c_csComposeCommand) && m_maskMouseState &&
               ((m_cidVerb == c_cidGoto) || ((m_cidVerb == c_cidBuild) && m_pchsCurrent->ContainsLayer())))) &&
-            LegalRectangle(m_pointMouseStart, m_pointMouseStop))
+            LegalRectangle(m_pointMouseStart, m_pointMouseStop) && !GetWindow()->IsFreeLooking() && !GetWindow()->IsPullReady())
         {
             UpdatePick3D();
 
             TVector<VertexL>    vertices;
             TVector<WORD>       indices;
 
-            const Color& color = m_positionStop.Z() > 0.0 ? CommandGeo::s_colorDropLineUp : CommandGeo::s_colorDropLineDown;
+            const Color color = CommandGeo::GetDropLineColor(m_positionStop.Z() > 0.0);
 
             indices.PushEnd(0);
             vertices.PushEnd(VertexL(m_positionStart.X(),
@@ -2244,7 +2898,10 @@ public:
                                      0,
                                      0));
 
+            pcontext->PushState();
+            pcontext->SetLineWidth(CommandGeo::GetDropLineWidth());
             pcontext->DrawLines(vertices, indices);
+            pcontext->PopState();
         }
     }
     bool DrawSelectionBox(void) const
@@ -2253,16 +2910,60 @@ public:
                 LegalRectangle(m_pointMouseStart, m_pointMouseStop);
     }
 
+    // The screens in base lie over space, except the live base. The mouse can have been over it when one of them opened.
+    static bool IsSpaceCovered()
+    {
+        const TrekWindow::ViewMode vm = GetWindow()->GetViewMode();
+        return (vm == TrekWindow::vmHangar || vm == TrekWindow::vmLoadout) && !GetWindow()->IsShowingLiveBase();
+    }
+
     void Render(Context* pcontext)
     {
-        if (m_bMouseIn)
+        CheckMapRelease();
+        if (c_bSmallPick && c_bSmallMove && m_bMouseIn && OverSmallMap(m_pointMouseStop)) {
+            if (m_sectorPull.button < 0)
+                GetWindow()->SetCursor(AWF_CURSOR_DEFAULT);
+            return;
+        }
+        const TrekWindow::ViewMode vm = GetWindow()->GetViewMode();
+        const bool flying = (vm == TrekWindow::vmCombat && !GetWindow()->IsLooking()) || vm == TrekWindow::vmOverride;
+        const bool cursor = EngineWindow::IsCursorShown();
+        const bool bNamed = DrawPointName(pcontext, m_pointMouseStop,
+            PointerNames(m_bMouseIn && !DrawSelectionBox(), flying, cursor), IsSpaceCovered() || (flying && !cursor));
+        if (m_bMouseIn && !IsSpaceCovered())
         {
-            IclusterIGC*    pcluster = trekClient.GetCluster();
+            IclusterIGC*    pcluster = GetWindow()->GetSceneCluster();
             if (pcluster)
             {
+                if (m_mapPress.active && !m_mapPress.canceled && ShowMapRing(m_mapPress.drag, Time::Now() - m_mapPress.start))
+                {
+                    const Rect screen = GetWindow()->GetScreenRectValue()->GetValue();
+                    const float scale = GetAimScale(screen.XSize(), screen.YSize()) / GetAimScale(1920.0f, 1080.0f);
+                    const float radius = c_mapRingRadius * scale;
+                    const float width = c_mapRingWidth * scale;
+                    const float sweep = GetMapRing(m_mapPress.drag, Time::Now() - m_mapPress.start);
+                    AimShape ring;
+                    ring.AddArc(radius, 90.0f, -360.0f, width, MakeShapeColor(0x50351b));
+                    if (sweep > 0.0f)
+                        ring.AddArc(radius, 90.0f, -sweep, width, MakeShapeColor(0xffcf43));
+                    DrawShape(pcontext, ring, m_pointMouseStop);
+                }
+
                 if (DrawSelectionBox())
                 {
-                    pcontext->DrawRectangle(Rect(m_pointMouseStart, m_pointMouseStop), Color::White());
+                    if (GetWindow()->IsModernHUD())
+                    {
+                        const ShapeColor accent = GetAccentShapeColor();
+                        const Rect box(std::min(m_pointMouseStart.X(), m_pointMouseStop.X()), std::min(m_pointMouseStart.Y(), m_pointMouseStop.Y()),
+                                       std::max(m_pointMouseStart.X(), m_pointMouseStop.X()), std::max(m_pointMouseStart.Y(), m_pointMouseStop.Y()));
+                        pcontext->PushState();
+                        pcontext->SetBlendMode(BlendModeSourceAlpha);
+                        pcontext->FillRect(box, Color(accent.red, accent.green, accent.blue, 0.12f));
+                        pcontext->DrawRectangle(box, Color(accent.red, accent.green, accent.blue, 1.0f));
+                        pcontext->PopState();
+                    }
+                    else
+                        pcontext->DrawRectangle(Rect(m_pointMouseStart, m_pointMouseStop), Color::White());
                 }
 
                 //Is the mouse over a legitimate target
@@ -2306,15 +3007,31 @@ public:
                                 pszCursor = AWF_CURSOR_DEFAULT;
                         }
 
-                        // show object name
-                        TRef<IEngineFont> pfont = TrekResources::SmallFont();
-                        float   w = (float)(pfont->GetTextExtent(GetModelName(pmodelPick)).X());
-                        Point   offset = Point(-w / 2, -8 - pfont->GetHeight());
-                        pcontext->DrawString(pfont, (psidePick ? psidePick->GetColor() : Color::White()), m_pointMouseStop + offset, ZString(GetModelName(pmodelPick)));
+                        if (!bNamed)
+                        {
+                            // show object name
+                            const Rect rect = GetWindow()->GetViewport()->GetViewRect()->GetValue();
+                            TRef<IEngineFont> pfont = TrekResources::SmallFont();
+                            if (GetWindow()->IsModernHUD())
+                            {
+                                // as large as the names by the marks
+                                pfont = CreateEngineFont("Bahnschrift", GetMarkerNameHeight(rect.XSize(), rect.YSize()), 0, false, false, false);
+                            }
+                            float   w = (float)(pfont->GetTextExtent(GetModelName(pmodelPick)).X());
+                            const float h = (float)pfont->GetHeight();
+                            // This is drawn after the panels, so it keeps off them, as the names by the marks do
+                            float   yTop;
+                            if (PlacePointedName(m_pointMouseStop.X(), rect.YMax() - m_pointMouseStop.Y(), w, h, PanelAreas::GetLast(), floorf(h / 4), yTop))
+                            {
+                                pcontext->DrawString(pfont, (psidePick ? GetTeamColor(psidePick) : Color::White()),
+                                    Point(m_pointMouseStop.X() - w / 2, rect.YMax() - yTop - h), ZString(GetModelName(pmodelPick)));
+                            }
+                        }
                     }
                 }
 
-                GetWindow()->SetCursor(pszCursor);
+                if (m_sectorPull.button < 0)
+                    GetWindow()->SetCursor(c_bSmallMove && OverSmallMap(m_pointMouseStop) ? AWF_CURSOR_DEFAULT : pszCursor);
             }
         }
     }
@@ -2525,7 +3242,7 @@ public:
             if (scoreBest > 0)
             {
                 //Third ... try anything in the cluster
-                IclusterIGC*    pcluster = trekClient.GetCluster();
+                IclusterIGC*    pcluster = GetWindow()->GetSceneCluster();
                 if (pcluster)
                 {
                     for (ModelLinkIGC*   pml = pcluster->GetPickableModels()->first();
@@ -2587,6 +3304,7 @@ public:
                             db.position = Vector(0, 0, 0);
                             db.clusterID = pcluster->GetObjectID();
                             db.type = c_buoyCluster;
+                            db.buoyID = trekClient.m_pCoreIGC->GenerateProvisionalBuoyID();  //The server stamps the real one
 
                             pmodelBest = (IbuoyIGC*)(trekClient.m_pCoreIGC->CreateObject(trekClient.m_now, OT_buoy, &db, sizeof(db)));
                             assert (pmodelBest);
@@ -3033,6 +3751,7 @@ protected:
 
     bool                                m_bVisible;     
     bool                                m_bUndetectable;
+    bool                                m_bSlides;
     OverlayMask                         m_omVisible;
     
 protected:
@@ -3056,7 +3775,8 @@ public:
         WrapImage(Image::GetEmpty(), ptime),
         m_bVisible(false),
         m_omVisible(omVisible),
-        m_bUndetectable(bUndetectable)
+        m_bUndetectable(bUndetectable),
+        m_bSlides(!(ptOffScreen == ptOnScreen))
     {
         m_peventSinkOffScreen = IEventSink::CreateDelegate(this);
 
@@ -3084,6 +3804,12 @@ public:
     void SetOverlayFlags(OverlayMask om)
     {
         Show( (om & m_omVisible) != 0);
+
+        // What doesn't slide away stays for as long as that would take. The new screens at base, which have none of these flags,
+        // can't wait for that, because it would be on top of something else.
+        const OverlayMask omOldScreens = ofInHangar | ofInFlightCommand | ofInStationCommand | ofInFlight | ofInLoadout | ofGloatCam;
+        if (!m_bVisible && !m_bSlides && !(om & omOldScreens))
+            SetImage(Image::GetEmpty());
     }
 
     void Show(bool bVisible)
@@ -3187,6 +3913,85 @@ void ConsolePickImage::MouseLeave(IInputProvider* pprovider)
     m_pconsoleData->MouseLeave(pprovider);
 }
 
+static ConsoleDataImpl* TypingConsole()
+{
+    if (GetWindow()->GetViewMode() != TrekWindow::vmCombat)
+        return NULL;
+    ConsoleImage* pconsole = GetWindow()->GetConsoleImage();
+    return pconsole ? static_cast<ConsoleDataImpl*>(pconsole->GetConsoleData()) : NULL;
+}
+
+int ReadTypingButton()
+{
+    ConsoleDataImpl* pdata = TypingConsole();
+    return pdata ? pdata->TypingButton() : -1;
+}
+
+void PressTypingButton(int button)
+{
+    if (ConsoleDataImpl* pdata = TypingConsole())
+        pdata->ChooseTypingButton(button);
+}
+
+// The same for the live base. The console can get other data while it is there, for the style of the flying screen, so it asks for it.
+class SpacePickImage : public Image
+{
+private:
+    bool m_bMapOnly;
+
+    static ConsoleDataImpl* GetData()
+    {
+        ConsoleImage* pconsole = GetWindow()->GetConsoleImage();
+        return pconsole ? static_cast<ConsoleDataImpl*>(pconsole->GetConsoleData()) : NULL;
+    }
+
+public:
+    explicit SpacePickImage(bool mapOnly = false) : m_bMapOnly(mapOnly) {}
+
+    MouseResult HitTest(IInputProvider* pprovider, const Point& point, bool bCaptured) override
+    {
+        if (m_bMapOnly && !bCaptured) {
+            LookPanelInfo info;
+            GetWindow()->GetLookPanelInfo(info);
+            const float height = GetWindow()->GetRenderRectValue()->GetValue().YSize();
+            if (!info.bSectorLarge || !LiveShipPress(info.layout.second, point.X(), height - 1.0f - point.Y(),
+                info.live && info.live->IsRaised(), GetWindow()->IsCursorWanted()))
+                return MouseResult();
+        }
+        return GetData() ? MouseResultHit() : MouseResult();
+    }
+
+    MouseResult Button(IInputProvider* pprovider, const Point& point, int button, bool bCaptured, bool bInside, bool bDown) override
+    {
+        return GetData() ? GetData()->Button(pprovider, point, button, bCaptured, bInside, bDown) : MouseResultRelease();
+    }
+
+    void MouseMove(IInputProvider* pprovider, const Point& point, bool bCaptured, bool bInside) override
+    {
+        if (GetData())
+            GetData()->MouseMove(pprovider, point, bCaptured, bInside);
+    }
+
+    void MouseEnter(IInputProvider* pprovider, const Point& point) override
+    {
+        if (GetData()) {
+            GetData()->MouseEnter(pprovider, point);
+            GetData()->MouseMove(pprovider, point, false, true); // else it goes on with where the mouse was in space before
+        }
+    }
+
+    void MouseLeave(IInputProvider* pprovider) override
+    {
+        if (GetData())
+            GetData()->MouseLeave(pprovider);
+    }
+};
+
+TRef<Image> CreateSectorPick()
+{
+    return new SpacePickImage(true);
+}
+
 //////////////////////////////////////////////////////////////////////////////
 //
 // ConsoleImage
@@ -3206,13 +4011,18 @@ private:
     TRef<ComboPane>              m_pcomboCluster;
     TRef<ButtonPane>             m_pbuttonBack;
     TRef<ConsolePickImage>              m_pickimage;
+    TRef<StringValue>                   m_pstrHud;
+    TRef<StringValue>                   m_pstrHudVersion;
+    TRef<Number>                        m_pnumberShowLastOrders;
+    TRef<FlyingPanels>                  m_pflyingPanels;
 
     char                         m_szFileName[c_cbFileName];
     
 
 public:
-    ConsoleImageImpl(Engine* pengine, Viewport* pviewport) :
-        ConsoleImage(pengine, pviewport)
+    ConsoleImageImpl(Engine* pengine, Viewport* pviewport, UiEngine& uiEngine) :
+        ConsoleImage(pengine, pviewport),
+        m_pflyingPanels(FlyingPanels::Create(uiEngine))
     {
         m_szFileName[0] = '\0';
         SetDisplayMDL("dialog");
@@ -3226,6 +4036,17 @@ public:
     void StartChat()
     {
         m_pconsoleData->StartChat();
+    }
+    bool PageFlyingChat(bool bUp)
+    {
+        return m_pflyingPanels->PageChat(bUp);
+    }
+    bool HasOpenList() { return m_pflyingPanels->HasOpenList(); }
+    void CloseList() { m_pflyingPanels->CloseList(); }
+
+    bool GetPointerPlace(const char* szPart, PointerPlace& place)
+    {
+        return m_pflyingPanels->GetPointerPlace(szPart, place);
     }
     void StartQuickChat(ChatTarget  ctRecipient,
                         ObjectID    oidRecipient,
@@ -3265,14 +4086,23 @@ public:
     void Update(Time now)
     {
         m_pconsoleData->Update(now);
+
+        FlyingValues values = m_pconsoleData->GetFlyingValues();
+        m_pnumberShowLastOrders->Update();
+        values.bShowLastOrders = m_pnumberShowLastOrders->GetValue() == 1.0f;
+        if (GetWindow()->IsModernHUD())
+            values.strVersion = GetHudText();
+        m_pflyingPanels->Update(now, GetOverlayFlags(), values);
     }
 
     void SetOverlayFlags(OverlayMask om)
     {
         if (GetOverlayFlags() != om)
-        {
             trekClient.PlaySoundEffect(paneSlideSound);
 
+        // Also when they stay the same: the new hangar can open with none of them, and this would keep every click from it
+        if (m_pickimage)
+        {
             switch (GetWindow()->GetViewMode())
             {
             case TrekWindow::vmHangar:
@@ -3290,6 +4120,7 @@ public:
         for (short i = 0; i < m_vpdisplayImages.GetCount(); i++)
             m_vpdisplayImages[i]->SetOverlayFlags(om);
         m_pconsoleData->SetOverlayFlags(om);
+        m_pflyingPanels->SetOverlayFlags(om);
     }
 
     OverlayMask GetOverlayFlags(void) const
@@ -3302,9 +4133,24 @@ public:
         m_pconsoleData->OnSwitchViewMode();
     }
 
+    ZString GetHudText() override
+    {
+        m_pstrHud->Update();
+        m_pstrHudVersion->Update();
+        return m_pstrHud->GetValue() + "   " + m_pstrHudVersion->GetValue();
+    }
+
     ConsoleData* GetConsoleData()
     {
         return m_pconsoleData;
+    }
+
+    TRef<Image> CreateSpacePick() override
+    {
+        // the mouse isn't over it before it says so
+        if (m_pconsoleData)
+            m_pconsoleData->MouseLeave(NULL);
+        return new SpacePickImage();
     }
 
 
@@ -3384,6 +4230,10 @@ public:
         m_pconsoleData->AddEventTarget(m_pconsoleData->OnBackButton, m_pbuttonBack->GetEventSource());
 #endif
         
+        m_pstrHud        = StringValue::Cast((Value*)pnsDisplays->FindMember("cortHudString"));
+        m_pstrHudVersion = StringValue::Cast((Value*)pnsDisplays->FindMember("cortUIVersionString"));
+        m_pnumberShowLastOrders = Number::Cast((Value*)pnsDisplays->FindMember("ShowLastOrders"));
+
         //
         // Add all of the loaded displays
         //
@@ -3428,6 +4278,12 @@ public:
 
         SetOverlayFlags(om);
 
+        // The scripts of the Modern style. They need the whole window, so they aren't in a display that slides
+        m_pgroupDisplays->AddImage(m_pflyingPanels->GetTopImage());     // over them, and it gets the mouse first
+        m_pgroupDisplays->AddImage(m_pflyingPanels->GetImage());
+        m_pgroupDisplays->AddImage(m_pflyingPanels->GetMouseImage());
+        m_pgroupDisplays->AddImageToTop(m_pflyingPanels->GetFrontImage());     // instead of the first of these, over the displays
+
         //Needs to go last so that it only captures mouse clicks missed by anything else
         m_pickimage = new ConsolePickImage(this->GetViewport(), m_pconsoleData);
         m_pgroupDisplays->AddImage(m_pickimage);
@@ -3463,14 +4319,26 @@ private:
               OverlayMask omVisible,
               bool        bUndetectable
     ) {
+        // Over the new hangar, the points are in the units of its design. The image is moved from its corner by what that
+        // comes to in this window, in whole pixels so that the letters don't blur.
+        const bool bNewBase = omVisible == ofMapInNewBase;
+        TRef<Image> pimagePlaced = pimage;
+        if (bNewBase) {
+            TRef<PointValue> ppoint = new TransformedValue<Point, Rect>([ptOnScreen](Rect rect) {
+                const float scale = GetNewBaseScale(rect);
+                return Point(floor(ptOnScreen.X() * scale + 0.5f), floor(ptOnScreen.Y() * scale + 0.5f));
+            }, GetWindow()->GetScreenRectValue());
+            pimagePlaced = new TransformImage(pimage, new TranslateTransform2(ppoint));
+        }
+
         TRef<DisplayImage> pdisplayImage =
             new DisplayImage(
                 GetWindow()->GetTime(),
                 GetWindow()->GetScreenRectValue(),
-                pimage,
+                pimagePlaced,
                 side,
-                ptOffScreen,
-                ptOnScreen,
+                bNewBase ? Point(0, 0) : ptOffScreen,
+                bNewBase ? Point(0, 0) : ptOnScreen,
                 dtimeSlide,
                 omVisible,
                 bUndetectable
@@ -3482,9 +4350,21 @@ private:
     }
 };
 
-TRef<ConsoleImage> ConsoleImage::Create(Engine* pengine, Viewport* pviewport)
+ZString GetOrderText(Command cmd)
 {
-    return new ConsoleImageImpl(pengine, pviewport);
+    CommandID cid = trekClient.GetShip()->GetCommandID(cmd);
+    if (cid == c_cidNone)
+        return ZString();
+
+    ZString str(c_cdAllCommands[cid].szVerb);
+    if (ImodelIGC* pmodel = trekClient.GetShip()->GetCommandTarget(cmd))
+        str += ZString(" ") + GetModelName(pmodel);
+    return str;
+}
+
+TRef<ConsoleImage> ConsoleImage::Create(Engine* pengine, Viewport* pviewport, UiEngine& uiEngine)
+{
+    return new ConsoleImageImpl(pengine, pviewport, uiEngine);
 }
 
 void AddChildren(Pane* ppaneParent, ObjectStack& stack)

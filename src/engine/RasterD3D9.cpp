@@ -1,6 +1,85 @@
 #include "enginep.h"
 
+#include "BackendDX9.h"
 #include "D3DDevice9.h"
+
+// What Direct3D needs for a way to mix colors, and for a way to repeat a picture. Also for the DrawBatch
+
+void SetBlendStates(BlendMode blendMode)
+{
+    CD3DDevice9* const pDev = CD3DDevice9::Get();
+    switch (blendMode) {
+ 
+        case BlendModeSource:
+            pDev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+            pDev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            pDev->SetRenderState(D3DRS_ALPHABLENDENABLE, true);
+            pDev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCCOLOR);
+            pDev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCCOLOR);
+            break;
+
+        case BlendModeAdd:
+            pDev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+            pDev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            pDev->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+            pDev->SetRenderState(D3DRS_ALPHABLENDENABLE, true);
+            pDev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            pDev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            break;
+
+        case BlendModeSourceAlpha:
+            pDev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+            pDev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            pDev->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+            pDev->SetRenderState(D3DRS_ALPHABLENDENABLE, true);
+            pDev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            pDev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            break;
+
+        case BlendModeSourceAlphaPreMultiplied:
+            pDev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+            pDev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            pDev->SetRenderState(D3DRS_ALPHABLENDENABLE, true);
+            pDev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+            pDev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            break;
+
+        default:
+
+            ZError("Invalid BlendMode");
+    }
+
+    //Rock: We use a trick so that so that transparent pixels do not affect the z buffer: Ignore the pixel if it has a low alpha.
+    //Previously imago only had this enabled for rendering mines. Trying for everything right now and see if we get any problems.
+    pDev->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL);
+    pDev->SetRenderState(D3DRS_ALPHAREF, (DWORD)8);
+    pDev->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE);
+}
+
+void SetWrapStates(WrapMode wrapMode)
+{
+    CD3DDevice9* const pDev = CD3DDevice9::Get();
+    switch (wrapMode) {
+        case WrapModeNone:
+            pDev->SetRenderState(D3DRS_WRAP0, 0);
+            break;
+
+        case WrapModeUCylinder:
+            pDev->SetRenderState(D3DRS_WRAP0, D3DWRAPCOORD_0);
+            break;
+
+        case WrapModeVCylinder:
+            pDev->SetRenderState(D3DRS_WRAP0, D3DWRAPCOORD_1);
+            break;
+
+        case WrapModeTorus:
+            pDev->SetRenderState(D3DRS_WRAP0, D3DWRAPCOORD_0 | D3DWRAPCOORD_1);
+            break;
+
+        default:
+            ZError("Invalid WrapMode");
+    }
+}
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -120,21 +199,6 @@ public:
 
     //////////////////////////////////////////////////////////////////////////////
     //
-    // Change Render target
-    //
-    //////////////////////////////////////////////////////////////////////////////
-
-    /*  , make this work
-    void SetSurface(ISurfaceImpl* psurface)
-    {
-        ZAssert(!m_bRendering);
-        m_psurface = psurface;
-        D3DCall(m_pD3DDevice->SetRenderTarget(m_psurface->GetDDS(), 0));
-    }
-    */
-
-    //////////////////////////////////////////////////////////////////////////////
-    //
     // Scene
     //
     //////////////////////////////////////////////////////////////////////////////
@@ -159,6 +223,14 @@ public:
     //
     //////////////////////////////////////////////////////////////////////////////
 
+    void SetDrawingArea()
+    {
+        const DrawingArea area = {
+            m_Viewport.X, m_Viewport.Y, m_Viewport.Width, m_Viewport.Height, m_Viewport.MinZ, m_Viewport.MaxZ
+        };
+        BackendDX9::Get()->SetDrawingArea(area);
+    }
+
     void UpdateViewport()
     {
         const WinPoint& size = m_psurface->GetSize();
@@ -172,7 +244,7 @@ public:
 		m_Viewport.MinZ		= 0.0f;
 		m_Viewport.MaxZ		= 1.0f;
 
-		CD3DDevice9::Get()->SetViewport( &m_Viewport );
+		SetDrawingArea();
     }
 
     void SetClipRect(const Rect& rectClip)
@@ -185,7 +257,7 @@ public:
         m_Viewport.Height = (int)(m_rectClip.YMax() - m_rectClip.YMin());
         m_Viewport.MinZ = 0.0f;
         m_Viewport.MaxZ = 1.0f;
-        CD3DDevice9::Get()->SetViewport(&m_Viewport);
+        SetDrawingArea();
     }
 
     void ClearZBuffer()
@@ -198,18 +270,13 @@ public:
             + ZString(m_rectClip.YMax()) + ")"
         );
 
-        D3DRect rect(
+        const PixelRect area = {
             (int)m_rectClip.XMin(),
             (int)m_rectClip.YMin(),
             (int)m_rectClip.XMax(),
             (int)m_rectClip.YMax()
-        );
-
-		HRESULT hr = CD3DDevice9::Get()->Clear( 1, &rect, D3DCLEAR_ZBUFFER, 0, 1.0f, 0 );
-        if( hr != D3D_OK ) 
-		{
-            D3DCall(hr);
-        }
+        };
+        BackendDX9::Get()->Clear(ClearDepth, &area, 0, 1.0f);
     }
 
     //////////////////////////////////////////////////////////////////////////////
@@ -282,52 +349,7 @@ public:
     void SetBlendMode(BlendMode blendMode)
     {
         m_blendMode = blendMode;
-        switch (m_blendMode) {
- 
-            case BlendModeSource:
-				CD3DDevice9::Get()->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-				CD3DDevice9::Get()->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-				D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_ALPHABLENDENABLE, true));
-				D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCCOLOR));
-				D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCCOLOR));
-				break;
-
-            case BlendModeAdd:
-                CD3DDevice9::Get()->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-                CD3DDevice9::Get()->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-                CD3DDevice9::Get()->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-                D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_ALPHABLENDENABLE, true));
-                D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA));
-                D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE));
-                break;
-
-			case BlendModeSourceAlpha:
-				CD3DDevice9::Get()->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-				CD3DDevice9::Get()->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-                CD3DDevice9::Get()->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-				D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_ALPHABLENDENABLE, true));
-				D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA));
-				D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA));
-				break;
-
-            case BlendModeSourceAlphaPreMultiplied:
-                CD3DDevice9::Get()->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
-                CD3DDevice9::Get()->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-                D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_ALPHABLENDENABLE, true));
-                D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE));
-                D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA));
-                break;
-
-            default:
-
-                ZError("Invalid BlendMode");
-        }
-
-        //Rock: We use a trick so that so that transparent pixels do not affect the z buffer: Ignore the pixel if it has a low alpha.
-        //Previously imago only had this enabled for rendering mines. Trying for everything right now and see if we get any problems.
-        D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATEREQUAL));
-        D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_ALPHAREF, (DWORD)8));
-        D3DCall(CD3DDevice9::Get()->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE));
+        SetBlendStates(blendMode);
 
         if (m_shadeMode == ShadeModeGlobalColor) {
             CD3DDevice9::Get()->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
@@ -338,26 +360,7 @@ public:
 
     void SetWrapMode(WrapMode wrapMode)
     {
-        switch (wrapMode) {
-            case WrapModeNone:
-				D3DCall(CD3DDevice9::Get()->SetRenderState( D3DRS_WRAP0, 0 ) );
-                break;
-
-            case WrapModeUCylinder:
-				D3DCall(CD3DDevice9::Get()->SetRenderState( D3DRS_WRAP0, D3DWRAPCOORD_0 ) );
-                break;
-
-            case WrapModeVCylinder:
-				D3DCall(CD3DDevice9::Get()->SetRenderState( D3DRS_WRAP0, D3DWRAPCOORD_1 ) );
-                break;
-
-            case WrapModeTorus:
-				D3DCall(CD3DDevice9::Get()->SetRenderState( D3DRS_WRAP0, D3DWRAPCOORD_0 | D3DWRAPCOORD_1 ) );
-                break;
-
-            default:
-                ZError("Invalid WrapMode");
-        }
+        SetWrapStates(wrapMode);
     }
 
     void SetCullMode(CullMode cullMode)

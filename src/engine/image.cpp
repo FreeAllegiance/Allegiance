@@ -17,6 +17,8 @@ public:
     {
     }
 
+    bool CanKeepDrawing() override { return true; }
+
     //
     // Value members
     //
@@ -76,6 +78,59 @@ void Image::Render(Context* pcontext)
 
     if (psurface) {
         pcontext->DrawImage(psurface);
+    }
+}
+
+void Image::RenderPart(Context* pcontext)
+{
+    if (!CanKeepDrawing()) {
+        pcontext->CannotKeep();
+    }
+    Render(pcontext);
+}
+
+void Image::RenderKept(Context* pcontext, bool bLast)
+{
+    // One that changes all the time is never kept, because keeping costs more than drawing: only the second time that it is the same.
+    const bool bSame = IsUnchanged() && !HasChanged();
+    if (!bSame) {
+        m_pkept = NULL;
+    } else if (m_pkept != NULL && pcontext->DrawKept(m_pkept)) {
+        m_cKeepFailures = 0;
+        m_cKeepWait = 0;
+        return;
+    }
+
+    if (!bLast) {
+        pcontext->PushState();
+    }
+
+    if (!CanKeepDrawing()) {
+        pcontext->CannotKeep();
+        Render(pcontext);
+    } else if (!bSame || m_cKeepWait > 0) {
+        if (m_cKeepWait > 0) {
+            --m_cKeepWait;
+        }
+        if (!HasChanged()) {
+            SetUnchanged();
+        }
+        Render(pcontext);
+    } else if (!pcontext->StartKeeping()) {
+        Render(pcontext);       // as a part of one that is being kept, or not in a way that can be
+    } else {
+        Render(pcontext);
+        // Something in it that can't be kept, or a place that is another one each time: try again later, and less and less often
+        if (!pcontext->FinishKeeping(m_pkept) || m_cKeepFailures > 0) {
+            m_cKeepWait = (unsigned char)(1 << m_cKeepFailures);
+        }
+        if (m_cKeepFailures < 6) {
+            ++m_cKeepFailures;  // until it could be drawn again
+        }
+    }
+
+    if (!bLast) {
+        pcontext->PopState();
     }
 }
 
@@ -200,6 +255,8 @@ public:
     {
         pcontext->DrawImage3D(m_psurface, GetColor()->GetValue());
     }
+
+    bool CanKeepDrawing() override { return true; }
 
     ZString GetFunctionName()
     {
@@ -353,6 +410,8 @@ public:
 
         m_bounds.SetRect(Rect(0, (float)(-ysize), fWidth, 0));
     }
+
+    bool CanKeepDrawing() override { return true; }
 
     void Render(Context* pcontext)
     {
@@ -589,10 +648,12 @@ AnimatedImage::AnimatedImage(Number* ptime, Surface* psurfaceSource, int nRows, 
     Image(ptime),
     m_index(0)
 {
-    if (nRows == 0) {
+    const WinPoint& sizeSource = psurfaceSource->GetSize();
+    if (sizeSource.X() <= 0 || sizeSource.Y() <= 0) {
+        nRows = nCols = 1;      // an empty picture (see MakeEmpty in surface.cpp) is its only frame
+    } else if (nRows == 0) {
         nRows = 1;
-        WinPoint size = psurfaceSource->GetSize();
-        nCols = size.X() / size.Y();
+        nCols = std::max(1, (int)(sizeSource.X() / sizeSource.Y()));
     }
 
     int h = psurfaceSource->GetSize().X() / nCols;
@@ -676,7 +737,7 @@ TRef<Surface> WrapImage::GetSurface()
 void WrapImage::Render(Context* pcontext)
 {
     ZEnter("WrapImage::Render()");
-    GetImage()->Render(pcontext);
+    GetImage()->RenderPart(pcontext);
     ZExit("WrapImage::Render()");
 }
 
@@ -742,6 +803,8 @@ public:
         WrapImage(pimage)
     {
     }
+
+    bool CanKeepDrawing() override { return true; }
 
     //////////////////////////////////////////////////////////////////////////////
     //
@@ -925,6 +988,13 @@ void GroupImage::AddImageToTop(Image* pimage)
     GetValueList()->PushEnd(pimage);
 }
 
+void GroupImage::MoveImageToTop(Image* pimage)
+{
+    const TRef<Image> pimageKeep = pimage;
+    GetValueList()->Remove(pimage);
+    GetValueList()->PushEnd(pimage);
+}
+
 void GroupImage::RemoveImage(Image* pimage)
 {
     if (m_pimageCapture == pimage) {
@@ -958,13 +1028,7 @@ void GroupImage::Render(Context* pcontext)
     Image* pimage = Image::Cast(GetValueList()->GetFirst());
 
     while (pimage) {
-        if (GetValueList()->IsLast()) {
-            pimage->Render(pcontext);
-        } else {
-            pcontext->PushState();
-            pimage->Render(pcontext);
-            pcontext->PopState();
-        }
+        pimage->RenderKept(pcontext, GetValueList()->IsLast());
 
         pimage = Image::Cast(GetValueList()->GetNext());
     }
@@ -1255,6 +1319,8 @@ public:
 
     Number* GetNumber() { return Number::Cast(GetChild(1)); }
 
+    bool CanKeepDrawing() override { return true; }
+
     //////////////////////////////////////////////////////////////////////////////
     //
     // SwitchImage Methods
@@ -1378,6 +1444,8 @@ public:
         WrapImage::Render(pcontext);
     }
 
+    bool CanKeepDrawing() override { return true; }
+
     //
     // Value members
     //
@@ -1407,6 +1475,8 @@ public:
         m_peventSource(new EventSourceImpl())
     {
     }
+
+    bool CanKeepDrawing() override { return true; }
 
     //
     // PickImage
@@ -1469,6 +1539,8 @@ public:
         WrapImage::Render(pcontext);
     }
 
+    bool CanKeepDrawing() override { return true; }
+
     //
     // Value members
     //
@@ -1506,6 +1578,8 @@ public:
     {
     }
 
+    bool CanKeepDrawing() override { return true; }
+
     void Render(Context* pcontext)
     {
         pcontext->FillInfinite(GetColor()->GetValue());
@@ -1536,6 +1610,8 @@ public:
         Image(prect, pcolor)
     {
     }
+
+    bool CanKeepDrawing() override { return true; }
 
     RectValue*  GetRect()  { return  RectValue::Cast(GetChild(0)); }
     ColorValue* GetColor() { return ColorValue::Cast(GetChild(1)); }
@@ -1588,6 +1664,8 @@ public:
     {
     }
 
+    bool CanKeepDrawing() override { return true; }
+
     void Render(Context* pcontext)
     {
     }
@@ -1633,6 +1711,8 @@ public:
         }
     }
 
+    bool CanKeepDrawing() override { return true; }
+
     //////////////////////////////////////////////////////////////////////////////
     //
     // Value methods
@@ -1649,13 +1729,12 @@ public:
 
     MouseResult HitTest(IInputProvider* pprovider, const Point& point, bool bCaptured)
     {
-        MouseResult mouseResult = WrapImage::HitTest(pprovider, point, bCaptured);
-
+        // The image isn't even asked while it is hidden: the ones inside a group are told of the mouse by that
         if (!GetVisible()->GetValue()) {
-            mouseResult.Clear(MouseResultHit());
+            return bCaptured ? MouseResultRelease() : MouseResult();
         }
 
-        return mouseResult;
+        return WrapImage::HitTest(pprovider, point, bCaptured);
     }
 };
 
@@ -1731,6 +1810,8 @@ public:
         pcontext->Translate(m_point);
         WrapImage::Render(pcontext);
     }
+
+    bool CanKeepDrawing() override { return true; }
 
     //////////////////////////////////////////////////////////////////////////////
     //

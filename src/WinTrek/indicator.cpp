@@ -1,4 +1,40 @@
 #include "pch.h"
+#include "badwords.h"
+#include "localtest.h"
+#include "drawshape.h"
+#include "console.h"
+#include "hudparts.h"
+#include <trainingpointers.h>
+#include "gamecontrols.h"
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// Whether the ship, a relay base or a relay ship tells where to aim at the target
+//
+//////////////////////////////////////////////////////////////////////////////
+
+bool HasLeadIndicator(IshipIGC* pship, ImodelIGC* ptarget)
+{
+    if (trekClient.GetShip()->GetParentShip() || pship->GetBaseHullType()->HasCapability(c_habmLeadIndicator))
+        return true;
+
+    IclusterIGC* pcluster = pship->GetCluster();
+    IsideIGC* pside = trekClient.GetSide();
+    for (StationLinkIGC* psl = pcluster->GetStations()->first(); (psl != NULL); psl = psl->next())
+    {
+        IstationIGC*   ps = psl->data();
+        if ((ps->GetSide() == pside) && ps->GetBaseStationType()->HasCapability(c_sabmRemoteLeadIndicator) && ps->InScannerRange(ptarget))
+            return true;
+    }
+    for (ShipLinkIGC* psl = pcluster->GetShips()->first(); (psl != NULL); psl = psl->next())
+    {
+        IshipIGC*   ps = psl->data();
+        if ((ps->GetSide() == pside) && //#ALLYTD: change this if allies should relay lead ind SCAN
+            (ps->GetParentShip() == NULL) && ps->GetBaseHullType()->HasCapability(c_habmRemoteLeadIndicator) && ps->InScannerRange(ptarget))
+            return true;
+    }
+    return false;
+}
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -76,6 +112,148 @@ VertexL(vector1, color4),
 
 //////////////////////////////////////////////////////////////////////////////
 //
+// Aiming in third person
+//
+//////////////////////////////////////////////////////////////////////////////
+
+namespace {
+    // What a shot fired now would do, worked out as CweaponIGC::FireWeapon does.
+    struct Shot {
+        Vector  position;       // where it starts: the middle of the guns that the fire button fires
+        Vector  velocity;       // in the sector
+        Vector  velocityShip;
+        float   speed;          // before the ship's own is added
+        bool    bAbsolute;      // or it isn't added
+        float   lifespan;
+
+        // of a model with this velocity, as the gun sees it
+        Vector GetRelativeVelocity(const Vector& velocityModel) const
+        {
+            return bAbsolute ? velocityModel : velocityModel - velocityShip;
+        }
+    };
+
+    bool GetShot(Shot& shot)
+    {
+        IshipIGC* pship = trekClient.GetShip();
+        IshipIGC* pshipSource = pship->GetSourceShip();
+        if (!pshipSource->GetBaseHullType())
+            return false;
+
+        Vector offset(0, 0, 0);
+        IweaponIGC* pweapon = NULL;
+        if (pship->GetParentShip()) {
+            const Mount turretID = pship->GetTurretID();
+            if (turretID != NA)
+                pweapon = (IweaponIGC*)pshipSource->GetMountedPart(ET_Weapon, turretID);
+            if (pweapon)
+                offset = pweapon->GetPosition();
+        } else {
+            pweapon = trekClient.GetWeapon();
+            if (pweapon)
+                offset = pweapon->GetPosition();
+            if (pweapon && trekClient.fGroupFire) {
+                int cWeapons = 0;
+                offset = Vector(0, 0, 0);
+                for (Mount mount = 0; mount < pship->GetHullType()->GetMaxFixedWeapons(); mount++) {
+                    IweaponIGC* pweaponOther = (IweaponIGC*)pship->GetMountedPart(ET_Weapon, mount);
+                    if (pweaponOther) {
+                        offset += pweaponOther->GetPosition();
+                        cWeapons++;
+                    }
+                }
+                offset = cWeapons > 0 ? offset / (float)cWeapons : pweapon->GetPosition();
+            }
+        }
+        if (!pweapon)
+            return false;
+
+        IprojectileTypeIGC* ppt = pweapon->GetProjectileType();
+        shot.speed = ppt->GetSpeed();
+        if (pweapon->GetAmmoPerShot())
+            shot.speed *= pshipSource->GetSide()->GetGlobalAttributeSet().GetAttribute(c_gaSpeedAmmo);
+        shot.bAbsolute = ppt->GetAbsoluteF();
+        shot.lifespan = pweapon->GetLifespan();
+        shot.velocityShip = pshipSource->GetVelocity();
+        shot.position = pshipSource->GetPosition() + offset * pshipSource->GetOrientation();
+        shot.velocity = shot.speed * pship->GetOrientation().GetForward();  // a gunner aims apart from the ship
+        if (!shot.bAbsolute)
+            shot.velocity += shot.velocityShip;
+        return true;
+    }
+
+    // How far from the target's middle a shot fired now would pass, in target radiuses. Below 1 it hits.
+    float GetMiss(const Shot& shot, ImodelIGC* pmodelTarget)
+    {
+        const Vector position = pmodelTarget->GetPosition() - shot.position;
+        const Vector velocity = pmodelTarget->GetVelocity() - shot.velocity;
+        const float speedSquared = velocity.LengthSquared();
+        float seconds = speedSquared > 0.0f ? -(position * velocity) / speedSquared : 0.0f;
+        seconds = std::max(0.0f, std::min(shot.lifespan, seconds));
+        return (position + velocity * seconds).Length() / std::max(1.0f, pmodelTarget->GetRadius());
+    }
+}
+
+bool GetAimMark(ImodelIGC* pmodelTarget, Vector* pposition, float* pseconds)
+{
+    Shot shot;
+    if (!GetShot(shot))
+        return false;
+
+    float seconds = shot.lifespan;
+    if (pmodelTarget) {
+        Vector direction;
+        seconds = std::min(seconds, solveForImpact(pmodelTarget->GetPosition() - shot.position,
+            shot.GetRelativeVelocity(pmodelTarget->GetVelocity()), shot.speed, 0.0f, &direction));
+    }
+    // the camera flies along with the ship, so that is how the shots are seen
+    *pposition = shot.position + (shot.velocity - shot.velocityShip) * seconds;
+    *pseconds = seconds;
+    return true;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// The marks of the Modern flying screen. The shapes are in aimshapes.h.
+//
+//////////////////////////////////////////////////////////////////////////////
+
+namespace {
+    // The old mark adds its color to a gray one that is there already, so this is what the player saw: red, and greener the better the aim
+    ShapeColor GetAimColor(const Color& color)
+    {
+        const float gray = 0.4f;
+        return { std::min(1.0f, color.R() + gray), std::min(1.0f, color.G() + gray), std::min(1.0f, color.B() + gray), 1.0f };
+    }
+
+    // What a training pointer points at, as the scripts call it (places.point_at in Artwork/flying). Null for the two marks in the middle, which
+    // are drawn here.
+    const char* GetPointerPart(TrainingOverlay overlay)
+    {
+        switch (overlay) {
+        case MotionIndicatorTrainingOverlay:
+        case ReticuleTrainingOverlay:   return nullptr;
+        case SpeedTrainingOverlay:      return "Speed";
+        case ThrottleTrainingOverlay:   return "Thrust";
+        case FuelTrainingOverlay:       return "Fuel";
+        case EnergyTrainingOverlay:     return "Energy";
+        case AmmoTrainingOverlay:       return "Ammo";
+        case HullTrainingOverlay:       return "Armor";
+        case ShieldTrainingOverlay:     return "Shield";
+        case ChatTrainingOverlay:       return "Chat";
+        case SectorTrainingOverlay:     return "Map";
+        case InventoryTrainingOverlay:  return "Weapons";
+        case TargetTrainingOverlay:     return "Target";
+        case CommandTrainingOverlay:    return "Orders";
+        case EyeballTrainingOverlay:    return "Seen";
+        case KillBonusTrainingOverlay:  return "Bonus";
+        default:                        return "Instruction";   // words about a key, which point at nothing
+        }
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////////
+//
 // Indicator Image
 //
 //////////////////////////////////////////////////////////////////////////////
@@ -100,8 +278,54 @@ class IndicatorImage : public Image {
 
     TRef<Surface>    m_psurfaceTrainingOverlay;
 
+    // Only for the Modern style: the color of the crosshair while the target is in range
+    bool             m_bAimColor = false;
+    ShapeColor       m_colorAim;
+    ReadyShapes      m_marks;
+
+    float GetScale()
+    {
+        const Rect& rect = GetViewRect()->GetValue();
+        return GetAimScale(rect.XSize(), rect.YSize());
+    }
+
+    // Of the crosshair and the marks where to aim, which the player can make larger or smaller in the menu
+    float GetMarkScale()
+    {
+        return GetScale() * GetHudMiddleSize(HudMiddle::AimingMark);
+    }
+
+    // The pictures of the older ones have one size in every window, but for the player's
+    void DrawOldMark(Context* pcontext, Surface* psurface, const Color& color, const Point& point)
+    {
+        const float size = GetHudMiddleSize(HudMiddle::AimingMark);
+        if (size == 1.0f) {
+            pcontext->DrawImage3D(psurface, color, true, point);
+            return;
+        }
+        pcontext->PushState();
+        pcontext->Translate(point);
+        pcontext->Scale2(size);
+        pcontext->DrawImage3D(psurface, color, true, Point(0, 0));
+        pcontext->PopState();
+    }
+
+    // DrawImage can't make a picture larger. These are light on black, so added to what is behind them they look the same
+    void DrawOldMark(Context* pcontext, Surface* psurface, const Point& point)
+    {
+        if (GetHudMiddleSize(HudMiddle::AimingMark) == 1.0f) {
+            pcontext->DrawImage(psurface, true, point);
+            return;
+        }
+        pcontext->PushState();
+        pcontext->SetBlendMode(BlendModeAdd);
+        DrawOldMark(pcontext, psurface, Color::White(), point);
+        pcontext->PopState();
+    }
+
 public:
     static TrainingOverlay  s_trainingOverlay;
+    static std::map<std::string, std::string> s_overlayWords;
 
 public:
     IndicatorImage(Modeler* pmodeler, Viewport* pviewport, Number* ptime) :
@@ -125,12 +349,20 @@ public:
         m_pmaterial = CreateMaterial(Color::Black());
     }
 
+    void DrawCrosshair(Context* pcontext, const ShapeColor& ring, const ShapeColor& ticks, const Point& point)
+    {
+        const float scale = GetMarkScale();
+        DrawShape(pcontext, m_marks.Get({ 3.0f, scale, ring.red, ring.green, ring.blue, ring.alpha, ticks.red, ticks.green, ticks.blue, ticks.alpha },
+            [&]() { return GetCrosshair(scale, ring, ticks, MakeShapeColor(0xffffff)); }), point);
+    }
+
     void RenderDirectionIndicator(Context* pcontext)
     {
+        const bool bModern = UseAimIcons(GetWindow()->IsModernReticle());
         const Vector& myVelocity = trekClient.GetShip()->GetSourceShip()->GetVelocity();
         int speed = (int)(myVelocity.Length() + 0.5f);
 
-        if (GetWindow()->GetCameraMode() == TrekWindow::cmCockpit)
+        if (TrekWindow::InternalCamera(GetWindow()->GetCameraMode()))
         {
             const Rect& rect = GetViewRect()->GetValue();
 
@@ -141,18 +373,38 @@ public:
                 {
                     pointImage = rect.TransformNDCToImage(pointImage);
 
-                    if (rect.Inside(pointImage))
-                        pcontext->DrawImage(m_psurfaceDirection, true, pointImage);
+                    if (rect.Inside(pointImage)) {
+                        if (bModern)
+                            DrawShape(pcontext, m_marks.Get({ 1.0f, GetMarkScale() }, [&]() { return GetMotionMark(GetMarkScale(), MakeShapeColor(0xffffff)); }), pointImage);
+                        else
+                            DrawOldMark(pcontext, m_psurfaceDirection, pointImage);
+                    }
                 }
             }
 
+            if (bModern) {
+                DrawCrosshair(pcontext, m_bAimColor ? m_colorAim : GetSoftShapeColor(0.6f),
+                    m_bAimColor ? m_colorAim : GetSoftShapeColor(1.0f), rect.Center());
+                return;
+            }
+
             pcontext->SetBlendMode(BlendModeAdd);
-            pcontext->DrawImage3D(m_psurfaceDirectionIn, Color(0.4f, 0.4f, 0.4f, 0.4f), true, rect.Center());
+            DrawOldMark(pcontext, m_psurfaceDirectionIn, Color(0.4f, 0.4f, 0.4f, 0.4f), rect.Center());
         }
     }
 
     void RenderJoystickIndicator(Context* pcontext) {
         const ControlData& shipControls = trekClient.GetShip()->GetControls();
+        if (GetWindow()->IsModernHUD()) {
+            const MouseArrow arrow = GetMouseArrow(shipControls.jsValues[c_axisYaw], shipControls.jsValues[c_axisPitch]);
+            if (arrow.bShows) {
+                DrawShape(pcontext,
+                    ::GetArrow(arrow.directionX, arrow.directionY, 14.0f * GetScale() * (arrow.strength / 2.0f + 0.5f),
+                        MakeShapeColor(0xffffff, arrow.strength), GetSeaShapeColor(0.85f)),
+                    GetViewRect()->GetValue().Center() - Point(100.0f*shipControls.jsValues[c_axisYaw], 100.0f*shipControls.jsValues[c_axisPitch]));
+            }
+            return;
+        }
         //Point pointJoystick = GetViewRect()->GetValue().Center() - Point(100.0f*shipControls.jsValues[c_axisYaw], 100.0f*shipControls.jsValues[c_axisPitch]);
         //pitch + yaw <= 1.0
 
@@ -176,8 +428,28 @@ public:
         pcontext->PopState();
     }
 
+    void RenderAimMark(Context* pcontext, ImodelIGC* pmodelTarget, const Color& color)
+    {
+        Vector  position;
+        float   seconds;
+        Point   point;
+        if (GetAimMark(pmodelTarget, &position, &seconds)
+            && GetCamera()->TransformDirectionToImage((position - GetWindow()->GetCamera()->GetPosition()).Normalize(), point)) {
+            if (UseAimIcons(GetWindow()->IsModernReticle())) {
+                // without a target in range the color is a gray one, with less alpha
+                const bool bGray = color.A() < 1.0f;
+                DrawCrosshair(pcontext, bGray ? GetSoftShapeColor(0.6f) : GetAimColor(color),
+                    bGray ? GetSoftShapeColor(1.0f) : GetAimColor(color), GetViewRect()->GetValue().TransformNDCToImage(point));
+                return;
+            }
+            pcontext->SetBlendMode(BlendModeAdd);
+            DrawOldMark(pcontext, m_psurfaceCenterOutRange, color, GetViewRect()->GetValue().TransformNDCToImage(point));
+        }
+    }
+
     void RenderLeadIndicator(Context* pcontext)
     {
+        m_bAimColor = false;
         IshipIGC*       pshipSource = trekClient.GetShip()->GetSourceShip();
         IclusterIGC*    pcluster = pshipSource->GetCluster();
 
@@ -229,54 +501,16 @@ public:
 
                     if ((GetWindow()->GetCameraMode() == TrekWindow::cmExternalChase) || (GetWindow()->GetCameraMode() == TrekWindow::cmExternalMissile))
                     {
-                        // get needed qualities of the shooter
-                        Vector              shipPosition = trekClient.GetShip()->GetPosition();
-                        Vector              shipAimDirection = trekClient.GetShip()->GetOrientation().GetForward();
-
-                        // get needed qualities of the shooter weapon
-                        IprojectileTypeIGC* pt = w->GetProjectileType();
-                        float               fProjectileSpeed = pt->GetSpeed();
-
-                        // get needed qualities of the shootee
-                        Vector              targetPosition = targetModel->GetPosition();
-                        float               fTargetRadius = targetModel->GetRadius();
-
-                        // compute the distance between the ships
-                        float               fDistanceBetweenShips = (targetPosition - shipPosition).Length();
-
-                        // compute the distance at which a hit could occur
-                        float               fLengthAlongTargetVector = t * fProjectileSpeed;
-
-                        // get the camera position
-                        Vector              cameraPosition = GetWindow()->GetCamera()->GetPosition();
-
-                        // compute values needed for determining which indicators to draw
-                        float               fCosAngle = vecLeadPosition * shipAimDirection;
-                        float               fA = fLengthAlongTargetVector;
-                        float               fH = fA / fCosAngle;
-                        float               fHASquared = (fH * fH) - (fA * fA);
-                        float               fRadiusSquared = fTargetRadius * fTargetRadius;
-                        bool                bWillHit = (fHASquared <= fRadiusSquared) ? true : false;
-
-                        // project a tracking point at the target range
-                        Vector              trackingRelativeToShip = shipAimDirection * fDistanceBetweenShips;
-                        Vector              trackingPosition = shipPosition + trackingRelativeToShip;
-                        Vector              realAimDirection = (trackingPosition - cameraPosition).Normalize();
-                        if (GetCamera()->TransformDirectionToImage(realAimDirection, pointLead))
+                        Color color(0.33f, 0.33f, 0.33f, 0.5f);
+                        Shot shot;
+                        if (bIisInRange && GetShot(shot))
                         {
-                            pointLead = rect.TransformNDCToImage(pointLead);
-                            pcontext->SetBlendMode(BlendModeAdd);
-                            if (bIisInRange)
-                            {
-                                float   green = bWillHit ? 1.0f - (fHASquared / fRadiusSquared) : 0.0f;
-                                pcontext->DrawImage3D(m_psurfaceCenterOutRange, Color(1.0f - green, green, 0.0f), true, pointLead);
-                            }
-                            else
-                            {
-                                pcontext->DrawImage3D(m_psurfaceCenterOutRange, Color(0.33f, 0.33f, 0.33f, 0.5f), true, pointLead);
-                                //pcontext->DrawImage (m_psurfaceCenterOutRange, true, pointLead);
-                            }
+                            // red, and greener the closer to its middle a shot fired now would hit
+                            const float miss = GetMiss(shot, targetModel);
+                            const float green = std::max(0.0f, 1.0f - miss * miss);
+                            color = Color(1.0f - green, green, 0.0f);
                         }
+                        RenderAimMark(pcontext, targetModel, color);
                     }
                     else
                     {
@@ -284,50 +518,18 @@ public:
                         {
                             pointLead = rect.TransformNDCToImage(pointLead);
 
-                            bool    bLeadIndicator;
-                            if (pshipParent || pship->GetBaseHullType()->HasCapability(c_habmLeadIndicator) /*|| g_bCheatLeadIndicator*/)
-                            {
-                                bLeadIndicator = true;
-                            }
-                            else
-                            {
-                                bLeadIndicator = false;
-                                //See if a friendly relay station can spot the target
-                                for (StationLinkIGC* psl = pcluster->GetStations()->first(); (psl != NULL); psl = psl->next())
-                                {
-                                    IstationIGC*   ps = psl->data();
-                                    if ((ps->GetSide() == pside) &&
-                                        ps->GetBaseStationType()->HasCapability(c_sabmRemoteLeadIndicator) &&
-                                        ps->InScannerRange(targetModel))
-                                    {
-                                        bLeadIndicator = true;
-                                        break;
-                                    }
-                                }
+                            const bool bLeadIndicator = HasLeadIndicator(pship, targetModel);
 
-                                //See if a friendly relay ship can spot the target
-                                if (!bLeadIndicator)
-                                {
-                                    for (ShipLinkIGC* psl = pcluster->GetShips()->first(); (psl != NULL); psl = psl->next())
-                                    {
-                                        IshipIGC*   ps = psl->data();
-                                        if ((ps->GetSide() == pside) && //#ALLYTD: change this if allies should relay lead ind SCAN
-                                            (ps->GetParentShip() == NULL) &&
-                                            ps->GetBaseHullType()->HasCapability(c_habmRemoteLeadIndicator) &&
-                                            ps->InScannerRange(targetModel))
-                                        {
-                                            bLeadIndicator = true;
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (bLeadIndicator)
+                            if (bLeadIndicator && UseAimIcons(GetWindow()->IsModernReticle()))
                             {
-                                pcontext->DrawImage((t <= l) ? m_psurfaceLeadInRange : m_psurfaceLeadOutRange,
-                                    true,
-                                    pointLead);
+                                const ShapeColor colorLead = t <= l ? ShapeColor{ 131.0f / 255.0f, 230.0f / 255.0f, 0.0f, 1.0f }
+                                                                   : ShapeColor{ 1.0f, 0.0f, 0.0f, 1.0f };
+                                DrawShape(pcontext, m_marks.Get({ 2.0f, GetMarkScale(), colorLead.red, colorLead.green, colorLead.blue, colorLead.alpha },
+                                    [&]() { return GetLeadMark(GetMarkScale(), colorLead); }), pointLead);
+                            }
+                            else if (bLeadIndicator)
+                            {
+                                DrawOldMark(pcontext, (t <= l) ? m_psurfaceLeadInRange : m_psurfaceLeadOutRange, pointLead);
                             }
 
 
@@ -358,8 +560,15 @@ public:
                                 pcontext->DrawImage(psurfaceIndicator, true, pointCenter);
                                 */
 
-                                pcontext->SetBlendMode(BlendModeAdd);
-                                pcontext->DrawImage3D(m_psurfaceCenterOutRange, Color(1.0f - g, g, 0.0f), true, pointCenter);
+                                if (UseAimIcons(GetWindow()->IsModernReticle())) {
+                                    // RenderDirectionIndicator draws the crosshair later, and only once
+                                    m_bAimColor = true;
+                                    m_colorAim = GetAimColor(Color(1.0f - g, g, 0.0f));
+                                }
+                                else {
+                                    pcontext->SetBlendMode(BlendModeAdd);
+                                    DrawOldMark(pcontext, m_psurfaceCenterOutRange, Color(1.0f - g, g, 0.0f), pointCenter);
+                                }
                             }
                         }
                     }
@@ -367,48 +576,16 @@ public:
             }
             else if ((GetWindow()->GetCameraMode() == TrekWindow::cmExternalChase) || (GetWindow()->GetCameraMode() == TrekWindow::cmExternalMissile))
             {
-                IshipIGC*   pship = trekClient.GetShip();
-                if (!pship->GetParentShip())
-                {
-                    IweaponIGC* pWeapon = trekClient.GetWeapon();
-                    if (pWeapon)
-                    {
-                        Rect        rect = GetViewRect()->GetValue();
-                        Point       pointCenter = rect.Center();
-                        Point       pointRender;
-
-                        // get needed qualities of the shooter
-                        Vector              shipPosition = pship->GetPosition();
-                        Vector              shipAimDirection = pship->GetOrientation().GetForward();
-
-                        // get needed qualities of the shooter weapon
-                        IprojectileTypeIGC* pt = pWeapon->GetProjectileType();
-                        float               fProjectileSpeed = pt->GetSpeed();
-                        float               fProjectileDistance = fProjectileSpeed * pWeapon->GetLifespan();
-
-                        // get the camera position
-                        Vector              cameraPosition = GetWindow()->GetCamera()->GetPosition();
-
-                        // project a tracking point at the target range
-                        Vector              trackingRelativeToShip = shipAimDirection * fProjectileDistance;
-                        Vector              trackingPosition = shipPosition + trackingRelativeToShip;
-                        Vector              realAimDirection = (trackingPosition - cameraPosition).Normalize();
-                        if (GetCamera()->TransformDirectionToImage(realAimDirection, pointRender))
-                        {
-                            pointRender = rect.TransformNDCToImage(pointRender);
-                            pcontext->SetBlendMode(BlendModeAdd);
-                            pcontext->DrawImage3D(m_psurfaceCenterOutRange, Color(0.33f, 0.33f, 0.33f, 0.5f), true, pointRender);
-                            //pcontext->DrawImage(m_psurfaceCenterOutRange, true, pointRender);
-                        }
-                    }
-                }
+                if (!trekClient.GetShip()->GetParentShip())
+                    RenderAimMark(pcontext, NULL, Color(0.33f, 0.33f, 0.33f, 0.5f));
             }
 
             GetWindow()->GetConsoleImage()->SetInRange(bIisInRange);
         }
     }
 
-    void RenderTurnIndicator(Context* pcontext, ImodelIGC* pmodelTarget, const Color& color)
+    // color is for the old styles, and colorModern for the Modern one
+    void RenderTurnIndicator(Context* pcontext, ImodelIGC* pmodelTarget, const Color& color, const ShapeColor& colorModern)
     {
         IshipIGC*   pshipSource = trekClient.GetShip()->GetSourceShip();
 
@@ -425,6 +602,12 @@ public:
                 if (l > radiusRing * radiusRing)
                 {
                     Point ndx(dxy / float(sqrt(l)));
+
+                    if (GetWindow()->IsModernHUD()) {
+                        DrawShape(pcontext, ::GetArrow(ndx.X(), ndx.Y(), 20.0f * GetScale(), colorModern, GetSeaShapeColor(0.85f)),
+                            GetViewRect()->GetValue().Center() + radiusRing * ndx);
+                        return;
+                    }
 
                     Orientation orientShip(/*trekClient.GetShip()->GetOrientation()*/ GetWindow()->GetCameraOrientation());
                     Vector vecForward(pmodelTarget->GetPosition() - pshipSource->GetPosition());
@@ -456,6 +639,83 @@ public:
                 }
             }
         }
+    }
+
+    // The words with the player's own keys. Worked out once for each pointer, because the keys are in a file.
+    static std::string GetOverlayWords(const std::string& strWords)
+    {
+        auto found = s_overlayWords.find(strWords);
+        if (found == s_overlayWords.end())
+            found = s_overlayWords.emplace(strWords, GetLessonText(strWords)).first;
+        return found->second;
+    }
+
+    // The Modern look of picture 8 in the mockups of release-5-hud. The two points are Classic's: it goes there if the panel doesn't show.
+    // trainingpointers.h says where everything goes, down from the top of the window. Here up is larger.
+    void RenderModernTrainingOverlay(Context* pcontext, const Point& pointClassic, const Point& pointClassicBend, const ZString& strWords, const ZString& strMore)
+    {
+        const Rect& rect = GetViewRect()->GetValue();
+        const float width = rect.XSize(), height = rect.YSize(), yTop = rect.YMax();
+        const float scale = GetPointerScale(width, height);
+
+        TRef<IEngineFont> pfont = CreateEngineFont("Bahnschrift SemiBold", GetMarkerNameHeight(width, height), 0, false, false, false);
+        std::vector<ZString> lines(1, GetOverlayWords(GetPointerWords((PCC)strWords)).c_str());
+        if (!strMore.IsEmpty())
+            lines.push_back(GetOverlayWords(GetPointerWords((PCC)strMore)).c_str());
+        float widthWords = 0.0f;
+        for (const ZString& strLine : lines)
+            widthWords = std::max(widthWords, float(pfont->GetTextExtent(strLine).X()));
+        const float heightLine = float(pfont->GetHeight());
+        const float xPad = floorf(5.0f * scale), yPad = floorf(3.0f * scale);
+        const float widthBox = widthWords + xPad * 2.0f, heightBox = heightLine * lines.size() + yPad * 2.0f;
+
+        PointerPlace place = { pointClassic.X(), yTop - pointClassic.Y(), pointClassicBend.X(), yTop - pointClassicBend.Y() };
+        const char* const szPart = GetPointerPart(s_trainingOverlay);
+        const bool bInstruction = szPart && strcmp(szPart, "Instruction") == 0;
+        ConsoleImage* pconsole = GetWindow()->GetConsoleImage();
+        bool bHasPlace = false;
+        if (szPart)
+            bHasPlace = pconsole && pconsole->GetPointerPlace(szPart, place);
+        else
+            place = GetPointerAtMiddle(s_trainingOverlay == ReticuleTrainingOverlay ? 19.7f : 9.5f, width, height);    // as in aimshapes.h
+
+        float xBox, yBox;
+        bool bWordsAtRight = false;     // the end of every line at the line that comes from the right
+        const ShapeColor color = GetAccentShapeColor();
+        pcontext->PushState();
+        if (bInstruction) {
+            xBox = floorf((bHasPlace ? place.x : width / 2.0f) - widthBox / 2.0f);
+            yBox = GetInstructionTop(bHasPlace ? &place : nullptr, heightBox, height);
+        } else {
+            const PointerLayout layout = GetPointerLayout(place, widthBox, heightBox, width, height, scale);
+            xBox = layout.xBox;
+            yBox = layout.yBox;
+            bWordsAtRight = place.xBend < place.x;
+
+            const float xBend = place.xBend - place.x, yBend = place.y - place.yBend, widthLine = std::max(2.0f * scale, 1.5f);
+            AimShape pointer;
+            pointer.AddLine(0.0f, 0.0f, xBend, yBend, widthLine, color);
+            pointer.AddLine(xBend, yBend, layout.xEnd - place.x, yBend, widthLine, color);
+            pointer.AddDot(widthLine / 2.0f, color, xBend, yBend);
+            pointer.AddDot(GetPointerDotRadius(scale), color);
+            DrawShape(pcontext, pointer, Point(place.x, yTop - place.y));
+        }
+
+        // a soft dark box behind the words, as for the messages (stack in Artwork/flying/places.lua), because a bright planet can be behind them
+        AimShape box;
+        box.AddFilled(widthBox / 2.0f, heightBox / -2.0f, { { 0.0f, 0.0f }, { widthBox, 0.0f }, { widthBox, -heightBox }, { 0.0f, -heightBox } },
+            GetSeaShapeColor(0.7f));
+        DrawShape(pcontext, box, Point(xBox, yTop - yBox));
+
+        pcontext->SetBlendMode(BlendModeSourceAlpha);
+        float y = yTop - yBox - yPad;
+        for (const ZString& strLine : lines) {
+            const float free = widthWords - float(pfont->GetTextExtent(strLine).X());
+            y -= heightLine;
+            pcontext->DrawString(pfont, Color(color.red, color.green, color.blue),
+                Point(xBox + xPad + (bInstruction ? floorf(free / 2.0f) : bWordsAtRight ? free : 0.0f), y), strLine);
+        }
+        pcontext->PopState();
     }
 
     void RenderTrainingOverlay(Context* pContext)
@@ -528,7 +788,7 @@ public:
             pointA = pointCenter + Point(126.5f, 93.5f);
             pointB = pointA + (pointDelta * 100.0f);
             description = "FUEL GAUGE";
-            description2 = "PUSH R TO RELOAD";
+            description2 = "PUSH {RELOAD} TO RELOAD";
             break;
         }
 
@@ -636,8 +896,8 @@ public:
             pointDelta = Point(1.0f, 0.0f);
             pointA = pointCenter + Point(-110.0f, -170.0f);
             pointB = pointA + Point(5.0f, 0.0f);
-            description = "PUSH Q AND E TO ROLL LEFT AND RIGHT";
-            description2 = "PUSH V TO TOGGLE MOUSE CONTROL";
+            description = "PUSH {ROLL LEFT} AND {ROLL RIGHT} TO ROLL LEFT AND RIGHT";
+            description2 = "PUSH {MOUSE} TO TOGGLE MOUSE CONTROL";
             break;
         }
 
@@ -646,7 +906,7 @@ public:
             pointDelta = Point(1.0f, 1.0f);
             pointA = pointCenter + Point(-70.0f, -170.0f);
             pointB = pointA + Point(5.0f, 0.0f);
-            description = "SPACE TO BOOST";
+            description = "{BOOST} TO BOOST";
             description2 = "";
             break;
         }
@@ -656,7 +916,7 @@ public:
             pointDelta = Point(1.0f, 1.0f);
             pointA = pointCenter + Point(-144.0f, -170.0f);
             pointB = pointA + Point(5.0f, 0.0f);
-            description = "CLICK RIGHT MOUSE BUTTON TO TARGET CENTER";
+            description = "PRESS {CENTER} TO TARGET CENTER";
             description2 = "";
             break;
         }
@@ -666,7 +926,7 @@ public:
             pointDelta = Point(1.0f, 1.0f);
             pointA = pointCenter + Point(-75.0, -170.0f);
             pointB = pointA + Point(5.0f, 0.0f);
-            description = "LEFT CLICK TO FIRE GUNS";
+            description = "PRESS {FIRE} TO FIRE GUNS";
             description2 = "";
             break;
         }
@@ -676,7 +936,7 @@ public:
             pointDelta = Point(1.0f, 1.0f);
             pointA = pointCenter + Point(-72.0, -170.0f);
             pointB = pointA + Point(5.0f, 0.0f);
-            description = "PUSH F TO TARGET ENEMY";
+            description = "PUSH {ENEMY} TO TARGET ENEMY";
             description2 = "";
             break;
         }
@@ -686,7 +946,7 @@ public:
             pointDelta = Point(1.0f, 1.0f);
             pointA = pointCenter + Point(-140.0, -170.0f);
             pointB = pointA + Point(5.0f, 0.0f);
-            description = "PRESS 5 OR MIDDLE CLICK TO FIRE MISSILE";
+            description = "PRESS {MISSILE} TO FIRE MISSILE";
             description2 = "";
             break;
         }
@@ -696,12 +956,19 @@ public:
             pointDelta = Point(1.0f, 1.0f);
             pointA = pointCenter + Point(-75.0, -170.0f);
             pointB = pointA + Point(5.0f, 0.0f);
-            description = "PUSH G TO TOGGLE CLOAK";
+            description = "PUSH {CLOAK} TO TOGGLE CLOAK";
             description2 = "";
             break;
         }
 
         }
+
+        if (GetWindow()->IsModernHUD()) {
+            RenderModernTrainingOverlay(pContext, pointA, pointB, description, description2);
+            return;
+        }
+        description = GetOverlayWords((PCC)description).c_str();
+        description2 = GetOverlayWords((PCC)description2).c_str();
 
         // begin the ddraw procedure
         pContext->PushState();
@@ -784,11 +1051,11 @@ public:
             ImodelIGC* pmodelCurrent = trekClient.GetShip()->GetCommandTarget(c_cmdCurrent);
 
             if (pmodelAccepted == pmodelCurrent)
-                RenderTurnIndicator(pcontext, pmodelAccepted, Color(1, 1, 0));
+                RenderTurnIndicator(pcontext, pmodelAccepted, Color(1, 1, 0), MakeShapeColor(0xffe94a));
             else
             {
-                RenderTurnIndicator(pcontext, pmodelAccepted, Color(0, 1, 0));
-                RenderTurnIndicator(pcontext, pmodelCurrent, Color(1, 0, 0));
+                RenderTurnIndicator(pcontext, pmodelAccepted, Color(0, 1, 0), GetAccentShapeColor());
+                RenderTurnIndicator(pcontext, pmodelCurrent, Color(1, 0, 0), GetAlertShapeColor());
             }
 
             RenderTrainingOverlay(pcontext);
@@ -811,12 +1078,217 @@ TRef<Image> CreateIndicatorImage(Modeler* pmodeler, Viewport* pviewport, Number*
 
 //////////////////////////////////////////////////////////////////////////////
 //
+// Waiting room text
+//
+//////////////////////////////////////////////////////////////////////////////
+
+static bool IsInWaitingRoom()
+{
+    MissionInfo* pmission = trekClient.MyMission();
+    return pmission && pmission->IsWaitingRoom() && trekClient.IsInGame() && trekClient.GetShip();
+}
+
+ZString GetWaitingRoomText()
+{
+    if (!IsInWaitingRoom())
+        return ZString();
+
+    int cPlayers = 0;
+    for (ShipLinkIGC* psl = trekClient.GetSide()->GetShips()->first(); psl; psl = psl->next()) {
+        if (psl->data()->GetPilotType() >= c_ptPlayer)
+            ++cPlayers;
+    }
+    return "Waiting room: " + ZString(cPlayers) + (cPlayers == 1 ? " player" : " players");
+}
+
+static ZString GetStartsInText(int seconds)
+{
+    return "The match starts in " + ZString(seconds) + (seconds == 1 ? " second" : " seconds");
+}
+
+ZString GetReadyCheckText()
+{
+    MissionInfo* pmission = trekClient.MyMission();
+    if (!IsInWaitingRoom() || !pmission->IsReadyCheckRunning())
+        return ZString();
+
+    const ZString strSeconds = " (" + ZString(pmission->GetReadyCheckSeconds()) + ")";
+    if (!pmission->IsReadyForMatch(trekClient.GetShipID()))
+        return (GetWindow()->GetNewLook() ? "Are you ready? Press Esc to answer" : "Are you ready? Press Esc, then Y") + strSeconds;
+
+    if (const int count = pmission->GetMatchCount())
+        return GetStartsInText(count);
+
+    // everyone who still has to answer
+    std::vector<std::string> names;
+    for (ShipLinkIGC* psl = trekClient.GetSide()->GetShips()->first(); psl; psl = psl->next()) {
+        if (psl->data()->GetPilotType() < c_ptPlayer || pmission->IsReadyForMatch(psl->data()->GetObjectID()))
+            continue;
+        names.push_back(psl->data()->GetName());
+    }
+    return GetReadyWaitText(names, pmission->GetReadyCheckSeconds()).c_str();
+}
+
+ZString GetMatchCountdownText()
+{
+    const ZString strReady = GetReadyCheckText();
+    if (!strReady.IsEmpty())
+        return strReady;
+
+    const int seconds = IsInWaitingRoom() ? trekClient.MyMission()->GetAutoStartSeconds() : 0;
+    if (seconds == 0)
+        return ZString();
+    return GetStartsInText(seconds);
+}
+
+ZString GetTeamPickText(bool* pbWaiting)
+{
+    *pbWaiting = false;
+    MissionInfo* pmission = trekClient.MyMission();
+    if (!IsInWaitingRoom() || !pmission->GetSetup())
+        return ZString();
+
+    const MissionInfo::TeamPick pick = pmission->GetTeamPick(trekClient.GetShipID());
+    PlayerInfo* pfriend = pick.shipidFriend == NA ? nullptr : trekClient.FindPlayer(pick.shipidFriend);
+    if (pick.sideID == NA)
+        return pfriend ? ZString("You will play on the same team as ") + pfriend->CharacterName() : ZString();
+
+    const ZString strTeam = CensorBadWords(ZString(pmission->GetSetup()->rgszName[pick.sideID]));
+    if (pick.bAccepted)
+        return "You will play on " + strTeam + (pfriend ? ZString(", with ") + pfriend->CharacterName() : ZString());
+
+    *pbWaiting = true;
+    const ShipID shipidCommander = pmission->GetPickCommander(pick.sideID);
+    PlayerInfo* pcommander = shipidCommander == NA ? nullptr : trekClient.FindPlayer(shipidCommander);
+    return "Waiting for " + (pcommander ? ZString(pcommander->CharacterName()) : ZString("the commander")) + " to accept you on " + strTeam;
+}
+
+static bool IsFlyingInWaitingRoom()
+{
+    return trekClient.GetShip()->GetSourceShip()->GetCluster() != NULL;
+}
+
+// not over the ship list in base, which fills the screen
+static bool HasPlaceForWaitingRoomText()
+{
+    return IsInWaitingRoom() && (IsFlyingInWaitingRoom() || GetWindow()->GetViewMode() != TrekWindow::vmLoadout);
+}
+
+std::vector<WaitingRoomLine> GetWaitingRoomLines()
+{
+    if (!HasPlaceForWaitingRoomText() || GetWindow()->IsShowingNewHangar())
+        return {};
+
+    MissionInfo* pmission = trekClient.MyMission();
+    const ShipID shipID = trekClient.GetShipID();
+    const SideID sideCommand = pmission->GetCommandSide(shipID);
+
+    WaitingRoomState state;
+    state.strTitle = (PCC)GetWaitingRoomText();
+    state.strCountdown = (PCC)GetMatchCountdownText();
+    state.bCanStartMatch = GetWindow()->CanStartMatch();
+    state.bCanOpenSetup = GetWindow()->CanOpenGameSetup();
+    state.bCanVolunteer = GetWindow()->CanVolunteer();
+    state.bCommandsTeam = sideCommand != NA;
+    state.bHasSetup = pmission->GetSetup() != nullptr;
+    if (state.bCommandsTeam && state.bHasSetup)
+        state.strCommandedTeam = (PCC)CensorBadWords(ZString(pmission->GetSetup()->rgszName[sideCommand]));
+    state.bMissedReadyCheck = pmission->HasMissedReadyCheck();
+    state.strTeamPick = (PCC)GetTeamPickText(&state.bTeamPickWaits);
+    state.cAsking = pmission->CountPickRequests(sideCommand);
+    state.bHasVolunteered = pmission->HasVolunteered(shipID);
+    state.bFlying = IsFlyingInWaitingRoom();
+    state.bNewMenu = GetWindow()->GetNewLook() != nullptr;
+    return GetWaitingRoomLines(state);
+}
+
+// How the old text looks: the title and the countdown are large
+static TRef<IEngineFont> GetWaitingRoomFont(WaitingRoomLineKind kind)
+{
+    return kind == WaitingRoomLineKind::Title || kind == WaitingRoomLineKind::Countdown
+        ? TrekResources::LargeBoldFont() : TrekResources::SmallFont();
+}
+
+static float GetWaitingRoomStep(WaitingRoomLineKind kind)
+{
+    const float gap = kind == WaitingRoomLineKind::Title || kind == WaitingRoomLineKind::Countdown ? 4.0f : 2.0f;
+    return GetWaitingRoomFont(kind)->GetHeight() + gap;
+}
+
+static Color GetWaitingRoomColor(WaitingRoomLineKind kind)
+{
+    switch (kind)
+    {
+        case WaitingRoomLineKind::Countdown:
+        case WaitingRoomLineKind::Notice:   return Color(1.0f, 0.8f, 0.2f);
+        case WaitingRoomLineKind::Hint:     return Color(0.75f, 0.75f, 0.75f);
+        default:                            return Color::White();
+    }
+}
+
+float GetOldWaitingRoomHeight(const std::vector<WaitingRoomLine>& lines)
+{
+    float height = 0.0f;
+    for (const WaitingRoomLine& line : lines)
+        height += GetWaitingRoomStep(line.kind);
+    return height;
+}
+
+class WaitingRoomImage : public Image {
+    TRef<Boolean> m_pboolShowOld;
+    TRef<Number>  m_ptop;       // from the top of the window
+
+    Viewport* GetViewport() { return Viewport::Cast(GetChild(0)); }
+
+    static void DrawCentered(Context* pcontext, IEngineFont* pfont, const Color& color, float x, float yTop, const ZString& str)
+    {
+        WinPoint size = pfont->GetTextExtent(str);
+        // whole pixels, or the letters blur
+        pcontext->DrawString(pfont, color, Point(floor(x - size.X() / 2.0f), floor(yTop - size.Y())), str);
+    }
+
+public:
+    WaitingRoomImage(Viewport* pviewport, Number* ptime, Boolean* pboolShowOld, Number* ptop) :
+        Image(pviewport, ptime),
+        m_pboolShowOld(pboolShowOld),
+        m_ptop(ptop)
+    {
+    }
+
+    void Render(Context* pcontext)
+    {
+        // in every style, also where something else shows the countdown
+        if (HasPlaceForWaitingRoomText() && !GetMatchCountdownText().IsEmpty() && trekClient.MyMission()->GetAutoStartSeconds() > 0)
+            LocalTest::Step("countdown shown");
+        if (!m_pboolShowOld->GetValue())
+            return;
+
+        const Rect& rect = GetViewport()->GetViewRect()->GetValue();
+        const float x = rect.Center().X();
+        float yTop = rect.YMax() - m_ptop->GetValue();
+        for (const WaitingRoomLine& line : GetWaitingRoomLines())
+        {
+            DrawCentered(pcontext, GetWaitingRoomFont(line.kind), GetWaitingRoomColor(line.kind), x, yTop, line.strText.c_str());
+            yTop -= GetWaitingRoomStep(line.kind);
+        }
+    }
+};
+
+TRef<Image> CreateWaitingRoomImage(Viewport* pviewport, Number* ptime, Boolean* pboolShowOld, Number* ptop)
+{
+    return new WaitingRoomImage(pviewport, ptime, pboolShowOld, ptop);
+}
+
+//////////////////////////////////////////////////////////////////////////////
+//
 // static member management
 //
 //////////////////////////////////////////////////////////////////////////////
 TrainingOverlay  IndicatorImage::s_trainingOverlay = NoTrainingOverlay;
+std::map<std::string, std::string> IndicatorImage::s_overlayWords;
 
 void    SetTrainingOverlay(TrainingOverlay overlay)
 {
     IndicatorImage::s_trainingOverlay = overlay;
+    IndicatorImage::s_overlayWords.clear();
 }

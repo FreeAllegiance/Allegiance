@@ -44,7 +44,15 @@ public:
     return m_pcnxn;
   }
 
+  // A client logs on once per connection. The answer can come later, from another thread's question to Steam
+  bool GetLogonStarted() { return m_fLogonStarted; }
+  void SetLogonStarted() { m_fLogonStarted = true; }
+  bool GetLoggedOn()     { return m_fLoggedOn; }
+  void SetLoggedOn()     { m_fLoggedOn = true; }
+
 private:
+  bool m_fLogonStarted = false;
+  bool m_fLoggedOn = false;
   static const DWORD c_dwID;
   static const int c_cMaxPlayers;
   CFMConnection * m_pcnxn;

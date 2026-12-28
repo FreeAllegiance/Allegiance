@@ -104,6 +104,13 @@ public:
 
 };
 
+bool IsNonCriticalChat(const ChatInfo& chat)
+{
+    return !chat.IsFromPlayer()
+        && !chat.IsFromObjectModel()
+        && chat.GetChatTarget() != CHAT_INDIVIDUAL_NOFILTER;
+}
+
 //////////////////////////////////////////////////////////////////////////////
 //
 // ChatListPaneImpl
@@ -225,10 +232,7 @@ public:
 
     bool ChatIsNonCriticalMessage(ChatInfo * pchatinfo)
     {
-        return !pchatinfo->IsFromPlayer()
-            && !pchatinfo->IsFromObjectModel()
-            && pchatinfo->GetChatTarget() != CHAT_INDIVIDUAL_NOFILTER
-            && m_bPlayerChatsOnly;
+        return m_bPlayerChatsOnly && IsNonCriticalChat(*pchatinfo);
     }
 
     void OnDeleteChatMessage(ChatInfo* pchatInfo)

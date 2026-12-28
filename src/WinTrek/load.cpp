@@ -6,6 +6,9 @@
 #include <image.h>
 #include <paneimage.h>
 #include "valuetransform.h"
+#include "hangarbuttons.h"
+
+#include <set>
 
 const Money moneyLots = 0x7fffffff;
 
@@ -34,6 +37,376 @@ static  const char* GetBuyableName(IbuyableIGC*   ppt)
     }
 
 
+}
+
+static float GetSideAttribute(GlobalAttribute attribute)
+{
+    return trekClient.GetSide()->GetGlobalAttributeSet().GetAttribute(attribute);
+}
+
+ShipStatistics GetShipStatistics(const IhullTypeIGC* phull, float mass, float signature)
+{
+    ShipStatistics stats;
+    stats.maxSpeed = phull->GetMaxSpeed();
+    stats.acceleration = phull->GetThrust() / mass;
+    stats.turnRate = (phull->GetMaxTurnRate(c_axisYaw) + phull->GetMaxTurnRate(c_axisPitch) + phull->GetMaxTurnRate(c_axisRoll))
+        * (180.0f / (3.0f * pi));
+    stats.hitPoints = phull->GetHitPoints();
+    stats.energy = phull->GetMaxEnergy();
+    stats.scanRange = phull->GetScannerRange();
+    stats.signature = signature / GetSideAttribute(c_gaSignature);
+    stats.mass = mass;
+    stats.defense = phull->GetDefenseType();
+    return stats;
+}
+
+void GetFactoryLoadout(IhullTypeIGC* phull, IstationIGC* pstation, float* pmass, float* psignature)
+{
+    Money budget = moneyLots;
+    // the number that temporary ships get, because an open loadout has a ship with the default one, and no two can have the same
+    IshipIGC* pship = trekClient.CreateEmptyShip(-3);
+    trekClient.BuyDefaultLoadout(pship, pstation, phull, &budget);
+    *pmass = pship->GetMass();
+    *psignature = pship->GetSignature();
+    pship->Terminate();
+    pship->Release();
+}
+
+void LogShipStatistics(const char* szHull, const ShipStatistics& ship, const ShipStatistics& factory)
+{
+    debugf("Loadout statistics: %s (factory): speed %.2f (%.2f), acceleration %.2f (%.2f), turn rate %.2f (%.2f), hit points %.2f (%.2f), "
+        "energy %.2f (%.2f), scan range %.2f (%.2f), signature %.2f (%.2f), defense %d (%d)\n", szHull,
+        ship.maxSpeed, factory.maxSpeed, ship.acceleration, factory.acceleration, ship.turnRate, factory.turnRate,
+        ship.hitPoints, factory.hitPoints, ship.energy, factory.energy, ship.scanRange, factory.scanRange,
+        100.0f * ship.signature, 100.0f * factory.signature, (int)ship.defense, (int)factory.defense);
+}
+
+WeaponNumbers GetWeaponNumbers(IpartTypeIGC* ppartType)
+{
+    DataWeaponTypeIGC*  pdwt = (DataWeaponTypeIGC*)ppartType->GetData();
+    IprojectileTypeIGC* ppt  = trekClient.GetCore()->GetProjectileType(pdwt->projectileTypeID);
+    const bool          bAmmo = pdwt->cAmmoPerShot != 0;
+
+    WeaponNumbers numbers;
+    numbers.rate = 1.0f / pdwt->dtimeBurst;
+    numbers.damage = (ppt->GetPower() + ppt->GetBlastPower()) * numbers.rate * GetSideAttribute(c_gaDamageGuns);
+    numbers.speed = ppt->GetSpeed();
+    if (bAmmo)
+        numbers.speed *= GetSideAttribute(c_gaSpeedAmmo);
+    numbers.range = numbers.speed * ppt->GetLifespan();
+    if (!bAmmo)
+        numbers.range *= GetSideAttribute(c_gaLifespanEnergy);
+    numbers.damageClass = ppt->GetDamageType();
+    return numbers;
+}
+
+MissileNumbers GetMissileNumbers(IpartTypeIGC* ppartType)
+{
+    ImissileTypeIGC* pmt = (ImissileTypeIGC*)((IlauncherTypeIGC*)ppartType)->GetExpendableType();
+    const float lifespan = pmt->GetLifespan();
+
+    MissileNumbers numbers;
+    numbers.damage = (pmt->GetPower() + pmt->GetBlastPower()) * GetSideAttribute(c_gaDamageMissiles);
+    numbers.range = pmt->GetInitialSpeed() * lifespan + 0.5f * (pmt->GetAcceleration() * lifespan * lifespan);
+    numbers.lockTime = pmt->GetLockTime();
+    numbers.maxLock = pmt->GetMaxLock();
+    numbers.damageClass = pmt->GetDamageType();
+    return numbers;
+}
+
+bool HoldsProbes(IpartTypeIGC* ppartType)
+{
+    return ((IlauncherTypeIGC*)ppartType)->GetExpendableType()->GetObjectType() == OT_probeType;
+}
+
+ProbeNumbers GetProbeNumbers(IpartTypeIGC* ppartType)
+{
+    IprobeTypeIGC*      pprobe = (IprobeTypeIGC*)((IlauncherTypeIGC*)ppartType)->GetExpendableType();
+    DataProbeTypeIGC*   pdprt = (DataProbeTypeIGC*)pprobe->GetData();
+
+    ProbeNumbers numbers;
+    if (IprojectileTypeIGC* ppt = pprobe->GetProjectileType())
+    {
+        //Scan range for something with guns is the gun range
+        numbers.scanRange = ppt->GetLifespan() * ppt->GetSpeed() / 1.2f;
+        if (pprobe->GetAmmo() != 0)
+            numbers.scanRange *= GetSideAttribute(c_gaSpeedAmmo);
+    }
+    else
+        numbers.scanRange = pdprt->scannerRange * GetSideAttribute(c_gaScanRange);
+    numbers.visibility = pdprt->signature / GetSideAttribute(c_gaSignature);
+    numbers.hitPoints = pdprt->hitPoints;
+    numbers.lifespan = pdprt->lifespan;
+    return numbers;
+}
+
+MineNumbers GetMineNumbers(IpartTypeIGC* ppartType)
+{
+    DataMineTypeIGC* pdmt = (DataMineTypeIGC*)((IlauncherTypeIGC*)ppartType)->GetExpendableType()->GetData();
+
+    MineNumbers numbers;
+    numbers.damage = pdmt->power;
+    numbers.visibility = pdmt->signature / GetSideAttribute(c_gaSignature);
+    numbers.radius = pdmt->radius;
+    numbers.lifespan = pdmt->lifespan;
+    return numbers;
+}
+
+ShieldNumbers GetShieldNumbers(IpartTypeIGC* ppartType)
+{
+    DataShieldTypeIGC* pdst = (DataShieldTypeIGC*)ppartType->GetData();
+
+    ShieldNumbers numbers;
+    numbers.strength = pdst->maxStrength * GetSideAttribute(c_gaMaxShieldShip);
+    numbers.recharge = numbers.strength / (pdst->rateRegen * GetSideAttribute(c_gaShieldRegenerationShip));
+    numbers.defense = pdst->defenseType;
+    return numbers;
+}
+
+CloakNumbers GetCloakNumbers(IpartTypeIGC* ppartType, const IhullTypeIGC* phull, float maxEnergy)
+{
+    DataCloakTypeIGC* pdct = (DataCloakTypeIGC*)ppartType->GetData();
+    auto fnDuration = [phull](float consumption) {
+        const float recharge = phull->GetRechargeRate();
+        return consumption <= recharge ? -1.0f : phull->GetMaxEnergy() / (consumption - recharge);
+    };
+
+    CloakNumbers numbers;
+    numbers.cloaking = pdct->maxCloaking;
+    numbers.duration = fnDuration(pdct->energyConsumption);
+    numbers.longest = fnDuration(maxEnergy);
+    return numbers;
+}
+
+BoosterNumbers GetBoosterNumbers(IpartTypeIGC* ppartType, const IhullTypeIGC* phull, float maxThrust)
+{
+    DataAfterburnerTypeIGC* pdat = (DataAfterburnerTypeIGC*)ppartType->GetData();
+    const float speed = phull->GetMaxSpeed();
+    const float thrust = ((DataHullTypeIGC*)phull->GetData())->thrust; // without our technology //Imago 8/14/09
+
+    BoosterNumbers numbers;
+    numbers.maxSpeed = speed * (1.0f + (pdat->maxThrust / thrust));
+    numbers.fastest = speed * (1.0f + (maxThrust / thrust));
+    numbers.duration = phull->GetMaxFuel() / (pdat->maxThrust * pdat->fuelConsumption);
+    return numbers;
+}
+
+float GetChaffStrength(IpartTypeIGC* ppartType)
+{
+    DataChaffTypeIGC* pdct = (DataChaffTypeIGC*)((IlauncherTypeIGC*)ppartType)->GetExpendableType()->GetData();
+
+    return pdct->chaffStrength <= 1.0f ? pdct->chaffStrength / 2.0f : 1.0f - 1.0f / (2.0f * pdct->chaffStrength);
+}
+
+float GetPartSignature(IpartTypeIGC* ppartType)
+{
+    return ppartType->GetSignature() / GetSideAttribute(c_gaSignature);
+}
+
+Money GetShortfall(Money cost, Money money, Money shipValue)
+{
+    return std::max(cost - (shipValue + money), Money(0));
+}
+
+Money GetShortfall(Money cost)
+{
+    return GetShortfall(cost, trekClient.GetShipMoney(), trekClient.GetShip()->GetValue());
+}
+
+bool CanTeamCover(Money shortfall)
+{
+    for (ShipLinkIGC* psl = trekClient.GetSide()->GetShips()->first(); psl != NULL; psl = psl->next())
+    {
+        if (psl->data() != trekClient.GetShip())
+        {
+            PlayerInfo* ppi = (PlayerInfo*)(psl->data()->GetPrivateData());
+            if (ppi->GetMoney() >= shortfall)
+                return true;
+        }
+    }
+    return false;
+}
+
+void AskTeamForMoney(Money shortfall, IhullTypeIGC* phull)
+{
+    trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+    BEGIN_PFM_CREATE(trekClient.m_fm, pfmRequest, CS, REQUEST_MONEY)
+    END_PFM_CREATE
+    pfmRequest->amount = shortfall;
+    pfmRequest->hidFor = phull->GetObjectID();
+}
+
+bool IsSoldAt(IstationIGC* pstation, IbuyableIGC* pbuyable)
+{
+    return pbuyable->GetGroupID() >= 0 && pstation->CanBuy(pbuyable) && !pstation->IsObsolete(pbuyable);
+}
+
+bool CanMountAnywhere(const IhullTypeIGC* phull, IpartTypeIGC* ppartType)
+{
+    if (ppartType->GetEquipmentType() == ET_Pack)
+        return true;
+    if (ppartType->GetEquipmentType() != ET_Weapon)
+        return phull->CanMount(ppartType, 0);
+
+    for (Mount mount = 0; mount < phull->GetMaxWeapons(); mount++)
+    {
+        if (phull->CanMount(ppartType, mount))
+            return true;
+    }
+    return false;
+}
+
+void MountPart(IshipIGC* pship, EquipmentType et, Mount mount, IpartTypeIGC* ppartType)
+{
+    if (IpartIGC* ppart = pship->GetMountedPart(et, mount))
+        ppart->Terminate();
+    if (ppartType)
+    {
+        const short amount = IlauncherTypeIGC::IsLauncherType(ppartType->GetEquipmentType())
+            ? ((IlauncherTypeIGC*)ppartType)->GetAmount(pship) : 0x7fff;
+        pship->CreateAndAddPart(ppartType, mount, amount);
+    }
+}
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// What it takes to get a ship
+//
+//////////////////////////////////////////////////////////////////////////////
+
+// The item of our side that gives any of these techs, the sooner we can have it the better. NULL if nothing does.
+template <typename Gives>
+static IbucketIGC* FindInvestment(IsideIGC* pside, ObjectType type, const Gives& fnGives)
+{
+    IbucketIGC* pbucketBest = NULL;
+    int scoreBest = -1;
+    for (BucketLinkIGC* plink = pside->GetBuckets()->first(); plink != NULL; plink = plink->next())
+    {
+        IbucketIGC* pbucket = plink->data();
+        if (pbucket->GetBucketType() != type || !IsInvestmentGroupAllowed(pbucket->GetGroupID()) || !fnGives(pbucket))
+            continue;
+        const int score = pside->CanBuy(pbucket) ? 2 : IsInvestmentReached(pbucket, false) ? 1 : 0;
+        if (score > scoreBest)
+        {
+            pbucketBest = pbucket;
+            scoreBest = score;
+        }
+    }
+    return pbucketBest;
+}
+
+// "Research Stealth Fighter", or "Upgrade Heavy Class", which is a name that already says so
+static ZString GetResearchText(const ZString& strName, bool bStart)
+{
+    if (_strnicmp(strName, "Upgrade ", 8) == 0)
+        return ZString(bStart ? "Upgrade " : "upgrade ") + ((PCC)strName + 8);
+    return (bStart ? "Research " : "research ") + strName;
+}
+
+static ZString WithArticle(const char* szName)
+{
+    return ZString(strchr("AEIOUaeiou", szName[0]) ? "an " : "a ") + szName;
+}
+
+// Empty if our side can never have it, such as a ship of another faction. The base doesn't have it now.
+static ZString GetUnlockText(IsideIGC* pside, IstationIGC* pstation, IhullTypeIGC* phull)
+{
+    const TechTreeBitMask ttbmMissing = phull->GetRequiredTechs() - pside->GetTechs();
+    const TechTreeBitMask ttbmMissingHere = ttbmMissing - pstation->GetStationType()->GetLocalTechs();
+
+    // first what research gives
+    IbucketIGC* pbucketResearch = FindInvestment(pside, OT_development, [&ttbmMissingHere](IbucketIGC* pbucket) {
+        return !pbucket->GetCompleteF() && !(pbucket->GetEffectTechs() & ttbmMissingHere).GetAllZero();
+    });
+    TechTreeBitMask ttbmBase = ttbmMissing;     // and the rest comes with the base that sells it
+    for (BucketLinkIGC* plink = pside->GetBuckets()->first(); plink != NULL; plink = plink->next())
+    {
+        if (plink->data()->GetBucketType() == OT_development)
+            ttbmBase -= plink->data()->GetEffectTechs();
+    }
+
+    ZString strResearch;
+    ZString strFirst;
+    if (pbucketResearch)
+    {
+        const ZString strName = pbucketResearch->GetName();
+        const bool bSameName = _stricmp(strName, phull->GetName()) == 0;
+        std::vector<IbucketIGC*> needs;
+        if (!pside->CanBuy(pbucketResearch))
+            needs = GetInvestmentNeeds(pbucketResearch);
+        if (!needs.empty())
+            strFirst = needs[0]->GetName();
+        if (strFirst.IsEmpty() || strFirst == strName) // some have the same name as the one before them
+            strResearch = GetResearchText(strName, true);
+        else
+        {
+            strResearch = (needs[0]->GetBucketType() == OT_stationType ? "Build " + strFirst : GetResearchText(strFirst, true))
+                + ", then " + (bSameName ? ZString("research it") : GetResearchText(strName, false));
+        }
+    }
+
+    if (ttbmBase <= pstation->GetStationType()->GetLocalTechs())
+        return strResearch;
+
+    for (StationLinkIGC* psl = pside->GetStations()->first(); psl != NULL; psl = psl->next())
+    {
+        const IstationTypeIGC* pst = psl->data()->GetStationType();
+        if (ttbmBase <= pst->GetLocalTechs())
+            return pbucketResearch ? strResearch + ", dock at " + pst->GetName() : "Dock at " + WithArticle(pst->GetName());
+    }
+
+    IbucketIGC* pbucketBase = FindInvestment(pside, OT_stationType, [&ttbmBase](IbucketIGC* pbucket) {
+        return ttbmBase <= (((IstationTypeIGC*)pbucket->GetBuyable())->GetLocalTechs() | pbucket->GetEffectTechs());
+    });
+    if (!pbucketBase)
+        return ZString();
+    if (strFirst == ZString(pbucketBase->GetName()))
+        return strResearch; // it already says to build that
+    return pbucketResearch ? strResearch + ", build " + pbucketBase->GetName() : "Build " + WithArticle(pbucketBase->GetName());
+}
+
+std::vector<ShipOffer> GetShipOffers(IstationIGC* pstation, IhullTypeIGC* phullCurrent, bool bLocked)
+{
+    std::vector<ShipOffer> offers;
+    IsideIGC* pside = trekClient.GetSide();
+    for (HullTypeLinkIGC* plink = trekClient.m_pCoreIGC->GetHullTypes()->first(); plink != NULL; plink = plink->next())
+    {
+        IhullTypeIGC* phull = plink->data();
+        if (phull == phullCurrent || IsSoldAt(pstation, phull))
+            offers.push_back({ phull, ZString() });
+        else if (bLocked && phull->GetGroupID() >= 0 && !pstation->CanBuy(phull))
+        {
+            const ZString strUnlock = GetUnlockText(pside, pstation, phull);
+            if (!strUnlock.IsEmpty())
+                offers.push_back({ phull, strUnlock });
+        }
+    }
+
+    // Of each line of versions only one shows: what we have now, or else the first that we can get.
+    std::set<IhullTypeIGC*> later;
+    for (const ShipOffer& offer : offers)
+    {
+        for (IhullTypeIGC* phull = offer.phull->GetSuccessorHullType(); phull != NULL; phull = phull->GetSuccessorHullType())
+            later.insert(phull);
+    }
+    offers.erase(std::remove_if(offers.begin(), offers.end(), [&later, pstation](const ShipOffer& offer) {
+        if (offer.strUnlock.IsEmpty())
+            return false;
+        for (IhullTypeIGC* phull = offer.phull->GetSuccessorHullType(); phull != NULL; phull = phull->GetSuccessorHullType())
+        {
+            if (pstation->CanBuy(phull))
+                return true;
+        }
+        return later.count(offer.phull) > 0;
+    }), offers.end());
+    return offers;
+}
+
+IshipIGC* CreateShipToBuy(IstationIGC* pstation, IhullTypeIGC* phull)
+{
+    IshipIGC* pship = trekClient.CreateEmptyShip(-3);
+    trekClient.ReplaceLoadout(pship, pstation, phull, moneyLots, trekClient.m_customLoadouts[0]);
+    return pship;
 }
 
 bool g_bTest = false;
@@ -322,6 +695,7 @@ public:
     TRef<ButtonPane> m_pbuttonNext;
     TRef<ButtonPane> m_pbuttonPrevious;
     TRef<ButtonPane> m_pbuttonLaunch;
+    bool             m_bEdited = false; // the player changed something since the ship was copied or bought
     TRef<ButtonPane> m_pbuttonBuy;
     TRef<ButtonPane> m_pbuttonConfirm;
     TRef<ButtonPane> m_pbuttonBack;
@@ -522,20 +896,14 @@ public:
         // calculate the mass and signature of the default loadout
         IshipIGC*   pshipSource = trekClient.GetShip()->GetSourceShip();
 
-        Money budget = moneyLots;
-        m_pship = trekClient.CreateEmptyShip();
-
-        trekClient.BuyDefaultLoadout(m_pship, trekClient.GetShip()->GetStation(), 
-            pshipSource->GetBaseHullType(), &budget);
-        m_fSpecMass = m_pship->GetMass();
-        m_fSpecSignature = m_pship->GetSignature();
-        m_pship->Terminate();
-        m_pship->Release();
+        GetFactoryLoadout(pshipSource->GetBaseHullType(), trekClient.GetShip()->GetStation(), &m_fSpecMass, &m_fSpecSignature);
 
         // copy their current loadout, upgrading if we can.
         m_pship = trekClient.CreateEmptyShip();
         trekClient.RestoreLoadout(pshipSource, m_pship, trekClient.GetShip()->GetStation(),
-                                  trekClient.GetMoney() + pshipSource->GetValue());
+                                  trekClient.GetShipMoney() + pshipSource->GetValue());
+        if (m_pship->GetBaseHullType() == NULL)
+            m_pship->SetBaseHullType(pshipSource->GetBaseHullType()); // no ship here fits, so it shows the one we have
 
         InitializeMDL();
         InitializePanes();
@@ -852,8 +1220,8 @@ public:
             ZString str2 = ZString(pside->GetCivilization()->GetIconName()).ToLower() + "hullinfobmp";
             m_pwrapImageHullCiv->SetImage(GetModeler()->LoadImage(str2, false));
         } else {
-            m_pwrapImageCiv->SetImage(GetModeler()->LoadImage("loadoutpanemp", false));
-            m_pwrapImageHullCiv->SetImage(GetModeler()->LoadImage("hullinfomp", false));
+            m_pwrapImageCiv->SetImage(GetModeler()->LoadImage("loadoutpanebmp", false));
+            m_pwrapImageHullCiv->SetImage(GetModeler()->LoadImage("hullinfobmp", false));
         }
     }
 
@@ -987,72 +1355,49 @@ public:
     {
         SetHullTitle();
 
-        float acceleration = m_phullType->GetThrust() / m_pship->GetMass();
-        float turnRate =
-              (
-                  m_phullType->GetMaxTurnRate(c_axisYaw)
-                + m_phullType->GetMaxTurnRate(c_axisPitch)
-                + m_phullType->GetMaxTurnRate(c_axisRoll)
-              )
-              * (180.0f / (3.0f * pi));
+        const ShipStatistics ship = GetShipStatistics(m_phullType, m_pship->GetMass(), m_pship->GetSignature());
+        const ShipStatistics factory = GetShipStatistics(m_phullTypeBase, m_fSpecMass, m_fSpecSignature);
 
-        float accelerationBase = m_phullTypeBase->GetThrust() / m_fSpecMass;
-        float turnRateBase =
-              (
-                  m_phullTypeBase->GetMaxTurnRate(c_axisYaw)
-                + m_phullTypeBase->GetMaxTurnRate(c_axisPitch)
-                + m_phullTypeBase->GetMaxTurnRate(c_axisRoll)
-              )
-            * (180.0f / (3.0f * pi));
+        m_pnumberHullMaxSpeed->SetValue(ship.maxSpeed / m_maxMaxSpeed);
+        m_pnumberHullAcceleration->SetValue(ship.acceleration / m_maxAcceleration);
+        m_pnumberHullTurnRate->SetValue(ship.turnRate / m_maxTurnRate);
+        m_pnumberHullHitPoints->SetValue(ship.hitPoints / m_maxHitPoints);
+        m_pnumberHullEnergy->SetValue(ship.energy / m_maxEnergy);
+        m_pnumberHullScanRange->SetValue(ship.scanRange / m_maxScanRange);
+        m_pnumberHullSignature->SetValue((1/ship.signature) / m_maxHullSignature);
+        m_pnumberHullMass->SetValue(ship.mass / m_maxHullMass);
 
-        const GlobalAttributeSet&   ga = trekClient.GetSide()->GetGlobalAttributeSet();
+        m_pnumberHullMaxSpeedNumber->SetValue(ship.maxSpeed);
+        m_pnumberHullAccelerationNumber->SetValue(ship.acceleration);
+        m_pnumberHullTurnRateNumber->SetValue(ship.turnRate);
+        m_pnumberHullHitPointsNumber->SetValue(ship.hitPoints);
+        m_pnumberHullEnergyNumber->SetValue(ship.energy);
+        m_pnumberHullScanRangeNumber->SetValue(ship.scanRange);
+        m_pnumberHullSignatureNumber->SetValue(ship.signature * 100);
+        m_pnumberHullMassNumber->SetValue(ship.mass);
 
-        float   maxSpeed = m_phullType->GetMaxSpeed();
-        float   hitPoints = m_phullType->GetHitPoints();
-        float   maxEnergy = m_phullType->GetMaxEnergy();
-        float   scannerRange = m_phullType->GetScannerRange();
-        float   signature = m_pship->GetSignature() / ga.GetAttribute(c_gaSignature);
-        float   specSignature = m_fSpecSignature / ga.GetAttribute(c_gaSignature);
+        m_pnumberBaseHullMaxSpeed->SetValue(factory.maxSpeed / m_maxMaxSpeed);
+        m_pnumberBaseHullAcceleration->SetValue(factory.acceleration / m_maxAcceleration);
+        m_pnumberBaseHullTurnRate->SetValue(factory.turnRate / m_maxTurnRate);
+        m_pnumberBaseHullHitPoints->SetValue(factory.hitPoints / m_maxHitPoints);
+        m_pnumberBaseHullEnergy->SetValue(factory.energy / m_maxEnergy);
+        m_pnumberBaseHullScanRange->SetValue(factory.scanRange / m_maxScanRange);
+        m_pnumberBaseHullSignature->SetValue((1/factory.signature) / m_maxHullSignature);
+        m_pnumberBaseHullMass->SetValue(factory.mass / m_maxHullMass);
 
-        m_pnumberHullMaxSpeed    ->SetValue(maxSpeed     / m_maxMaxSpeed     );
-        m_pnumberHullAcceleration->SetValue(acceleration                   / m_maxAcceleration );
-        m_pnumberHullTurnRate    ->SetValue(turnRate                       / m_maxTurnRate     );
-        m_pnumberHullHitPoints   ->SetValue(hitPoints    / m_maxHitPoints    );
-        m_pnumberHullEnergy      ->SetValue(maxEnergy    / m_maxEnergy       );
-        m_pnumberHullScanRange   ->SetValue(scannerRange / m_maxScanRange    );
-        m_pnumberHullSignature   ->SetValue((1/signature)    / m_maxHullSignature);
-        m_pnumberHullMass        ->SetValue(m_pship->GetMass()             / m_maxHullMass     );
+        m_pnumberBaseHullMaxSpeedNumber->SetValue(factory.maxSpeed);
+        m_pnumberBaseHullAccelerationNumber->SetValue(factory.acceleration);
+        m_pnumberBaseHullTurnRateNumber->SetValue(factory.turnRate);
+        m_pnumberBaseHullHitPointsNumber->SetValue(factory.hitPoints);
+        m_pnumberBaseHullEnergyNumber->SetValue(factory.energy);
+        m_pnumberBaseHullScanRangeNumber->SetValue(factory.scanRange);
+        m_pnumberBaseHullSignatureNumber->SetValue(factory.signature * 100);
+        m_pnumberBaseHullMassNumber->SetValue(factory.mass);
 
-        m_pnumberHullMaxSpeedNumber    ->SetValue(maxSpeed);
-        m_pnumberHullAccelerationNumber->SetValue(acceleration);
-        m_pnumberHullTurnRateNumber    ->SetValue(turnRate);
-        m_pnumberHullHitPointsNumber   ->SetValue(hitPoints);
-        m_pnumberHullEnergyNumber      ->SetValue(maxEnergy);
-        m_pnumberHullScanRangeNumber   ->SetValue(scannerRange);
-        m_pnumberHullSignatureNumber   ->SetValue(signature * 100);
-        m_pnumberHullMassNumber        ->SetValue(m_pship->GetMass());
+        m_pnumberHullDefenseClass       ->SetValue(ship.defense);
+        m_pnumberBaseHullDefenseClass   ->SetValue(factory.defense);
 
-        m_pnumberBaseHullMaxSpeed    ->SetValue(m_phullTypeBase->GetMaxSpeed() / m_maxMaxSpeed);
-        m_pnumberBaseHullAcceleration->SetValue(accelerationBase / m_maxAcceleration);
-        m_pnumberBaseHullTurnRate    ->SetValue(turnRateBase / m_maxTurnRate);
-        m_pnumberBaseHullHitPoints   ->SetValue(m_phullTypeBase->GetHitPoints() / m_maxHitPoints);
-        m_pnumberBaseHullEnergy      ->SetValue(m_phullTypeBase->GetMaxEnergy() / m_maxEnergy);
-        m_pnumberBaseHullScanRange   ->SetValue(m_phullTypeBase->GetScannerRange() / m_maxScanRange);
-        m_pnumberBaseHullSignature   ->SetValue((1/specSignature) / m_maxHullSignature);
-        m_pnumberBaseHullMass        ->SetValue(m_fSpecMass / m_maxHullMass);
-
-        m_pnumberBaseHullMaxSpeedNumber    ->SetValue(m_phullTypeBase->GetMaxSpeed());
-        m_pnumberBaseHullAccelerationNumber->SetValue(accelerationBase);
-        m_pnumberBaseHullTurnRateNumber    ->SetValue(turnRateBase);
-        m_pnumberBaseHullHitPointsNumber   ->SetValue(m_phullTypeBase->GetHitPoints());
-        m_pnumberBaseHullEnergyNumber      ->SetValue(m_phullTypeBase->GetMaxEnergy());
-        m_pnumberBaseHullScanRangeNumber   ->SetValue(m_phullTypeBase->GetScannerRange());
-        m_pnumberBaseHullSignatureNumber   ->SetValue(specSignature * 100);
-        m_pnumberBaseHullMassNumber        ->SetValue(m_fSpecMass);
-
-        m_pnumberHullDefenseClass       ->SetValue(m_phullType->GetDefenseType());
-        m_pnumberBaseHullDefenseClass   ->SetValue(m_phullTypeBase->GetDefenseType());
-
+        LogShipStatistics(m_phullTypeBase->GetName(), ship, factory);
 
     }
 
@@ -1064,121 +1409,73 @@ public:
 
     void UpdateWeaponPartInfo(IpartTypeIGC* ppartType)
     {
-        const GlobalAttributeSet&   ga = trekClient.GetSide()->GetGlobalAttributeSet();
+        const WeaponNumbers numbers = GetWeaponNumbers(ppartType);
 
-        DataWeaponTypeIGC*  pdwt = (DataWeaponTypeIGC*)ppartType->GetData();
-        IprojectileTypeIGC* ppt  = trekClient.GetCore()->GetProjectileType(pdwt->projectileTypeID);
+        m_pnumberWeaponDamage->SetValue(numbers.damage / m_maxWeaponPower);
+        m_pnumberWeaponRange ->SetValue(numbers.range / m_maxWeaponRange);
+        m_pnumberWeaponSpeed ->SetValue(numbers.speed / m_maxWeaponSpeed);
+        m_pnumberWeaponRate  ->SetValue(numbers.rate  / m_maxWeaponRate);
 
-        float   rate  = 1.0f / pdwt->dtimeBurst;
-        float   power = (ppt->GetPower() + ppt->GetBlastPower()) * rate * ga.GetAttribute(c_gaDamageGuns);
-        bool    bAmmo = pdwt->cAmmoPerShot != 0;
-        float   speed = ppt->GetSpeed();
-        if (bAmmo)
-            speed *= ga.GetAttribute(c_gaSpeedAmmo);
+        m_pnumberWeaponDamageNumber->SetValue(numbers.damage);
+        m_pnumberWeaponRangeNumber ->SetValue(numbers.range);       // !!! should get a 'm' suffix
+        m_pnumberWeaponSpeedNumber ->SetValue(numbers.speed);       // !!! should get a 'mps' suffix
+        m_pnumberWeaponRateNumber  ->SetValue(numbers.rate);        // !!! should get a '/s' suffix
 
-        float   range = speed * ppt->GetLifespan();
-        if (!bAmmo)
-            range *= ga.GetAttribute(c_gaLifespanEnergy);
-
-        m_pnumberWeaponDamage->SetValue(power / m_maxWeaponPower);
-        m_pnumberWeaponRange ->SetValue(range / m_maxWeaponRange);
-        m_pnumberWeaponSpeed ->SetValue(speed / m_maxWeaponSpeed);
-        m_pnumberWeaponRate  ->SetValue(rate  / m_maxWeaponRate);
-
-        m_pnumberWeaponDamageNumber->SetValue(power);
-        m_pnumberWeaponRangeNumber ->SetValue(range);               // !!! should get a 'm' suffix
-        m_pnumberWeaponSpeedNumber ->SetValue(speed);               // !!! should get a 'mps' suffix
-        m_pnumberWeaponRateNumber  ->SetValue(rate);                // !!! should get a '/s' suffix
-
-        m_pnumberWeaponDamageBonus ->SetValue(ppt->GetDamageType());
-
+        m_pnumberWeaponDamageBonus ->SetValue(numbers.damageClass);
     }
 
     void UpdateMagazinePartInfo(IpartTypeIGC* ppartType)
     {
-        const GlobalAttributeSet&   ga = trekClient.GetSide()->GetGlobalAttributeSet();
+        const MissileNumbers numbers = GetMissileNumbers(ppartType);
 
-        ImissileTypeIGC* pmt = (ImissileTypeIGC*)((IlauncherTypeIGC*)ppartType)->GetExpendableType();
-        
-        float power    = (pmt->GetPower() + pmt->GetBlastPower()) * ga.GetAttribute(c_gaDamageMissiles);
-        float lifespan = pmt->GetLifespan();
-        float range    = pmt->GetInitialSpeed() * lifespan + 0.5f * (pmt->GetAcceleration() * lifespan * lifespan);
-        float lockTime = pmt->GetLockTime();
-        float lock     = pmt->GetMaxLock();
+        m_pnumberMagazineDamage  ->SetValue(numbers.damage / (m_maxMagazineHitDamage + m_maxMagazineAreaDamage));
+        m_pnumberMagazineRange   ->SetValue(numbers.range / m_maxMagazineRange);
+        m_pnumberMagazineLockTime->SetValue(numbers.lockTime / m_maxMagazineLockTime);
+        m_pnumberMagazineMaxLock ->SetValue(numbers.maxLock);
 
-        m_pnumberMagazineDamage  ->SetValue(power / (m_maxMagazineHitDamage + m_maxMagazineAreaDamage));
-        m_pnumberMagazineRange   ->SetValue(range / m_maxMagazineRange);
-        m_pnumberMagazineLockTime->SetValue(lockTime / m_maxMagazineLockTime);
-        m_pnumberMagazineMaxLock ->SetValue(lock);
+        m_pnumberMagazineDamageNumber  ->SetValue(numbers.damage);
+        m_pnumberMagazineRangeNumber   ->SetValue(numbers.range);               // !!! Should get a 'm' suffix
+        m_pnumberMagazineLockTimeNumber->SetValue(numbers.lockTime);            // !!! Should get a 's' suffix
+        m_pnumberMagazineMaxLockNumber ->SetValue(numbers.maxLock * 100.0f);    // !!! Should get a '%' suffix
 
-        m_pnumberMagazineDamageNumber  ->SetValue(power);
-        m_pnumberMagazineRangeNumber   ->SetValue(range);               // !!! Should get a 'm' suffix
-        m_pnumberMagazineLockTimeNumber->SetValue(lockTime);            // !!! Should get a 's' suffix
-        m_pnumberMagazineMaxLockNumber ->SetValue(lock * 100.0f);       // !!! Should get a '%' suffix
-
-        m_pnumberMagazineDamageBonus ->SetValue(pmt->GetDamageType());
+        m_pnumberMagazineDamageBonus ->SetValue(numbers.damageClass);
     }
 
     void UpdateDispenserPartInfo(IpartTypeIGC* ppartType)
     {
-        const GlobalAttributeSet&   ga = trekClient.GetSide()->GetGlobalAttributeSet();
-
-        IexpendableTypeIGC*     pet = ((IlauncherTypeIGC*)ppartType)->GetExpendableType();
-
-        if (pet->GetObjectType() == OT_probeType)
+        if (HoldsProbes(ppartType))
         {
-            DataProbeTypeIGC* pdprt = (DataProbeTypeIGC*)(pet->GetData());
-    
-            float   scanRange;
-            {
-                IprojectileTypeIGC* ppt = ((IprobeTypeIGC*)pet)->GetProjectileType();
-                if (ppt)
-                {
-                    //Scan range for something with guns is the gun range
-                    scanRange = ppt->GetLifespan() * ppt->GetSpeed() / 1.2f;
-                    if (((IprobeTypeIGC*)pet)->GetAmmo() != 0)
-                        scanRange *= trekClient.GetSide()->GetGlobalAttributeSet().GetAttribute(c_gaSpeedAmmo);
-                }
-                else
-                    scanRange = pdprt->scannerRange * ga.GetAttribute(c_gaScanRange);
-            }
-            float   signature = pdprt->signature / ga.GetAttribute(c_gaSignature);
+            const ProbeNumbers numbers = GetProbeNumbers(ppartType);
 
-            m_pnumberProbeScanRange         ->SetValue(scanRange / m_maxProbeScanRange);
-            m_pnumberProbeVisibility        ->SetValue(signature);
-            m_pnumberProbeHitPts            ->SetValue(pdprt->hitPoints / m_maxProbeHitPts);
-            m_pnumberProbeLifespan          ->SetValue(pdprt->lifespan / m_maxProbeLifespan);
-        
-            m_pnumberProbeScanRangeNumber   ->SetValue(scanRange);        //Should get a 'm' suffix
-            m_pnumberProbeVisibilityNumber  ->SetValue(signature * 100.0f);  //Should get a '%' suffix
-            m_pnumberProbeHitPtsNumber      ->SetValue(pdprt->hitPoints);
-            m_pnumberProbeLifespanNumber    ->SetValue(pdprt->lifespan);            //Should get a 's' suffix
+            m_pnumberProbeScanRange         ->SetValue(numbers.scanRange / m_maxProbeScanRange);
+            m_pnumberProbeVisibility        ->SetValue(numbers.visibility);
+            m_pnumberProbeHitPts            ->SetValue(numbers.hitPoints / m_maxProbeHitPts);
+            m_pnumberProbeLifespan          ->SetValue(numbers.lifespan / m_maxProbeLifespan);
+
+            m_pnumberProbeScanRangeNumber   ->SetValue(numbers.scanRange);              //Should get a 'm' suffix
+            m_pnumberProbeVisibilityNumber  ->SetValue(numbers.visibility * 100.0f);    //Should get a '%' suffix
+            m_pnumberProbeHitPtsNumber      ->SetValue(numbers.hitPoints);
+            m_pnumberProbeLifespanNumber    ->SetValue(numbers.lifespan);               //Should get a 's' suffix
         }
         else
         {
-            DataMineTypeIGC* pdmt = (DataMineTypeIGC*)(pet->GetData());
+            const MineNumbers numbers = GetMineNumbers(ppartType);
 
-            float   signature = pdmt->signature / ga.GetAttribute(c_gaSignature);
-    
-            m_pnumberMineDamage          ->SetValue(pdmt->power / m_maxMineDamage);
-            m_pnumberMineVisibility      ->SetValue(signature);
-            m_pnumberMineRadius          ->SetValue(pdmt->radius / m_maxMineRadius);
-            m_pnumberMineLifespan        ->SetValue(pdmt->lifespan / m_maxMineLifespan);
-        
-            m_pnumberMineDamageNumber    ->SetValue(pdmt->power);
-            m_pnumberMineVisibilityNumber->SetValue(signature * 100.0f);  //Should get a '%' suffix
-            m_pnumberMineRadiusNumber    ->SetValue(pdmt->radius);              //Should get a 'm' suffix
-            m_pnumberMineLifespanNumber  ->SetValue(pdmt->lifespan);            //Should get a 's' suffix
+            m_pnumberMineDamage          ->SetValue(numbers.damage / m_maxMineDamage);
+            m_pnumberMineVisibility      ->SetValue(numbers.visibility);
+            m_pnumberMineRadius          ->SetValue(numbers.radius / m_maxMineRadius);
+            m_pnumberMineLifespan        ->SetValue(numbers.lifespan / m_maxMineLifespan);
+
+            m_pnumberMineDamageNumber    ->SetValue(numbers.damage);
+            m_pnumberMineVisibilityNumber->SetValue(numbers.visibility * 100.0f);   //Should get a '%' suffix
+            m_pnumberMineRadiusNumber    ->SetValue(numbers.radius);                //Should get a 'm' suffix
+            m_pnumberMineLifespanNumber  ->SetValue(numbers.lifespan);              //Should get a 's' suffix
         }
     }
 
     void UpdateChaffLauncherPartInfo(IpartTypeIGC* ppartType)
     {
-        DataChaffTypeIGC* pdct = (DataChaffTypeIGC*)
-                                 ((((IlauncherTypeIGC*)ppartType)->GetExpendableType())->GetData());
-
-        float effectiveness = (pdct->chaffStrength <= 1.0f) ?
-                               pdct->chaffStrength / 2.0f : 1.0f - 1.0f/(2.0f * pdct->chaffStrength);
+        const float effectiveness = GetChaffStrength(ppartType);
 
         m_pnumberChaffStrength ->SetValue(effectiveness / m_maxChaffStrength);
         m_pnumberChaffStrengthNumber->SetValue(effectiveness * 100);            //Should get a % suffix
@@ -1186,41 +1483,26 @@ public:
 
     void UpdateShieldPartInfo(IpartTypeIGC* ppartType)
     {
-        const GlobalAttributeSet&   ga = trekClient.GetSide()->GetGlobalAttributeSet();
+        const ShieldNumbers numbers = GetShieldNumbers(ppartType);
 
-        DataShieldTypeIGC* pdst = (DataShieldTypeIGC*)ppartType->GetData();
+        m_pnumberShieldRegen   ->SetValue(numbers.recharge / m_maxShieldRegen);
+        m_pnumberShieldHitPts  ->SetValue(numbers.strength / m_maxShieldHitPts);
 
-        float maxStrength = pdst->maxStrength * ga.GetAttribute(c_gaMaxShieldShip);
-        float regen = maxStrength / (pdst->rateRegen * ga.GetAttribute(c_gaShieldRegenerationShip));
+        m_pnumberShieldRegenNumber   ->SetValue(numbers.recharge);      //Should have a 's' suffix
+        m_pnumberShieldHitPtsNumber  ->SetValue(numbers.strength);
 
-        m_pnumberShieldRegen   ->SetValue(regen / m_maxShieldRegen);
-        m_pnumberShieldHitPts  ->SetValue(maxStrength / m_maxShieldHitPts);
-
-        m_pnumberShieldRegenNumber   ->SetValue(regen);       //Should have a 's' suffix
-        m_pnumberShieldHitPtsNumber  ->SetValue(maxStrength);
-
-        m_pnumberShieldDefenseClass     ->SetValue(pdst->defenseType);
+        m_pnumberShieldDefenseClass     ->SetValue(numbers.defense);
     }
 
     void UpdateCloakPartInfo(IpartTypeIGC* ppartType)
     {
-        DataCloakTypeIGC* pdct = (DataCloakTypeIGC*)ppartType->GetData();
+        const CloakNumbers numbers = GetCloakNumbers(ppartType, m_pship->GetHullType(), m_maxCloakEnergy);
 
-        m_pnumberCloakCloaking  ->SetValue(pdct->maxCloaking);
-        m_pnumberCloakCloakingNumber ->SetValue(pdct->maxCloaking * 100);       //Should get a '%' suffix
+        m_pnumberCloakCloaking  ->SetValue(numbers.cloaking);
+        m_pnumberCloakCloakingNumber ->SetValue(numbers.cloaking * 100);        //Should get a '%' suffix
 
-        const IhullTypeIGC* pht = m_pship->GetHullType();
-        float recharge  = pht->GetRechargeRate();
-        float maxEnergy = pht->GetMaxEnergy();
-
-        float duration = pdct->energyConsumption <= recharge ?
-                         -1.0f : maxEnergy / (pdct->energyConsumption - recharge);
-
-        float maxDuration = m_maxCloakEnergy <= recharge ?
-                            -1.0 : maxEnergy / (m_maxCloakEnergy - recharge);
-
-        m_pnumberCloakDuration  ->SetValue(duration/maxDuration);
-        m_pnumberCloakDurationNumber ->SetValue(duration);                      //Should get a 's' suffix
+        m_pnumberCloakDuration  ->SetValue(numbers.duration / numbers.longest);
+        m_pnumberCloakDurationNumber ->SetValue(numbers.duration);              //Should get a 's' suffix
     }
 
     void UpdatePackPartInfo(IpartIGC* ppart, IpartTypeIGC* ppartType)
@@ -1229,22 +1511,13 @@ public:
 
     void UpdateAfterburnerPartInfo(IpartTypeIGC* ppartType)
     {
-        DataAfterburnerTypeIGC* pdat = (DataAfterburnerTypeIGC*)ppartType->GetData();
+        const BoosterNumbers numbers = GetBoosterNumbers(ppartType, m_phullType, m_maxAfterburnerMaxThrust);
 
-        float   hullSpeed = m_phullType->GetMaxSpeed();
-        float   hullThrust = m_phullType->GetThrust();
-        float   hullThrust_noga = ((DataHullTypeIGC*)m_phullType->GetData())->thrust;
+        m_pnumberAfterburnerMaxSpeed->SetValue(numbers.maxSpeed / numbers.fastest);
+        m_pnumberAfterburnerBurnRate    ->SetValue(numbers.duration / m_maxAfterburnerBurnRate);
 
-        float   maxSpeed         = hullSpeed * (1.0f + (pdat->maxThrust / hullThrust_noga)); //Imago 8/14/09
-        float   absoluteMaxSpeed = hullSpeed * (1.0f + (m_maxAfterburnerMaxThrust / hullThrust_noga));
-
-        float   endurance    = m_phullType->GetMaxFuel() / (pdat->maxThrust * pdat->fuelConsumption);
-        
-        m_pnumberAfterburnerMaxSpeed->SetValue(maxSpeed / absoluteMaxSpeed);
-        m_pnumberAfterburnerBurnRate    ->SetValue(endurance    / m_maxAfterburnerBurnRate);
-        
-        m_pnumberAfterburnerMaxSpeedNumber->SetValue(maxSpeed);       //Should have a 'mps' suffix
-        m_pnumberAfterburnerBurnRateNumber    ->SetValue(endurance);          //Should have a 's' suffix
+        m_pnumberAfterburnerMaxSpeedNumber->SetValue(numbers.maxSpeed);         //Should have a 'mps' suffix
+        m_pnumberAfterburnerBurnRateNumber    ->SetValue(numbers.duration);     //Should have a 's' suffix
     }
 
     void UpdatePartInfo(Slot* pslot, IpartIGC* ppart, IpartTypeIGC* ppartType)
@@ -1256,7 +1529,7 @@ public:
 
             if (ppartType->GetEquipmentType() == ET_Dispenser)
             {
-                if (((IlauncherTypeIGC*)ppartType)->GetExpendableType()->GetObjectType() == OT_probeType)
+                if (HoldsProbes(ppartType))
                     m_pnumberEquipmentType->SetValue(ppartType->GetEquipmentType());
                 else
                     m_pnumberEquipmentType->SetValue(-4); // equipmentTypeMine
@@ -1268,7 +1541,7 @@ public:
 
             m_pstringPartDescription->SetValue(ppartType->GetDescription()         );
 
-            float   signature = ppartType->GetSignature() / trekClient.GetSide()->GetGlobalAttributeSet().GetAttribute(c_gaSignature);
+            float   signature = GetPartSignature(ppartType);
             m_pnumberSignature      ->SetValue(signature / m_maxPartSignature);
             m_pnumberMass           ->SetValue(ppartType->GetMass() / m_maxPartMass);
             
@@ -1423,6 +1696,7 @@ public:
 
     void SellPart(Slot* pslot)
     {
+        m_bEdited = true;
         IpartIGC* ppart = pslot->GetPart();
         if (ppart != NULL)
         {
@@ -1471,6 +1745,7 @@ public:
         }
 	//AaronMoore 1/10
         trekClient.ReplaceLoadout(m_pship, trekClient.GetShip()->GetStation(), phullType, moneyLots, loadoutList);
+        m_bEdited = true;
     }
 
     void BuyHull(IhullTypeIGC* phullType)
@@ -1497,9 +1772,13 @@ public:
 
     bool OnButtonLaunch()
     {
-        if ((trekClient.GetShip()->GetValue() + trekClient.GetMoney()) >= m_pship->GetValue())
+        if (!HangarLaunchOpen(trekClient.GetSecondsToLaunch())) return true;
+        if (GetShortfall(m_pship->GetValue()) == 0)
         {
-            if (trekClient.GetShip()->GetParentShip() != NULL)
+            // leaving another ship gets us the last used one, which has to be the one shown here
+            const bool bAboard = trekClient.GetShip()->GetParentShip() != NULL;
+            trekClient.RememberShip(m_pship, m_bEdited || bAboard);
+            if (bAboard)
                 trekClient.DisembarkAndBuy(m_pship, true);
             else
                 trekClient.BuyLoadout(m_pship, true);
@@ -1510,22 +1789,17 @@ public:
 
     bool OnButtonBuy()
     {
-        Money   cost = m_pship->GetValue() - (trekClient.GetShip()->GetValue() + trekClient.GetMoney());
-        if (cost > 0)
-        {
-            trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
-            BEGIN_PFM_CREATE(trekClient.m_fm, pfmRequest, CS, REQUEST_MONEY)
-            END_PFM_CREATE
-            pfmRequest->amount = cost;
-            pfmRequest->hidFor = m_pship->GetBaseHullType()->GetObjectID();
+        const Money shortfall = GetShortfall(m_pship->GetValue());
+        if (shortfall > 0)
+            AskTeamForMoney(shortfall, m_pship->GetBaseHullType());
+        else {
+            const bool bAboard = trekClient.GetShip()->GetParentShip() != NULL;
+            trekClient.RememberShip(m_pship, m_bEdited || bAboard || !m_pship->EquivalentShip(trekClient.GetShip())); //#158 Imago 7/10
+            if (bAboard)
+                trekClient.DisembarkAndBuy(m_pship, false);
+            else
+                trekClient.BuyLoadout(m_pship, false);
         }
-        else if (trekClient.GetShip()->GetParentShip() != NULL) {
-            trekClient.DisembarkAndBuy(m_pship, false);
-			trekClient.SaveCustomLoadout(m_pship, 0); //#158 Imago 7/10                
-		} else {
-            trekClient.BuyLoadout(m_pship, false);
-			trekClient.SaveCustomLoadout(m_pship, 0); //#158 Imago 7/10 ...lazy
-		}
 
         return true;
     }
@@ -1640,6 +1914,7 @@ public:
     {
         Money budget = moneyLots;
         trekClient.BuyDefaultLoadout (m_pship, trekClient.GetShip()->GetStation(), m_phullTypeBase, &budget);
+        m_bEdited = true;
 		trekClient.SaveCustomLoadout(m_pship, 0); //#158 Imago 7/10
 
         UpdateHullType();
@@ -1655,26 +1930,7 @@ public:
 
     bool CanMount(IpartTypeIGC* pparttype)
     {
-        if (pparttype->GetEquipmentType() == ET_Pack)
-        {
-            return true;
-        }
-        else if (pparttype->GetEquipmentType() == ET_Weapon)
-        {
-            Mount mountMax = m_phullType->GetMaxWeapons();
-
-            for (Mount mount = 0; mount < mountMax; mount++)
-            {
-                if (m_phullType->CanMount(pparttype, mount))
-                    return true;
-            }
-
-            return false;
-        }
-        else
-        {
-            return m_phullType->CanMount(pparttype, 0);
-        }
+        return CanMountAnywhere(m_phullType, pparttype);
     }
 
     void BuyPartMenu(Slot* pslot, const WinPoint& pointLocal)
@@ -2139,32 +2395,12 @@ public:
     void UpdateButtons()
     {
         Money cost = m_pship->GetValue();
-        Money shortfall;
-        if (cost <= trekClient.GetMoney())
-            shortfall = 0;
-        else
-            shortfall = cost - (trekClient.GetShip()->GetValue() + trekClient.GetMoney());
+        const Money shortfall = GetShortfall(cost);
 
         bool bAlreadyOwn = m_pship->EquivalentShip(trekClient.GetShip());
 
         bool bCanAfford = shortfall <= 0;
-        bool bCanBuy = bCanAfford;
-        if (!bCanBuy)
-        {
-            //Can anyone on the team afford it?
-            for (ShipLinkIGC*   psl = trekClient.GetSide()->GetShips()->first(); (psl != NULL); psl = psl->next())
-            {
-                if (psl->data() != trekClient.GetShip())
-                {
-                    PlayerInfo* ppi = (PlayerInfo*)(psl->data()->GetPrivateData());
-                    if (ppi->GetMoney() >= shortfall)
-                    {
-                        bCanBuy = true;
-                        break;
-                    }
-                }
-            }
-        }
+        const bool bCanBuy = bCanAfford || CanTeamCover(shortfall);
 
         m_pnumberNewShipCost->SetValue(cost);
 
@@ -2177,7 +2413,7 @@ public:
         else
             m_pnumberLoadoutShipState->SetValue(3);
 
-        m_pbuttonLaunch->SetEnabled(bAlreadyOwn || bCanAfford);
+        m_pbuttonLaunch->SetEnabled((bAlreadyOwn || bCanAfford) && HangarLaunchOpen(trekClient.GetSecondsToLaunch()));
         m_pbuttonBuy->SetEnabled(!bAlreadyOwn && bCanBuy);
         m_pbuttonConfirm->SetEnabled(!bAlreadyOwn);
 
@@ -2204,6 +2440,7 @@ public:
             m_pship = trekClient.CopyCurrentShip();
         }
 
+        m_bEdited = false;
         m_pnumberOldShipCost->SetValue(trekClient.GetShip()->GetValue());
 
         UpdateHullType();

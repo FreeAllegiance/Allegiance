@@ -2,11 +2,18 @@
 
 #include <inttypes.h>
 
+void EndSteamSession(uint64_t steamID)
+{
+	if (steamID != 0 && SteamGameServer())
+		SteamGameServer()->EndAuthSession(CSteamID(steamID));
+}
+
 CSteamValidation::CSteamValidation(DWORD dwThreadID, int characterID, CSQLQuery * pQuery, CQLogonStatsData * pqd)
 {
 	m_dwThreadID = dwThreadID;
 	m_sqlQuery = pQuery;
 	m_logonStatsData = pqd;
+	m_steamID = pqd->steamID;
 	m_characterID = characterID;
 }
 
@@ -43,7 +50,7 @@ void CSteamValidation::BeginSteamAuthentication()
 		break;
 
 	default:
-		responseMessage = "Couldn't begin authorization: unknown error code returned: " + result;
+		responseMessage = ZString("Couldn't begin authorization: unknown error code returned: ") + ZString((int)result);
 		break;
 	}
 
@@ -62,6 +69,8 @@ void CSteamValidation::BeginSteamAuthentication()
 		m_bAuthenticationComplete = true;
 		return;
 	}
+
+	m_logonStatsData->fSteamSession = true; // also if Steam refuses them or doesn't answer
 
 	// Hang around until steam responds.
 	for (int i = 0; i < 300 && m_bAuthenticationComplete == false; i++)
@@ -87,7 +96,7 @@ void CSteamValidation::BeginSteamAuthentication()
 	else
 	{
 		if (strlen(m_logonStatsData->szPassword) == 0)
-			strcpy(m_logonStatsData->szPassword, "PORKPORKPORK1234");
+			strcpy(m_logonStatsData->szPassword, c_szNoPassword);
 
 		// Kick off the rank retrieval from the lobby. The response from that request will complete the client logon, and then the user will be allowed into the server.
 		/*BEGIN_PFM_CREATE(g.fmLobby, pfmPlayerRank, LS, PLAYER_RANK)
@@ -136,7 +145,7 @@ void CSteamValidation::OnValidateAuthTicketResponse(ValidateAuthTicketResponse_t
 	sprintf(steamID, "%" PRIu64, pResponse->m_SteamID.ConvertToUint64());
 
 	// If the response was not for us, then just keep waiting. 
-	if (pResponse->m_SteamID.ConvertToUint64() != m_logonStatsData->steamID)
+	if (pResponse->m_SteamID.ConvertToUint64() != m_steamID)
 		return;
 
 	ZString strSteamID = steamID;

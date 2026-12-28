@@ -2,6 +2,7 @@
 #define slideshow_h_
 
 #include "screen.h"
+#include "scriptpopup.h"
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -48,13 +49,42 @@ class Slideshow :
                 }
         };
 
+        // The slide in its frame. It lets clicks through to the frame.
+        class SlidePicture : public TransformImage
+        {
+            public:
+                SlidePicture (Image* pImage, Transform2* pTransform) :
+                    TransformImage (pImage, pTransform)
+                {
+                }
+
+                MouseResult HitTest (IInputProvider* pProvider, const Point& point, bool bCaptured) override
+                {
+                    return MouseResult();
+                }
+        };
+
+        // Only with the new screens: the frame around the slides, Artwork/global/slides.lua
+        TRef<MatrixTransform2>  m_pTransform;       // where the slide goes, null without the frame
+        ScriptText              m_pTextSlide;
+        ScriptNumber            m_pNumberSlide;
+        ScriptNumber            m_pNumberX;
+        ScriptNumber            m_pNumberY;
+        ScriptNumber            m_pNumberWidth;
+        ScriptNumber            m_pNumberHeight;
+        bool                    m_bLeave;
+        int                     m_iSlide;           // from 1
+
                 void        CleanUpTimers (void);
                 void        StopSound (void);
+                void        DrawFrame (UiEngine& uiEngine, const ZString& strLesson, const char* szTitle);
+                void        PlaceSlide (void);
 
         static  bool        m_bIsInSlideShow;
 
     public:
-                /* void */  Slideshow (Modeler* pmodeler, const ZString& strNamespace);
+                // without a UiEngine the slides fill the window, as they always did
+                /* void */  Slideshow (Modeler* pmodeler, const ZString& strNamespace, UiEngine* puiEngine, const char* szTitle);
                 /* void */  ~Slideshow (void);
                 void        NextSlide (void);
         virtual Image*      GetImage (void);

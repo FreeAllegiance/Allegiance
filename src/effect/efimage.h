@@ -85,6 +85,9 @@ public:
 
     virtual void AddPoster(Image* pimage, const Vector& vec, float scale) = 0;
 
+    // For another camera than its own: a sector has only one of these, and can be in two pictures of the same frame
+    virtual void RenderFor(Context* pcontext, Viewport* pviewport) = 0;
+
     //
     // Value methods
     //

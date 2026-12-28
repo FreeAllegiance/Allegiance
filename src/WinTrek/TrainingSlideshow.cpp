@@ -17,8 +17,8 @@ private:
     int                 m_iMission;
 
 public:
-    TrainingSlideshow (Modeler* pModeler, const ZString& strNamespace, int iMission) : 
-    Slideshow (pModeler, strNamespace),
+    TrainingSlideshow (Modeler* pModeler, const ZString& strNamespace, int iMission, UiEngine* puiEngine) : 
+    Slideshow (pModeler, strNamespace, puiEngine, GetTrainingName (iMission)),
     m_iMission (iMission)
     {
     }
@@ -57,7 +57,7 @@ public:
 //
 //////////////////////////////////////////////////////////////////////////////
 
-TRef<Screen> CreateTrainingSlideshow (Modeler* pModeler, const ZString& strNamespace, int iMissionIndex)
+TRef<Screen> CreateTrainingSlideshow (Modeler* pModeler, const ZString& strNamespace, int iMissionIndex, UiEngine* puiEngine)
 {
-    return new TrainingSlideshow (pModeler, strNamespace, iMissionIndex);
+    return new TrainingSlideshow (pModeler, strNamespace, iMissionIndex, puiEngine);
 }

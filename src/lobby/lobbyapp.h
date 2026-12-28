@@ -62,6 +62,8 @@ public:
 class CFLMission;
 class CFLServer;
 
+const int c_cSecondsWebService = 3; // how long the lobby waits for a web service to connect, and then to answer
+
 class CLobbyApp: public Win32App
 #ifdef USECLUB
           , public ISQLSite2
@@ -194,7 +196,7 @@ public:
   }
 
   // BT - STEAM
-  void CheckAndUpdateDrmHashes(bool forceUpdate);
+  void CheckAndUpdateDrmHashes(CFMConnection * pcnxnNew = NULL); // tells one new server, or every server if the file has changed
   
   // BT - STEAM
   char * GetApiKey() {

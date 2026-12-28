@@ -75,17 +75,18 @@ public:
 	void Initialise( );
 
 	////////////////////////////////////////////////////////////////////////////////////////////
-	void GenerateUITexturedVertices(	const TEXHANDLE hTexture,
+	// These say whether there is something to draw
+	bool GenerateUITexturedVertices(	const TEXHANDLE hTexture,
 										const WinRect & rectToDraw,
 										const bool bSetStream );
 
 	////////////////////////////////////////////////////////////////////////////////////////////
-	void GenerateFillVertices(	const WinRect & rectToFill, 
+	bool GenerateFillVertices(	const WinRect & rectToFill, 
 								const bool bSetStream,
 								Color fillColour );
 
 	////////////////////////////////////////////////////////////////////////////////////////////
-	void GenerateFillVerticesD3DColor(	const WinRect & rectToFill,
+	bool GenerateFillVerticesD3DColor(	const WinRect & rectToFill,
 										const bool bSetStream,
                                         D3DCOLOR d3dColor );
 

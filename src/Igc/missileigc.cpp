@@ -486,7 +486,7 @@ void                 CmissileIGC::HandleCollision(Time       timeCollision,
                         {
                             IstationIGC*    pstation = (IstationIGC*)pModel;
 
-                            if ((!GetMyMission()->GetMissionParams()->bInvulnerableStations) &&
+                            if ((!GetMyMission()->GetMissionParams()->AreStationsInvulnerable()) &&
                                 (!pstation->GetStationType()->HasCapability(c_sabmPedestal)) &&
                                 (pstation->GetShieldFraction() < GetMyMission()->GetFloatConstant(c_fcidDownedShield)))
                             {

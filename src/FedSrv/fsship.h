@@ -35,11 +35,25 @@ const int   c_cbLoadout = sizeof(ShipLoadout) + 20 * sizeof(ExpandedPartData);
 This is the common object for players and drones
 Inherited classes must call Init during construction
 */
+// All the cash a player has: in hand, and what their ship and its parts would refund of each kind.
+struct PlayerCash
+{
+  Money normal;
+  Money normalInShip;
+  Money bonus;
+  Money bonusInShip;
+};
+
 class CFSShip // abstract base class
 {
 public:
   Money GetMoney()            {return m_money;} // move this to Iship
-  void  SetMoney(Money money) {assert(money >= 0); m_money = money;}
+  void  SetMoney(Money money) {assert(money >= 0); m_money = money; m_moneyKeptLoot = std::min(m_moneyKeptLoot, money);}
+
+  // How much of GetMoney is looted cash that this player chose to keep. Other money is spent before it. Getting a ship's price
+  // back doesn't make it loot again.
+  Money GetKeptLoot() const   {return m_moneyKeptLoot;}
+  void  SetKeptLoot(Money money) {assert(money >= 0); m_moneyKeptLoot = std::min(money, m_money);}    // after SetMoney
 
   void  AddKill()
   {
@@ -98,8 +112,7 @@ public:
 
   static CFSShip * GetShipFromID(ShipID shipID)  
   {
-    assert (shipID < c_cShipsMax && shipID >= 0);
-    return m_rgpfsShip[shipID];
+    return shipID < c_cShipsMax && shipID >= 0 ? m_rgpfsShip[shipID] : NULL; // the number can come from a message
   }
   void          AnnounceExit(IclusterIGC* pclusterOld, ShipDeleteReason sdr);
 
@@ -133,6 +146,7 @@ public:
   //void          ShipLoadoutChange(LoadoutChange lc);
   void          QueueLoadoutChange(bool bForce = false);
   virtual void  Launch(IstationIGC* pstation);
+  void          LaunchBy(IstationIGC* pstation, int door);
 
   /*
   virtual bool  UpdateIsValid() = 0;
@@ -147,11 +161,12 @@ public:
 
   virtual void  Reset(bool bFull);
 
-  void          SetTreasureData(ObjectID oid, short amount)
+  void          SetTreasureData(ObjectID oid, short amount, Money bonusPaid)
   {
       assert (m_oidTreasure == NA);
       m_oidTreasure = oid;
       m_amountTreasure = amount;
+      m_bonusPaidTreasure = bonusPaid;
   }
 
   void          SetTreasureObjectID(TreasureID oid)
@@ -167,6 +182,11 @@ public:
   short         GetTreasureAmount(void) const
   {
       return m_amountTreasure;
+  }
+
+  Money         GetTreasureBonusPaid(void) const
+  {
+      return m_bonusPaidTreasure;
   }
   virtual void    SetCluster(IclusterIGC * pcluster, bool bViewOnly = false);
 
@@ -198,6 +218,35 @@ public:
         m_warpState = warpReady;
     }
 
+    //What a drone last said about a marked-dangerous sector on its route, so that it says
+    //it once per order rather than at every aleph. Cleared when its route no longer has
+    //anything to do with a marked sector, so a fresh mark is announced again.
+    enum                DangerRouteNotice
+    {
+        drnNone,
+        drnRerouted,        //Its route avoids a marked sector it would otherwise have crossed
+        drnForced           //There is no way round: its route crosses a marked sector
+    };
+
+    bool                SetDangerRouteNotice(DangerRouteNotice drn, ImodelIGC* pmodelPlan, IclusterIGC* pcluster)
+    {
+        //Returns whether this is news. Keyed on IDs, not pointers: the plan target can be a
+        //buoy that is gone by the time the next one is made.
+        ObjectType  otPlan  = pmodelPlan ? pmodelPlan->GetObjectType() : NA;
+        ObjectID    oidPlan = pmodelPlan ? pmodelPlan->GetObjectID()   : NA;
+        SectorID    sid     = pcluster   ? pcluster->GetObjectID()     : NA;
+
+        if ((drn == m_drnLast) && (otPlan == m_otDangerPlan) && (oidPlan == m_oidDangerPlan) && (sid == m_sidDanger))
+            return false;
+
+        m_drnLast       = drn;
+        m_otDangerPlan  = otPlan;
+        m_oidDangerPlan = oidPlan;
+        m_sidDanger     = sid;
+
+        return drn != drnNone;
+    }
+
 protected:
   // can't instantiate this class. Must use inherited classes
   CFSShip(TRef<IshipIGC> pShip, bool fIsPlayer);
@@ -219,6 +268,7 @@ private:
 
   TRef<IshipIGC>        m_pShip;        // must NOT be null;
   Money                 m_money;
+  Money                 m_moneyKeptLoot = 0;
   bool                  m_fIsPlayer;    // T => CFSPlayer, F => CFSDrone
   static ShipID         m_shipidNext;   // next ship id to use
   static int            m_cShips;
@@ -226,9 +276,15 @@ private:
 
   ObjectID              m_oidTreasure;
   short                 m_amountTreasure;
+  Money                 m_bonusPaidTreasure = 0;
 
   bool                  m_bHasUpdate;
   float                 m_deviation;
+
+  DangerRouteNotice     m_drnLast       = drnNone;
+  ObjectType            m_otDangerPlan  = NA;
+  ObjectID              m_oidDangerPlan = NA;
+  SectorID              m_sidDanger     = NA;
 
   friend   void FedSrvSiteBase::ChangeCluster(IshipIGC* pship,
                                           IclusterIGC* pclusterOld,
@@ -242,6 +298,9 @@ const unsigned char c_ucShipUpdate           = 1;
 const unsigned char c_ucActiveTurretUpdate   = 2;
 const unsigned char c_ucInactiveTurretUpdate = 3;
 
+// Cash in space that anyone can pick up for 60 s (FedSrv.CPP)
+ItreasureIGC* CreateCash(Time now, IshipIGC* pship, short amount, CashSource source, const Vector& position, float dv);
+
 class CFSPlayer : 
   public CFSShip,
   public CAdminSponsor<CAdminUser>
@@ -252,6 +311,7 @@ public:
   virtual ~CFSPlayer();
   CFMGroup *      GetGroup() {return m_pgrp;}
   virtual void    Launch(IstationIGC* pstation);
+  void            SetLaunchDoor(int door) { m_door = door; }    // for the next launch only, or c_nextDoor
 
   virtual void    Dock(IstationIGC * pstation);
 
@@ -359,6 +419,17 @@ public:
   }
   void            SetDPGroup(CFSCluster*  pfsCluster, bool bFlying);
 
+  // The sector that they look at without being there, see sectorlooks.h
+  SectorLook &    GetSectorLook()     {return m_sectorLook;}
+  AskLimit &      GetLookLimit()      {return m_limitLook;}
+  AskLimit &      GetAskProbeLimit()  {return m_limitAskProbe;}
+  AskLimit &      GetLookHereLimit()  {return m_limitLookHere;}
+
+  // When they last called for help from a pod, see podcalls.h
+  bool            HasCalledFromPod() const     {return m_bPodCall;}
+  Time            GetPodCallTime() const       {return m_timePodCall;}
+  void            SetPodCallTime(Time time)    {m_timePodCall = time; m_bPodCall = true;}
+
   virtual void    SetCluster(IclusterIGC * pcluster, bool bViewOnly = false);
 
   PersistPlayerScoreObjectList * GetPersistPlayerScoreObjectList()
@@ -387,6 +458,12 @@ public:
   bool GetIsMemberOfSquad(SquadID squadID);
   bool GetCanLeadSquad(SquadID squadID);
   SquadID GetPreferredSquadToLead();
+
+  // Whether they are in this sector, or were in it right before the one they are in now
+  bool  WasJustInSector(SectorID sectorID) const
+  {
+      return sectorID != NA && (sectorID == m_sectorNow || sectorID == m_sectorBefore);
+  }
 
   void  SetLifepod(IclusterIGC* pcluster, const Vector& position)
   {
@@ -434,6 +511,7 @@ public:
   virtual void  Reset(bool  bFull)
   {
     m_chatBudget = c_chatBudgetMax;
+    m_sectorLook = SectorLook();
     SetDPGroup(NULL, false);
     if (bFull)
 	{
@@ -472,25 +550,31 @@ public:
 
   void  ForceLoadoutChange(void);
 
+  // Whether a carrier may fill it up for nothing. By its type, as one that costs money is worth $0 once it is used up.
+  static bool IsFreePart(IpartIGC* ppart)
+  {
+      return ppart->GetPrice() == 0 && !(IlauncherIGC::IsLauncher(ppart->GetObjectType()) && ppart->GetPartType()->GetPrice() > 0);
+  }
+
   void  SaveDesiredLoadout(void)
   {
       {
           IpartIGC* ppart = GetIGCShip()->GetMountedPart(ET_Magazine, 0);
-          m_ptDesiredLoadout[0] = (ppart && (ppart->GetPrice() == 0)) ? ppart->GetPartType() : NULL;
+          m_ptDesiredLoadout[0] = (ppart && IsFreePart(ppart)) ? ppart->GetPartType() : NULL;
       }
       {
           IpartIGC* ppart = GetIGCShip()->GetMountedPart(ET_Dispenser, 0);
-          m_ptDesiredLoadout[1] = (ppart && (ppart->GetPrice() == 0)) ? ppart->GetPartType() : NULL;
+          m_ptDesiredLoadout[1] = (ppart && IsFreePart(ppart)) ? ppart->GetPartType() : NULL;
       }
       {
           IpartIGC* ppart = GetIGCShip()->GetMountedPart(ET_ChaffLauncher, 0);
-          m_ptDesiredLoadout[2] = (ppart && (ppart->GetPrice() == 0)) ? ppart->GetPartType() : NULL;
+          m_ptDesiredLoadout[2] = (ppart && IsFreePart(ppart)) ? ppart->GetPartType() : NULL;
       }
       for (Mount i = 0; (i < c_maxCargo); i++)
       {
           IpartIGC* ppart = GetIGCShip()->GetMountedPart(NA, -1 - i);
           m_ptDesiredLoadout[i + 3] = (ppart &&
-                                       (ppart->GetPrice() == 0) &&
+                                       IsFreePart(ppart) &&
                                        (IlauncherIGC::IsLauncher(ppart->GetObjectType())))
                                       ? ppart->GetPartType()
                                       : NULL;
@@ -519,6 +603,45 @@ public:
 bool			GetJustJoined() {return b_JustJoined; };
 void			SetJustJoined(bool b_joined) {b_JustJoined = b_joined; };
 
+// What this player dropped when podded and hasn't paid for yet. It comes out of their next shares of the timed payday.
+Money			GetMoneyOwed() const {return m_moneyOwed;}
+void			SetMoneyOwed(Money money) {assert(money >= 0); m_moneyOwed = money;}
+void			LoseMoneyOwed(const char* szWhy);		// nobody pays it any more. What was dropped stays where it is
+
+// Cash aboard this player's ship (IshipIGC::GetCash). Only the player is told about it.
+bool			PickUpCash(ItreasureIGC* ptreasure);		// returns false if it stays in space
+void			ThrowOutCash(int slot);
+void			DropAllCash(Time now, const Vector& position, Money shareDropped);	// each piece separately, as the ship is lost. Tells the player the total, with their share of the payday that was dropped already
+void			BankCash(IstationIGC* pstation);
+void			SetContributesLoot(bool bContribute);	// whether BankCash gives it to the commander
+void			LoseCash(const char* szWhy);
+void			MakeRoomForPart(Mount mount);			// the client may put a part where cash has just gone
+
+// Bonus cash is personal. It buys this player's own ships and parts, which remember how much of their price it paid
+// (IpartIGC::GetBonusPaid, IshipIGC::GetHullBonusPaid), and comes back as bonus cash. It is never part of GetMoney, which is all
+// that donating, research and constructors can take from.
+Money			GetBonusMoney() const {return m_moneyBonus;}
+void			SetBonusMoney(Money money, bool bSend = true);  // also tells the player, if it changed
+PlayerCash		GetCash();
+void			LogBonusCash(const char* szWhat, const PlayerCash& before, const PlayerCash& after);
+
+// Gives back what the ship and its parts cost, each the way it was paid. The caller takes them away.
+// Returns the normal money, which the rest of the team still has to hear about.
+Money			RefundShip(const char* szWhy);
+
+// Changes the ship to what the loadout asks for. What stays keeps how it was paid. The rest is refunded, and then what is
+// new is paid, with bonus cash first. Returns false if they can't afford it; nothing in the ship is worth normal money then.
+bool			BuyShipLoadout(short cbLoadout, const ShipLoadout* ploadout, bool* pbBoughtEverything);
+
+// See pilotupgrades.h
+bool			HasPilotUpgrade(PilotUpgradeID puid) const {return m_upgrades.Has(puid);}
+const PilotUpgrades&	GetPilotUpgrades() const {return m_upgrades;}
+
+// Only in base, in a match. Tells the player whether it worked.
+bool			BuyPilotUpgrade(const char* szName);
+void			PilotUpgradesShipLost(bool bKilled, bool bWasInPod);	// not killed means podded
+void			ClearPilotUpgrades(const char* szWhy);	// and the bonus cash and kept loot that could buy them
+
 private:
 	CSteamAchievements	m_pSteamAchievements; // BT - STEAM
   IpartTypeIGC*     m_ptDesiredLoadout[c_maxCargo + 3];
@@ -536,6 +659,12 @@ private:
   SquadMembershipList m_pSquadMembershipList;
 
   CFSCluster*               m_pfsClusterFlying;
+  SectorLook                m_sectorLook;
+  AskLimit                  m_limitLook = AskLimit(c_cLookMost, c_msLookLimit);
+  AskLimit                  m_limitAskProbe = AskLimit(c_cAskProbeMost, c_msAskProbeLimit);
+  AskLimit                  m_limitLookHere = AskLimit(c_cLookHereMost, c_msLookHereLimit);
+  Time                      m_timePodCall;
+  bool                      m_bPodCall = false;
 
   unsigned char             m_ucLastUpdate;
   ClientActiveTurretUpdate  m_atu;
@@ -555,6 +684,8 @@ private:
   static int            m_latencyMax;
   CFMConnection *       m_pcnxn;
 
+  SectorID              m_sectorNow = NA;     // the last one they flew in, also while they are docked
+  SectorID              m_sectorBefore = NA;
   IclusterIGC*          m_pclusterLifepod;
   Vector                m_positionLifepod;
 
@@ -566,6 +697,22 @@ private:
 
   // w0dk4 allow more time when joining
   bool					b_JustJoined;
+
+  Money                 m_moneyOwed = 0;
+  Money                 m_moneyBonus = 0;
+  PilotUpgrades         m_upgrades;
+
+  // what was aboard from each CashSource
+  struct CashTally {
+    char    rgcFrom[c_cCashSources] = {};
+    Money   rgAmountFrom[c_cCashSources] = {};
+  };
+  void                  SendCash(CashEvent event, Money amount, ShipID sidBanked = NA, const CashTally& tally = CashTally());
+  void                  AddKillBonus(Money playerCash);     // as they dock with that much cash that players dropped
+  bool                  m_bContributesLoot = true;
+  int                   m_door = -1;                // the door of the base that they chose to leave by (SetLaunchDoor)
+  TreasureID            m_treasureRefused = NA;     // the last cash there was no room for, to say so only once in a while
+  Time                  m_timeRefused;
 
   friend   void FedSrvSiteBase::ChangeCluster(IshipIGC* pship,
                                           IclusterIGC* pclusterOld,

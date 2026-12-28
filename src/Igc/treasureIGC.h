@@ -97,6 +97,10 @@ class CtreasureIGC : public TmodelIGC<ItreasureIGC>
                     }
                 }
             }
+            else if (m_pulledF && (pModel->GetObjectType() == OT_treasure))
+            {
+                //Pieces that a cash magnet pulls in don't destroy the ones that lie on their way
+            }
             else if (pModel->GetAttributes() & c_mtStatic)
             {
                 GetMyMission()->GetIgcSite()->KillTreasureEvent(this);
@@ -134,6 +138,8 @@ class CtreasureIGC : public TmodelIGC<ItreasureIGC>
             m_expire = now + m_data.lifespan;
         }
 
+        virtual void            ChangePath(const Vector& position, const Vector& velocity, Time timeServer);
+
         virtual void            SetCreateNow (void)
         {
             m_data.createNow = true;
@@ -146,6 +152,7 @@ class CtreasureIGC : public TmodelIGC<ItreasureIGC>
         float               m_speed0;
 
         bool                m_stationaryF;
+        bool                m_pulledF = false;      //ChangePath was used
 };
 
 #endif //__TRESUREIGC_H_

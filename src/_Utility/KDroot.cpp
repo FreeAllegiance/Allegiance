@@ -119,6 +119,15 @@ void    KDroot::deleteHitTest(HitTest*    pHitTest)
     assert (pHitTest->GetKDRoot() == this);
 }
 
+void    KDroot::detachHitTest(HitTest*    pHitTest)
+{
+    deleteHitTest(pHitTest);
+    flush();
+    m_nAdded++;     //the nodes below still refer to it, so a static tree has to be built again in the next update too
+    pHitTest->SetDeletedF(false);
+    pHitTest->SetDeadF(false);
+}
+
 void    KDroot::flush(void)
 {
     if (m_nDeleted > 0)

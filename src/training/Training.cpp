@@ -203,6 +203,12 @@ namespace Training
     }
 
     //------------------------------------------------------------------------------
+    bool            RecordSpaceBar (void)
+    {
+        return g_pMission && g_pMission->RecordSpaceBar ();
+    }
+
+    //------------------------------------------------------------------------------
     bool            ShipLanded (void)
     {
         if (g_pMission)

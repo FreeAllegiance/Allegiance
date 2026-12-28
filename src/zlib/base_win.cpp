@@ -1,5 +1,19 @@
 #include "base.h"
 #include "zassert.h"
+#include "loadtimer.h"
+
+LoadTimes g_loadTimes;
+
+void LogStartupStep(const char* szStep)
+{
+    FILETIME ftCreated, ftExit, ftKernel, ftUser, ftNow;
+    GetProcessTimes(GetCurrentProcess(), &ftCreated, &ftExit, &ftKernel, &ftUser);
+    GetSystemTimeAsFileTime(&ftNow);
+
+    ULARGE_INTEGER created = { ftCreated.dwLowDateTime, ftCreated.dwHighDateTime };
+    ULARGE_INTEGER now = { ftNow.dwLowDateTime, ftNow.dwHighDateTime };
+    debugf("Startup: %s after %.2f s\n", szStep, (double)(now.QuadPart - created.QuadPart) / 1e7);
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 //

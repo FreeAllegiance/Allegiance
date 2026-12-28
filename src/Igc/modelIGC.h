@@ -64,6 +64,23 @@ class   CmodelIGC
 
             m_cluster->MakeModelStatic(m_model);
         }
+        //Undoes MakeStatic
+        void                MakeMoving(void)
+        {
+            assert ((m_attributes & c_mtStatic) != 0);
+            assert ((m_attributes & c_mtHitable) != 0);
+            assert ((m_attributes & c_mtCastRay) == 0);
+
+            m_pHitTest->SetID((HitTestID)NULL);
+            m_pHitTest->SetStaticF(false);
+
+            assert (m_cluster);
+
+            m_attributes &= ~(c_mtStatic | c_mtHitable);
+            m_attributes |= c_mtCastRay;
+
+            m_cluster->MakeModelMoving(m_model);
+        }
         void                MakeUnhitable(void)
         {
             assert ((m_attributes & c_mtStatic) == 0);
@@ -277,7 +294,8 @@ class   CmodelIGC
             assert (strlen(newVal) < c_cbName-1);
             m_name[0] = '\0';
 
-            strcpy(m_name+1, newVal);
+            strncpy(m_name+1, newVal, c_cbName-2);
+            m_name[c_cbName-1] = '\0';
         }
 
         void                SetSignature(float    newVal)
@@ -407,6 +425,11 @@ template<class T> class TmodelIGC : public T
         void                MakeStatic(void)
         {
             m_model.MakeStatic();
+        }
+
+        void                MakeMoving(void)
+        {
+            m_model.MakeMoving();
         }
 
         void                MakeUnhitable(void)

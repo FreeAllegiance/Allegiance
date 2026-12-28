@@ -119,6 +119,10 @@ public:
   bool ContinueRipcord(IshipIGC* pship, ImodelIGC* pmodel);
   bool UseRipcord(IshipIGC* pship, ImodelIGC* pmodel);
   void RequestRipcord(IshipIGC* pship, IclusterIGC* pcluster);
+  //As above, but aiming at a point the pilot's own client named. Kept as a separate
+  //overload so the two-argument form still overrides IIgcSite's, which is how a drone
+  //auto-teleporting gets here.
+  void RequestRipcord(IshipIGC* pship, IclusterIGC* pcluster, const Vector* ppositionGoal);
   void HitWarpEvent(IshipIGC* pship, IwarpIGC* pwarp);
   bool HitTreasureEvent(Time now, IshipIGC* ship, ItreasureIGC* treasure);
   void PaydayEvent(IsideIGC* pside, float money);
@@ -141,6 +145,7 @@ public:
   void TerminateModelEvent(ImodelIGC* model);
   void TerminateMissionEvent(ImissionIGC* pMission) {}
   void CommandChangedEvent(Command i, IshipIGC * pship, ImodelIGC* ptarget, CommandID cid);
+  void WarpWaypointChangedEvent(IshipIGC* pship, IwarpIGC* pwarp);
 
   void        CreateBuildingEffect(Time           now,
                                    IasteroidIGC*  pasteroid,
@@ -345,8 +350,13 @@ struct Global
   int				  cStaticCoreInfo; // nb of cores, 0 if none
   int				  cMaxGames;	   // max games allowed, reg entry
   ZString			  strLocation;     // Location, reg entry
+  int                 cPodDropShares;  // shares of the timed payday each death drops, optional reg entry PodDropShares
+  int                 cMinerBoxes;     // cash boxes each destroyed miner drops, optional reg entry MinerBoxes
+  int                 moneyMinerBox;   // what each of those is worth, optional reg entry MinerBoxValue
+  int                 cSecondsCashLasts; // how long dropped cash stays in space, optional reg entry CashSeconds
 
   // BT - STEAM
+  DWORD				dwServerPort;	// where players connect, and the next one for the connection to the lobby. 0: DirectPlay picks both
   bool				bEnforceSteamDRM;
   bool				bUseSteamAuthentication;
   char				szLeaderboardUpdateUrl[INTERNET_MAX_PATH_LENGTH]; 
@@ -409,6 +419,7 @@ void GotLogonDetails(CQLogonStats * pquery); // BT - 9/11/2010 ACSS - needed by 
 //                                    LPCDPNAME lpName, DWORD dwFlags, LPVOID lpContext);
 
 void SendPlayerInfo(CFSPlayer * pfsPlayer, CFSShip * pfsShip, CFSMission* pfsMission, bool bSend = true);
+bool IsAdministrator(CFSPlayer* pfsPlayer); // Steam IDs in admins.txt beside the server, one on each line
 bool LeaveShip(CFSShip* pfsShip, IshipIGC* pshipParent);
 CFMGroup * GetGroupSectorDocked(IclusterIGC * pCluster);
 CFMGroup * GetGroupSectorFlying(IclusterIGC * pCluster);

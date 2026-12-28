@@ -435,7 +435,7 @@ namespace Training
         {
             TRef<ImodelIGC>     pShip = static_cast<ImodelIGC*> (trekClient.GetShip());
             Goal*               pGoal = new Goal(new GetControlActiveCondition(trekClient.GetShip(), c_axisThrottle, 1.0f));
-            pGoal->AddStartAction(new MessageAction("Press BACKSLASH (\\) or set your joystick throttle to maximum for full thrust."));
+            pGoal->AddStartAction(new MessageAction("Press {full throttle} or set your joystick throttle to maximum for full thrust."));
             pGoal->AddStartAction(new PlaySoundAction(tm_2_16rSound));
             pGoal->AddConstraintCondition(CreateTooLongCondition(30.0f, tm_2_16rSound));
             pGoalList->AddGoal(pGoal);
@@ -475,7 +475,7 @@ namespace Training
         {
             TRef<ImodelIGC>     pShip = static_cast<ImodelIGC*> (trekClient.GetShip());
             Goal*               pGoal = new Goal(new NotCondition(new GetControlActiveCondition(trekClient.GetShip(), c_axisThrottle, 1.0f)));
-            pGoal->AddStartAction(new MessageAction("Use your scroll wheel or joystick throttle to adjust thrust."));
+            pGoal->AddStartAction(new MessageAction("Go slower with {slower}, or with your joystick throttle."));
             pGoal->AddStartAction(new PlaySoundAction(tm_2_18rSound));
             pGoal->AddConstraintCondition(CreateTooLongCondition(30.0f, tm_2_18rSound));
             pGoalList->AddGoal(pGoal);
@@ -736,7 +736,7 @@ namespace Training
                 // holding button 3.
                 pGoal->AddStartAction(new PlaySoundAction(tm_2_32Sound));
                 pGoal->AddConstraintCondition(CreateTooLongCondition(30.0f, tm_2_32Sound));
-                pGoal->AddStartAction(new MessageAction("Press and hold button #3 on your joystick to fire the booster."));
+                pGoal->AddStartAction(new MessageAction("Press and hold {boost} to fire the booster."));
             }
             else
             {
@@ -745,7 +745,7 @@ namespace Training
                 // boosters.
                 //pGoal->AddStartAction (new PlaySoundAction (tm_2_33Sound));
                 pGoal->AddConstraintCondition(CreateTooLongCondition(30.0f, tm_2_33Sound));
-                pGoal->AddStartAction(new MessageAction("Press and hold the SPACE key to fire the booster."));
+                pGoal->AddStartAction(new MessageAction("Press and hold {boost} to fire the booster."));
             }
 
             pGoalList->AddGoal(pGoal);

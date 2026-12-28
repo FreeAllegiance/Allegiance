@@ -2,6 +2,7 @@
 
 #include "keyframe.h"
 #include "material.h"
+#include "MeshLimits.h"
 #include "xfile.h"
 
 #include <base.h>
@@ -499,7 +500,7 @@ public:
 
         int             ncount = 0;
         TVector<Vector> pnormals;
-        TVector<WORD>   pni;
+        TVector<int>    pni;
 
         ZString strType;
         ZString strName;
@@ -690,6 +691,13 @@ public:
         TVector<Vertex> vertices;
         TVector<WORD> indices;
 
+        // Beyond this the 16 bit indices read above have wrapped around
+        if (!IsCornerCountAllowed(vcount)) {
+            LogTooManyCorners(vcount);
+            pgeo = Geo::GetEmpty();
+            return true;
+        }
+
         if (ncount > 0) {
             TVector<TList<WORD> > vertexTree(vcount, vcount);
             int count = pvi.GetCount();
@@ -703,6 +711,12 @@ public:
                 do {
                     if (iter.End()) {
                         // create a new vertex
+
+                        if (!IsCornerCountAllowed(vertices.GetCount() + 1)) {
+                            LogTooManyCorners(vertices.GetCount() + 1);
+                            pgeo = Geo::GetEmpty();
+                            return true;
+                        }
 
                         Vertex vertex;
 
@@ -775,7 +789,7 @@ public:
         TRef<GroupGeo> pgroup = GroupGeo::Create();
         TVector<Vertex> componentVertices;
         TVector<WORD> componentIndices;
-        TVector<WORD> map(vertices.GetCount(), vertices.GetCount());
+        TVector<int> map(vertices.GetCount(), vertices.GetCount());
 
         //
         // for each material create a smaller mesh for all the faces that have that material
@@ -783,7 +797,7 @@ public:
 
         for (int indexMaterial = 0; indexMaterial < mcount; indexMaterial++) {
             for (index = 0; index < map.GetCount(); index++) {
-                map.Set(index, 0xffff);
+                map.Set(index, -1);
             }
 
             //
@@ -808,7 +822,7 @@ public:
                         index++
                     ) {
                         int indexVertex = indices[index];
-                        if (map[indexVertex] == 0xffff) {
+                        if (map[indexVertex] == -1) {
                             map.Set(indexVertex, componentVertices.GetCount());
                             componentVertices.PushEnd(vertices[indexVertex]);
                         }

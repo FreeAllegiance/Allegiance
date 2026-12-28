@@ -56,6 +56,10 @@ private:
 	// Added
 	TRef<PrivateSurface>	m_pFontTex;
 
+	// Draw each character from exactly its own pixels, with a gap between them in the texture. Without it, text is
+	// slightly blurred and shows bits of the characters above it in the texture.
+	bool				m_bSharp = false;
+
 	//////////////////////////////////////////////////////////////////////////////
 	//
 	// Private members
@@ -69,13 +73,16 @@ private:
 	void GenerateFontTextureFromFontData( )
 	{
 
+        int cellWidth = m_width + (m_bSharp ? 1 : 0);
+        int cellHeight = m_height + (m_bSharp ? 1 : 0);
+
         DWORD dwInitialWidth = 256, dwInitialHeight = 256;
         // Calculate the size of texture required.
         DWORD dwTexWidth, dwTexHeight;		// Initial size
 
         //we try different sizes for the texture. Increase width by 2x, then increase height by 2x, then width again.
-        //for a max texture size of 2048x2048, we need to increase width 8x and height 8x from the starting 256x256, so three rounds each
-        for (int round = 0; round < 6; ++round) {
+        //for a max texture size of 2048x2048, we need to increase width 8x and height 8x from the starting 256x256, so three rounds each after the first
+        for (int round = 0; round < 7; ++round) {
             int exponential_width, exponential_height;
             if (round % 2 == 0) {
                 exponential_width = round / 2;
@@ -90,8 +97,8 @@ private:
             dwTexWidth = dwInitialWidth << exponential_width;
             dwTexHeight = dwInitialHeight << exponential_height;
 
-            int iNumCharsWide = dwTexWidth / m_width;		// using the font data.
-            int iNumCharsHigh = dwTexHeight / m_height;
+            int iNumCharsWide = dwTexWidth / cellWidth;		// using the font data.
+            int iNumCharsHigh = dwTexHeight / cellHeight;
 
             if (iNumCharsHigh * iNumCharsWide >= 256) {
                 //we are able to place 256 characters, it fits.
@@ -100,8 +107,8 @@ private:
         }
 
         {
-            int iNumCharsWide = dwTexWidth / m_width;
-            int iNumCharsHigh = dwTexHeight / m_height;
+            int iNumCharsWide = dwTexWidth / cellWidth;
+            int iNumCharsHigh = dwTexHeight / cellHeight;
             if (iNumCharsHigh * iNumCharsWide < 256)
             {
                 // Texture required is ridiculously large, or UNICODE.
@@ -138,6 +145,12 @@ private:
 			m_pCharTexData[i].fV1 = (float) dwYVal / fTexHeight;
 			m_pCharTexData[i].fU2 = (float) ( dwXVal + m_data[i].m_size.X() ) / fTexWidth;
 			m_pCharTexData[i].fV2 = (float) ( dwYVal + m_data[i].m_size.Y() ) / fTexHeight;
+			if (m_bSharp) {
+				m_pCharTexData[i].fU1 = (dwXVal + 0.5f) / dwTexWidth;
+				m_pCharTexData[i].fV1 = (dwYVal + 0.5f) / dwTexHeight;
+				m_pCharTexData[i].fU2 = (dwXVal + m_data[i].m_size.X() + 0.5f) / dwTexWidth;
+				m_pCharTexData[i].fV2 = (dwYVal + m_data[i].m_size.Y() + 0.5f) / dwTexHeight;
+			}
 
 			// Now process the bit array for this char.
 			for( DWORD y=0; y<(DWORD)m_data[i].m_size.Y(); y++ )
@@ -187,17 +200,17 @@ private:
 			}
 
 			// Update the top left coords.
-			dwXVal += m_width;
+			dwXVal += cellWidth;
 			if( dwXVal >= ( dwTexWidth - 1) )
 			{
 				dwXVal = 0;
-				dwYVal += m_height;
+				dwYVal += cellHeight;
 			}
 			else if(	( i < 255 ) &&
-						( dwXVal + m_width >= dwTexWidth ) )
+						( dwXVal + cellWidth >= dwTexWidth ) )
 			{
 				dwXVal = 0;
-				dwYVal += m_height;
+				dwYVal += cellHeight;
 			}
 		}
 		
@@ -340,7 +353,7 @@ private:
 	//////////////////////////////////////////////////////////////////////////////
 
 public:
-	FontImpl(HFONT hfont) :	m_pdata(NULL)
+	FontImpl(HFONT hfont, bool bSharp = false) :	m_pdata(NULL), m_bSharp(bSharp)
 	{
 		GetSizes(hfont);
 		FillFontData(hfont);
@@ -461,6 +474,95 @@ public:
 
 	  
 	////////////////////////////////////////////////////////////////////////////////////////////////
+	// ForEachLetter()
+	// Goes through a text and its color codes: function(place in the texture, left, right, top, bottom, color)
+	////////////////////////////////////////////////////////////////////////////////////////////////
+
+    template<class Function>
+    void ForEachLetter(const Point& point, const ZString& str, const Color& colour, bool bYAxisInversion, Function function)
+    {
+        const DWORD dwA = (DWORD)(colour.A() * 255.0f);
+        const DWORD dwR = (DWORD)(colour.R() * 255.0f);
+        const DWORD dwG = (DWORD)(colour.G() * 255.0f);
+        const DWORD dwB = (DWORD)(colour.B() * 255.0f);
+        D3DCOLOR currColour = D3DCOLOR_ARGB(dwA, dwR, dwG, dwB);
+        const D3DCOLOR originalColor = currColour; // kg fix: save original color (parameter color)
+
+        // If we are going to sample using nearest point, we want to have the characters on integer boundaries. Just force it in any case.
+        float fX0 = (float)(int)point.X();
+        const float fY0 = (float)(int)point.Y();
+
+        const char* const pchars = str;
+        const int length = str.GetLength();
+        int iChar = 0;
+        while (iChar < length)
+        {
+            const BYTE ch = pchars[iChar];
+
+            switch (ch)
+            {
+                case START_COLOR_CODE:
+                    // Rock: I believe this is actually incorrect for when the code is entered using the client, in which case it has become a single byte representing the number 129.
+                    // In that case, a character is ignored.
+                    iChar += 2;
+
+                    // Read the color, in the form rrggbbaa, where each pair of digits is a hex value.
+                    if (IsValidColourCode(str, iChar) == true)
+                    {
+                        currColour = ReadColourD3D(str, iChar);
+                    }
+                    else {
+                        //invalid: Skip what is supposed to be the color code
+                        iChar += 8;
+                    }
+                    break;
+
+                case END_COLOR_CODE:
+                    iChar += 2;
+                    currColour = originalColor; // kg fix: currColour ended so we restore original color (parameter)
+                    break;
+
+                default:
+                {
+                    const WinPoint& size = m_data[ch].m_size;
+                    const float fX1 = fX0 + (float)size.X();
+                    const float fY1 = fY0 + (float)size.Y();
+                    function(m_pCharTexData[ch], fX0, fX1, bYAxisInversion ? fY1 : fY0, bYAxisInversion ? fY0 : fY1, currColour);
+                    fX0 = fX1;
+                    iChar++;
+                }
+                break;
+            }
+        }
+    }
+
+    Surface* GetSurface()
+    {
+        return m_pFontTex;
+    }
+
+    int GetCorners(const Point& point, const ZString& str, const Color& colour, bool bYAxisInversion, const float (&toScreen)[6], UIFONTVERTEX* pcorners)
+    {
+        UIFONTVERTEX* pcorner = pcorners;
+        ForEachLetter(point, str, colour, bYAxisInversion, [&](const SCharTexData& tex, float left, float right, float top, float bottom, D3DCOLOR letterColour)
+        {
+            const float (&m)[6] = toScreen;
+            const UIFONTVERTEX leftTop     = { m[0] * left  + m[1] * top    + m[2], m[3] * left  + m[4] * top    + m[5], 0.0f, 1.0f, letterColour, tex.fU1, tex.fV1 };
+            const UIFONTVERTEX rightTop    = { m[0] * right + m[1] * top    + m[2], m[3] * right + m[4] * top    + m[5], 0.0f, 1.0f, letterColour, tex.fU2, tex.fV1 };
+            const UIFONTVERTEX leftBottom  = { m[0] * left  + m[1] * bottom + m[2], m[3] * left  + m[4] * bottom + m[5], 0.0f, 1.0f, letterColour, tex.fU1, tex.fV2 };
+            const UIFONTVERTEX rightBottom = { m[0] * right + m[1] * bottom + m[2], m[3] * right + m[4] * bottom + m[5], 0.0f, 1.0f, letterColour, tex.fU2, tex.fV2 };
+            pcorner[0] = leftTop;
+            pcorner[1] = rightTop;
+            pcorner[2] = leftBottom;
+            pcorner[3] = leftBottom;
+            pcorner[4] = rightTop;
+            pcorner[5] = rightBottom;
+            pcorner += 6;
+        });
+        return (int)(pcorner - pcorners);
+    }
+
+	////////////////////////////////////////////////////////////////////////////////////////////////
 	// DrawString()
 	//
 	////////////////////////////////////////////////////////////////////////////////////////////////
@@ -471,14 +573,6 @@ public:
         bool bYAxisInversion)
     {
         ZAssert(str.GetLength() < 256);
-        float fX0, fX1, fY0, fY1;
-        DWORD dwA, dwR, dwG, dwB;
-        dwA = (DWORD)(colour.A() * 255.0f);
-        dwR = (DWORD)(colour.R() * 255.0f);
-        dwG = (DWORD)(colour.G() * 255.0f);
-        dwB = (DWORD)(colour.B() * 255.0f);
-        D3DCOLOR currColour = D3DCOLOR_ARGB(dwA, dwR, dwG, dwB);
-        D3DCOLOR originalColor = currColour; // kg fix: save original color (parameter color)
         if (str.GetLength() == 0)
         {
             return;
@@ -500,13 +594,8 @@ public:
         pDev->SetRenderState(D3DRS_COLORVERTEX, TRUE);
         pDev->SetRenderState(D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1);
 
-                                                                 // Generate the geometry for rendering the text.
-        int iChar = 0;
+        // Generate the geometry for rendering the text.
         int iCurrVert = 0;
-
-        // If we are going to sample using nearest point, we want to have the characters on integer boundaries. Just force it in any case.
-        fX0 = (float)(int)point.X();
-        fY0 = (float)(int)point.Y();
 
         // Sanity check, this is the most we can fit into the current font dyn VB.
         // Should be enough though.
@@ -526,109 +615,27 @@ public:
         {
             // Failed to lock the vertex buffer.
             ZAssert(false);
+            pDev->SetRenderState(D3DRS_MULTISAMPLEANTIALIAS, TRUE);
+            pDev->SetRenderState(D3DRS_LIGHTING, dwCurrentLighting);
             return;
         }
 
-        while (iChar < str.GetLength())
+        ForEachLetter(point, str, colour, bYAxisInversion, [&](const SCharTexData& tex, float left, float right, float top, float bottom, D3DCOLOR letterColour)
         {
-            BYTE ch = str[iChar];
-
-            switch (ch)
+            const float corners[6][4] = {
+                { left, top, tex.fU1, tex.fV1 }, { right, top, tex.fU2, tex.fV1 }, { left, bottom, tex.fU1, tex.fV2 },
+                { left, bottom, tex.fU1, tex.fV2 }, { right, top, tex.fU2, tex.fV1 }, { right, bottom, tex.fU2, tex.fV2 }
+            };
+            for (const float (&corner)[4] : corners)
             {
-                case START_COLOR_CODE:
-                {
-                    // Rock: I believe this is actually incorrect for when the code is entered using the client, in which case it has become a single byte representing the number 129.
-                    // In that case, a character is ignored.
-                    iChar += 2;
-
-                    // Read the color, in the form rrggbbaa, where each pair of digits is a hex value.
-                    if (IsValidColourCode(str, iChar) == true)
-                    {
-                        currColour = ReadColourD3D(str, iChar);
-                    }
-                    else {
-                        //invalid: Skip what is supposed to be the color code
-                        iChar += 8;
-                    }
-
-                    if (iChar >= str.GetLength())
-                        break;
-                }
-                break;
-
-                case END_COLOR_CODE:
-                    iChar += 2;
-                    currColour = originalColor; // kg fix: currColour ended so we restore original color (parameter)
-                    break;
-
-                default:
-                {
-                    const CharData&	charData = m_data[ch];
-
-                    fX1 = fX0 + (float)charData.m_size.X();
-                    fY1 = fY0 + (float)charData.m_size.Y();
-                    if (bYAxisInversion) {
-                        float tmp = fY1;
-                        fY1 = fY0;
-                        fY0 = tmp;
-                    }
-                    float z = 0.0f;
-
-                    pFontVerts[iCurrVert].x = fX0;
-                    pFontVerts[iCurrVert].y = fY0;
-                    pFontVerts[iCurrVert].z = z;
-                    pFontVerts[iCurrVert].fU = m_pCharTexData[ch].fU1;
-                    pFontVerts[iCurrVert].fV = m_pCharTexData[ch].fV1;
-                    pFontVerts[iCurrVert++].color = currColour;
-
-                    pFontVerts[iCurrVert].x = fX1;
-                    pFontVerts[iCurrVert].y = fY0;
-                    pFontVerts[iCurrVert].z = z;
-                    pFontVerts[iCurrVert].fU = m_pCharTexData[ch].fU2;
-                    pFontVerts[iCurrVert].fV = m_pCharTexData[ch].fV1;
-                    pFontVerts[iCurrVert++].color = currColour;
-
-                    pFontVerts[iCurrVert].x = fX0;
-                    pFontVerts[iCurrVert].y = fY1;
-                    pFontVerts[iCurrVert].z = z;
-                    pFontVerts[iCurrVert].fU = m_pCharTexData[ch].fU1;
-                    pFontVerts[iCurrVert].fV = m_pCharTexData[ch].fV2;
-                    pFontVerts[iCurrVert++].color = currColour;
-
-                    pFontVerts[iCurrVert].x = fX0;
-                    pFontVerts[iCurrVert].y = fY1;
-                    pFontVerts[iCurrVert].z = z;
-                    pFontVerts[iCurrVert].fU = m_pCharTexData[ch].fU1;
-                    pFontVerts[iCurrVert].fV = m_pCharTexData[ch].fV2;
-                    pFontVerts[iCurrVert++].color = currColour;
-
-                    pFontVerts[iCurrVert].x = fX1;
-                    pFontVerts[iCurrVert].y = fY0;
-                    pFontVerts[iCurrVert].z = z;
-                    pFontVerts[iCurrVert].fU = m_pCharTexData[ch].fU2;
-                    pFontVerts[iCurrVert].fV = m_pCharTexData[ch].fV1;
-                    pFontVerts[iCurrVert++].color = currColour;
-
-                    pFontVerts[iCurrVert].x = fX1;
-                    pFontVerts[iCurrVert].y = fY1;
-                    pFontVerts[iCurrVert].z = z;
-                    pFontVerts[iCurrVert].fU = m_pCharTexData[ch].fU2;
-                    pFontVerts[iCurrVert].fV = m_pCharTexData[ch].fV2;
-                    pFontVerts[iCurrVert++].color = currColour;
-
-                    fX0 += (float)charData.m_size.X();
-
-                    if (bYAxisInversion) {
-                        float tmp = fY1;
-                        fY1 = fY0;
-                        fY0 = tmp;
-                    }
-
-                    iChar++;
-                }
-                break;
+                pFontVerts[iCurrVert].x = corner[0];
+                pFontVerts[iCurrVert].y = corner[1];
+                pFontVerts[iCurrVert].z = 0.0f;
+                pFontVerts[iCurrVert].fU = corner[2];
+                pFontVerts[iCurrVert].fV = corner[3];
+                pFontVerts[iCurrVert++].color = letterColour;
             }
-        }
+        });
 
         // Finished, unlock the buffer, set the stream.
         CVBIBManager::Get()->UnlockDynamicVertexBuffer(pFontDynVB);
@@ -706,6 +713,7 @@ public:
 		{
 			// Failed to lock the vertex buffer.
             ZAssert( false );
+			pDev->SetRenderState( D3DRS_MULTISAMPLEANTIALIAS, TRUE );
 			return;
 		}
 
@@ -943,7 +951,7 @@ TRef<IEngineFont> CreateEngineFont(std::string name, int size, int stretch, bool
             CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_MODERN,
             name.c_str()
         );
-        TRef<IEngineFont> pFont = CreateEngineFont(hfont);
+        TRef<IEngineFont> pFont = new FontImpl(hfont, true);
         mapFontCache[id] = pFont;
         return pFont;
     }

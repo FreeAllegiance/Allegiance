@@ -2,16 +2,24 @@
 
 #include <inttypes.h>
 
+void EndSteamSession(uint64_t steamID)
+{
+	if (steamID != 0 && SteamGameServer())
+		SteamGameServer()->EndAuthSession(CSteamID(steamID));
+}
+
 CSteamValidation::CSteamValidation(DWORD dwThreadID, int characterID, CSQLQuery * pQuery, CQLobbyLogonData * pqd)
 {
 	m_dwThreadID = dwThreadID;
 	m_sqlQuery = pQuery;
 	m_lobbyLogonData = pqd;
+	m_steamID = pqd->steamID;
 	m_characterID = characterID;
 }
 
 void CSteamValidation::BeginSteamAuthentication()
 {
+	m_lobbyLogonData->fSteamSession = true; // before the question, because the main thread can have the answer at once
 	EBeginAuthSessionResult result = SteamGameServer()->BeginAuthSession(m_lobbyLogonData->steamAuthTicket, m_lobbyLogonData->steamAuthTicketLength, m_lobbyLogonData->steamID);
 
 	ZString responseMessage;
@@ -43,22 +51,30 @@ void CSteamValidation::BeginSteamAuthentication()
 		break;
 
 	default:
-		responseMessage = "Couldn't begin authorization: unknown error code returned: " + result;
+		responseMessage = ZString("Couldn't begin authorization: unknown error code returned: ") + ZString((int)result);
 		break;
 	}
 
 	if (result != k_EBeginAuthSessionResultOK)
 	{
+		if (InterlockedExchange(&m_fAnswered, TRUE))
+		{
+			while (!m_bAuthenticationComplete)
+				Sleep(10);
+			return;
+		}
+		m_lobbyLogonData->fSteamSession = false; // it didn't start. After a duplicate request, the open one belongs to another connection
+
 		// If we failed to start the Steam Auth, then give a query response now. Otherwise, the querey response will be triggered when call back succeeds.
 		m_lobbyLogonData->fValid = result == k_EBeginAuthSessionResultOK;
 		m_lobbyLogonData->fRetry = false;
 		m_lobbyLogonData->szReason = new char[strlen(responseMessage) + 1];
 		m_lobbyLogonData->characterID = m_characterID;
 		Strcpy(m_lobbyLogonData->szReason, responseMessage);
-		LeaveCriticalSection(g_pLobbyApp->GetLogonCS());
 		PostThreadMessage(_Module.dwThreadID, wm_sql_querydone, (WPARAM)NULL, (LPARAM)m_sqlQuery);
 
 		m_bAuthenticationComplete = true;
+		return;
 	}
 
 	// Hang around until steam responds.
@@ -67,7 +83,13 @@ void CSteamValidation::BeginSteamAuthentication()
 		Sleep(100);
 	}
 
-	if (m_bAuthenticationComplete == false)
+	if (InterlockedExchange(&m_fAnswered, TRUE))
+	{
+		// Steam has answered, maybe only just now
+		while (!m_bAuthenticationComplete)
+			Sleep(10);
+	}
+	else
 	{
 		responseMessage = "Timeout waiting for Authorization callback from Steam.";
 
@@ -76,7 +98,6 @@ void CSteamValidation::BeginSteamAuthentication()
 		m_lobbyLogonData->szReason = new char[strlen(responseMessage) + 1];
 		m_lobbyLogonData->characterID = m_characterID;
 		Strcpy(m_lobbyLogonData->szReason, responseMessage);
-		LeaveCriticalSection(g_pLobbyApp->GetLogonCS());
 		PostThreadMessage(_Module.dwThreadID, wm_sql_querydone, (WPARAM)NULL, (LPARAM)m_sqlQuery);
 	}
 }
@@ -87,9 +108,10 @@ void CSteamValidation::OnValidateAuthTicketResponse(ValidateAuthTicketResponse_t
 	sprintf(steamID, "%" PRIu64, pResponse->m_SteamID.ConvertToUint64());
 
 	// If the response was not for us, then just keep waiting. 
-	if (pResponse->m_SteamID.ConvertToUint64() != m_lobbyLogonData->steamID)
+	if (pResponse->m_SteamID.ConvertToUint64() != m_steamID)
 		return;
-
+	if (InterlockedExchange(&m_fAnswered, TRUE))
+		return; // too late, or a second answer
 
 	ZString strSteamID = steamID;
 
@@ -149,7 +171,6 @@ void CSteamValidation::OnValidateAuthTicketResponse(ValidateAuthTicketResponse_t
 	m_lobbyLogonData->szReason = new char[strlen(responseText) + 1];
 	m_lobbyLogonData->characterID = m_characterID;
 	Strcpy(m_lobbyLogonData->szReason, responseText);
-	LeaveCriticalSection(g_pLobbyApp->GetLogonCS());
 	PostThreadMessage(_Module.dwThreadID, wm_sql_querydone, (WPARAM)NULL, (LPARAM)m_sqlQuery);
 
 	m_bAuthenticationComplete = true;

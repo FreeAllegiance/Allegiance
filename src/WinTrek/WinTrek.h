@@ -88,6 +88,7 @@ class  WinTrekClient :
         virtual void Initialize(Time timeNow);
         virtual void Terminate();
         ImissionIGC*    ResetStaticData (void);
+        virtual bool    ResetStaticData(const char* szIGCStaticFile, ImissionIGC** ppStaticIGC, Time tNow, bool bEncrypt);
 
         bool                    bInitTrekThrottle;
         //bool                    bInitTrekJoyStick; moved to baseclient
@@ -124,6 +125,7 @@ class  WinTrekClient :
         int                     m_nNumEndgameSides;
         SideEndgameInfo         m_vsideEndgameInfo[c_cSidesMax];
         bool                    m_bEndgameEjectPods;
+        bool                    m_bWaitingRoomNext = false;
         bool                    m_bGameCounted;
         bool                    m_bScoresCounted;
 
@@ -191,6 +193,9 @@ class  WinTrekClient :
         virtual bool      UseRipcord(IshipIGC* pship, ImodelIGC* pmodel);
         virtual bool      ContinueRipcord(IshipIGC* pship, ImodelIGC* pmodel);
 
+        virtual void      SetLookCluster(IclusterIGC* pcluster);
+        virtual void      OnLookShown();
+        virtual bool      ShowsOurLoss() const;
         virtual void      SetViewCluster(IclusterIGC* pcluster, const Vector* pposition = NULL);
         virtual void      RequestViewCluster(IclusterIGC* pcluster, ImodelIGC* pmodelTarget = NULL);
         virtual void      ReceiveChat(IshipIGC*   pshipSender,
@@ -223,7 +228,8 @@ class  WinTrekClient :
         virtual void FireMissile(IshipIGC* pship, ImagazineIGC* pmagazine,
                         Time timeFired, ImodelIGC* pTarget, float lock);
 */
-        virtual HRESULT   ConnectToServer(BaseClient::ConnectInfo & ci, DWORD dwCookie, Time now, const char* szPassword, bool bStandalonePrivate);
+        virtual HRESULT   ConnectToServer(BaseClient::ConnectInfo & ci, DWORD dwCookie, Time now, const char* szPassword, bool bStandalonePrivate); // returns at once
+        virtual void      OnConnectedToServer();
         virtual HRESULT   ConnectToLobby(BaseClient::ConnectInfo * pci); // pci is NULL if relogging in
         virtual HRESULT   ConnectToClub(BaseClient::ConnectInfo * pci);
 
@@ -231,7 +237,7 @@ class  WinTrekClient :
         virtual void      CreateMissionReq();
 		// KGJV #114
 		virtual void      ServerListReq();
-		virtual void      CreateMissionReq(const char *szServer, const char *szAddr, const char *szIGCStaticFile, const char *szGameName);
+		virtual void      CreateMissionReq(const char *szServer, const char *szAddr, const char *szIGCStaticFile, const char *szGameName, const char *szPassword = "");
         
 // IFedMessagingSite
         virtual HRESULT   OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnFrom, FEDMESSAGE * pfm);
@@ -239,6 +245,7 @@ class  WinTrekClient :
         virtual void      OnBadCRC(FedMessaging * pthis, CFMConnection & cnxn, BYTE * pMsg, DWORD cbMsg);
 #endif
         virtual void      OnLogonAck(bool fValidated, bool bRetry, LPCSTR szFailureReason);
+        static const char* GetServerRefusalMessage(const char* szReason);
         virtual void      OnLogonLobbyAck(bool fValidated, bool bRetry, LPCSTR szFailureReason);
         virtual void      OnLogonClubAck(bool fValidated, bool bRetry, LPCSTR szFailureReason);
         virtual HRESULT   OnSessionLost(char * szReason, FedMessaging * pthis);
@@ -252,6 +259,10 @@ class  WinTrekClient :
         virtual void      NextCargoPart(void);
         virtual bool      SelectCargoPartOfType(EquipmentType et, PartMask maxPartMask, IpartTypeIGC* pptNotThis);
         virtual Mount     GetSelectedCargoMount();
+        int               GetSelectedCash();    // its slot, or NA if the selected slot has no cash in it
+        bool              IsCargoItem(IshipIGC* pship, Mount mount);    // a line of its own in the inventory, such as the first of several fuel packs
+        bool              CanUseCargo(Mount mount, EquipmentType et, PartMask maxPartMask, IpartTypeIGC* pptNotThis);
+        virtual void      OnCashChanged(CashEvent event, Money amount);
 
         virtual void      OnReload(IpartIGC* ppart, bool bConsumed);
         virtual void      Preload(const char* pszModelName, const char* pszTextureName);
@@ -264,6 +275,7 @@ class  WinTrekClient :
 
         const char*       GetNameLogonClubServer() { return m_szClubCharName; };
         const char*       GetNameLogonZoneServer() { return m_szLobbyCharName; };
+        ZString           GetDefaultGameName(); // "<pilot>'s game"
 
         IObject*          LoadRadarIcon(const char* szName);
 
@@ -296,6 +308,9 @@ class  WinTrekClient :
         int               GetNumEndgameSides();
         Color             GetEndgameSideColor(SideID id);
         CivID             GetEndgameSideCiv(SideID id);
+        // The server takes us to a new waiting room after the match that just ended, once we ask (TrekWindow::AskForWaitingRoom).
+        bool              IsWaitingRoomNext() const { return m_bWaitingRoomNext; }
+        void              ForgetWaitingRoomNext() { m_bWaitingRoomNext = false; }
         bool              GetGameoverEjectPods() { return m_bEndgameEjectPods; };
         bool              GetGameCounted() { return m_bGameCounted; };
         bool              GetScoresCounted() { return m_bScoresCounted; };

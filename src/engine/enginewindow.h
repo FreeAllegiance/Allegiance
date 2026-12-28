@@ -143,6 +143,7 @@ protected:
     Time                       m_timeCurrent;
     Time                       m_timeLastMouseMove;
     Time                       m_timeLastClick;
+    Point                      m_pointLastClick;
 
     //
     // Input
@@ -213,6 +214,7 @@ protected:
     void ParseCommandLine(const ZString& strCommandLine, bool& bStartFullscreen);
     void DoIdle();
     bool ShouldDrawFrame();
+    void UpdateWindow();
     bool RenderFrame();
     void UpdateFrame();
     void Invalidate();
@@ -266,11 +268,13 @@ public:
     IPopupContainer* GetPopupContainer() { return m_ppopupContainer;         }
     InputEngine*     GetInputEngine()    { return m_pinputEngine;            }
     const Point&     GetMousePosition()  { return m_ppointMouse->GetValue(); }
+    static bool      IsCursorShown()     { return !s_cursorIsHidden;         }  // in the last frame. It also hides while it rests in flight
+    bool             IsCursorWanted()    { return m_bShowCursor;             }  // the mouse doesn't fly the ship
     ModifiablePointValue* GetMousePositionModifiable() { return m_ppointMouse; }
 	Time&		   	 GetMouseActivity()  { return m_timeLastMouseMove;		 } //Imago: Added to adjust AFK status from mouse movment
     bool             GetActive()         { return m_bActive;                 }
 
-    TRef<IPopup> GetEngineMenu(IEngineFont* pfont);
+    TRef<IPopup> GetEngineMenu(IEngineFont* pfont, const std::shared_ptr<const MenuLook>& plook = nullptr);
 
     RectValue* GetScreenRectValue();
     RectValue* GetRenderRectValue();
@@ -287,6 +291,12 @@ public:
 
     void OutputPerformanceCounters();
     void SetImage(Image* pimage);
+
+    // Shows a picture at once, from inside work that takes long, such as the start of the game. fnDraw makes it when the window has
+    // its size, or returns null. Reads no input and doesn't evaluate the game. The next real frame takes its place.
+    // False if nothing was shown.
+    bool ShowPictureNow(const std::function<TRef<Image>()>& fnDraw);
+
     void SetCursorImage(Image* pimage);
     Image* GetCursorImage(void) const;
     void SetCaption(ICaption* pcaption);

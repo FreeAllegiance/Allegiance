@@ -1,0 +1,1518 @@
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- a window
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+list 1 of settings:
+device1.SetRenderState(ZENABLE, 0x1) -> S_OK
+device1.SetRenderState(FILLMODE, 0x3) -> S_OK
+device1.SetRenderState(SHADEMODE, 0x2) -> S_OK
+device1.SetRenderState(ZWRITEENABLE, 0x1) -> S_OK
+device1.SetRenderState(ALPHATESTENABLE, 0x0) -> S_OK
+device1.SetRenderState(LASTPIXEL, 0x1) -> S_OK
+device1.SetRenderState(SRCBLEND, 0x2) -> S_OK
+device1.SetRenderState(DESTBLEND, 0x1) -> S_OK
+device1.SetRenderState(CULLMODE, 0x3) -> S_OK
+device1.SetRenderState(ZFUNC, 0x4) -> S_OK
+device1.SetRenderState(ALPHAREF, 0x0) -> S_OK
+device1.SetRenderState(ALPHAFUNC, 0x8) -> S_OK
+device1.SetRenderState(DITHERENABLE, 0x0) -> S_OK
+device1.SetRenderState(ALPHABLENDENABLE, 0x0) -> S_OK
+device1.SetRenderState(FOGENABLE, 0x0) -> S_OK
+device1.SetRenderState(SPECULARENABLE, 0x0) -> S_OK
+device1.SetRenderState(FOGCOLOR, 0x0) -> S_OK
+device1.SetRenderState(FOGTABLEMODE, 0x0) -> S_OK
+device1.SetRenderState(FOGSTART, 0x0) -> S_OK
+device1.SetRenderState(FOGEND, 0x3f800000) -> S_OK
+device1.SetRenderState(FOGDENSITY, 0x3f800000) -> S_OK
+device1.SetRenderState(RANGEFOGENABLE, 0x0) -> S_OK
+device1.SetRenderState(STENCILENABLE, 0x0) -> S_OK
+device1.SetRenderState(STENCILFAIL, 0x1) -> S_OK
+device1.SetRenderState(STENCILZFAIL, 0x1) -> S_OK
+device1.SetRenderState(STENCILPASS, 0x1) -> S_OK
+device1.SetRenderState(STENCILFUNC, 0x8) -> S_OK
+device1.SetRenderState(STENCILREF, 0x0) -> S_OK
+device1.SetRenderState(STENCILMASK, 0xffffffff) -> S_OK
+device1.SetRenderState(STENCILWRITEMASK, 0xffffffff) -> S_OK
+device1.SetRenderState(TEXTUREFACTOR, 0xffffffff) -> S_OK
+device1.SetRenderState(WRAP0, 0x0) -> S_OK
+device1.SetRenderState(WRAP1, 0x0) -> S_OK
+device1.SetRenderState(WRAP2, 0x0) -> S_OK
+device1.SetRenderState(WRAP3, 0x0) -> S_OK
+device1.SetRenderState(WRAP4, 0x0) -> S_OK
+device1.SetRenderState(WRAP5, 0x0) -> S_OK
+device1.SetRenderState(WRAP6, 0x0) -> S_OK
+device1.SetRenderState(WRAP7, 0x0) -> S_OK
+device1.SetRenderState(CLIPPING, 0x1) -> S_OK
+device1.SetRenderState(LIGHTING, 0x1) -> S_OK
+device1.SetRenderState(AMBIENT, 0x0) -> S_OK
+device1.SetRenderState(FOGVERTEXMODE, 0x0) -> S_OK
+device1.SetRenderState(COLORVERTEX, 0x1) -> S_OK
+device1.SetRenderState(LOCALVIEWER, 0x1) -> S_OK
+device1.SetRenderState(NORMALIZENORMALS, 0x0) -> S_OK
+device1.SetRenderState(DIFFUSEMATERIALSOURCE, 0x1) -> S_OK
+device1.SetRenderState(SPECULARMATERIALSOURCE, 0x2) -> S_OK
+device1.SetRenderState(AMBIENTMATERIALSOURCE, 0x0) -> S_OK
+device1.SetRenderState(EMISSIVEMATERIALSOURCE, 0x0) -> S_OK
+device1.SetRenderState(VERTEXBLEND, 0x0) -> S_OK
+device1.SetRenderState(CLIPPLANEENABLE, 0x0) -> S_OK
+device1.SetRenderState(POINTSIZE, 0x3f800000) -> S_OK
+device1.SetRenderState(POINTSIZE_MIN, 0x3f800000) -> S_OK
+device1.SetRenderState(POINTSPRITEENABLE, 0x0) -> S_OK
+device1.SetRenderState(POINTSCALEENABLE, 0x0) -> S_OK
+device1.SetRenderState(POINTSCALE_A, 0x3f800000) -> S_OK
+device1.SetRenderState(POINTSCALE_B, 0x0) -> S_OK
+device1.SetRenderState(POINTSCALE_C, 0x0) -> S_OK
+device1.SetRenderState(MULTISAMPLEANTIALIAS, 0x1) -> S_OK
+device1.SetRenderState(MULTISAMPLEMASK, 0xffffffff) -> S_OK
+device1.SetRenderState(PATCHEDGESTYLE, 0x0) -> S_OK
+device1.SetRenderState(DEBUGMONITORTOKEN, 0x0) -> S_OK
+device1.SetRenderState(POINTSIZE_MAX, 0x42800000) -> S_OK
+device1.SetRenderState(INDEXEDVERTEXBLENDENABLE, 0x0) -> S_OK
+device1.SetRenderState(COLORWRITEENABLE, 0xf) -> S_OK
+device1.SetRenderState(TWEENFACTOR, 0x0) -> S_OK
+device1.SetRenderState(BLENDOP, 0x1) -> S_OK
+device1.SetRenderState(POSITIONDEGREE, 0x3) -> S_OK
+device1.SetRenderState(NORMALDEGREE, 0x1) -> S_OK
+device1.SetRenderState(SCISSORTESTENABLE, 0x0) -> S_OK
+device1.SetRenderState(SLOPESCALEDEPTHBIAS, 0x0) -> S_OK
+device1.SetRenderState(ANTIALIASEDLINEENABLE, 0x0) -> S_OK
+device1.SetRenderState(MINTESSELLATIONLEVEL, 0x3f800000) -> S_OK
+device1.SetRenderState(MAXTESSELLATIONLEVEL, 0x3f800000) -> S_OK
+device1.SetRenderState(ADAPTIVETESS_X, 0x0) -> S_OK
+device1.SetRenderState(ADAPTIVETESS_Y, 0x0) -> S_OK
+device1.SetRenderState(ADAPTIVETESS_Z, 0x3f800000) -> S_OK
+device1.SetRenderState(ADAPTIVETESS_W, 0x0) -> S_OK
+device1.SetRenderState(ENABLEADAPTIVETESSELLATION, 0x0) -> S_OK
+device1.SetRenderState(TWOSIDEDSTENCILMODE, 0x0) -> S_OK
+device1.SetRenderState(CCW_STENCILFAIL, 0x1) -> S_OK
+device1.SetRenderState(CCW_STENCILZFAIL, 0x1) -> S_OK
+device1.SetRenderState(CCW_STENCILPASS, 0x1) -> S_OK
+device1.SetRenderState(CCW_STENCILFUNC, 0x8) -> S_OK
+device1.SetRenderState(COLORWRITEENABLE1, 0xf) -> S_OK
+device1.SetRenderState(COLORWRITEENABLE2, 0xf) -> S_OK
+device1.SetRenderState(COLORWRITEENABLE3, 0xf) -> S_OK
+device1.SetRenderState(BLENDFACTOR, 0xffffffff) -> S_OK
+device1.SetRenderState(SRGBWRITEENABLE, 0x0) -> S_OK
+device1.SetRenderState(DEPTHBIAS, 0x0) -> S_OK
+device1.SetRenderState(WRAP8, 0x0) -> S_OK
+device1.SetRenderState(WRAP9, 0x0) -> S_OK
+device1.SetRenderState(WRAP10, 0x0) -> S_OK
+device1.SetRenderState(WRAP11, 0x0) -> S_OK
+device1.SetRenderState(WRAP12, 0x0) -> S_OK
+device1.SetRenderState(WRAP13, 0x0) -> S_OK
+device1.SetRenderState(WRAP14, 0x0) -> S_OK
+device1.SetRenderState(WRAP15, 0x0) -> S_OK
+device1.SetRenderState(SEPARATEALPHABLENDENABLE, 0x0) -> S_OK
+device1.SetRenderState(SRCBLENDALPHA, 0x2) -> S_OK
+device1.SetRenderState(DESTBLENDALPHA, 0x1) -> S_OK
+device1.SetRenderState(BLENDOPALPHA, 0x1) -> S_OK
+device1.SetTextureStageState(0, COLOROP, 0x4) -> S_OK
+device1.SetTextureStageState(0, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(0, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(0, ALPHAOP, 0x2) -> S_OK
+device1.SetTextureStageState(0, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(0, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(0, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(0, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(0, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(0, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(0, TEXCOORDINDEX, 0x0) -> S_OK
+device1.SetTextureStageState(0, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(0, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(0, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(0, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(0, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(0, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(0, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(1, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(1, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(1, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(1, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(1, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(1, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(1, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(1, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(1, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(1, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(1, TEXCOORDINDEX, 0x1) -> S_OK
+device1.SetTextureStageState(1, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(1, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(1, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(1, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(1, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(1, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(1, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(2, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(2, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(2, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(2, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(2, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(2, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(2, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(2, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(2, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(2, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(2, TEXCOORDINDEX, 0x2) -> S_OK
+device1.SetTextureStageState(2, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(2, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(2, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(2, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(2, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(2, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(2, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(3, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(3, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(3, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(3, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(3, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(3, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(3, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(3, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(3, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(3, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(3, TEXCOORDINDEX, 0x3) -> S_OK
+device1.SetTextureStageState(3, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(3, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(3, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(3, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(3, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(3, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(3, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(4, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(4, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(4, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(4, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(4, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(4, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(4, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(4, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(4, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(4, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(4, TEXCOORDINDEX, 0x4) -> S_OK
+device1.SetTextureStageState(4, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(4, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(4, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(4, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(4, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(4, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(4, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(5, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(5, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(5, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(5, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(5, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(5, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(5, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(5, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(5, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(5, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(5, TEXCOORDINDEX, 0x5) -> S_OK
+device1.SetTextureStageState(5, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(5, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(5, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(5, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(5, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(5, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(5, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(6, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(6, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(6, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(6, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(6, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(6, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(6, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(6, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(6, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(6, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(6, TEXCOORDINDEX, 0x6) -> S_OK
+device1.SetTextureStageState(6, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(6, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(6, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(6, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(6, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(6, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(6, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(7, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(7, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(7, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(7, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(7, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(7, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(7, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(7, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(7, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(7, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(7, TEXCOORDINDEX, 0x7) -> S_OK
+device1.SetTextureStageState(7, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(7, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(7, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(7, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(7, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(7, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(7, CONSTANT, 0x1) -> S_OK
+device1.SetSamplerState(0, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(0, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(0, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(0, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(0, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(0, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(0, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(0, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(0, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(0, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(0, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(0, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(0, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(1, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(1, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(1, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(1, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(1, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(1, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(1, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(1, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(1, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(1, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(1, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(1, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(1, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(2, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(2, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(2, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(2, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(2, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(2, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(2, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(2, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(2, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(2, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(2, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(2, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(2, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(3, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(3, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(3, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(3, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(3, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(3, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(3, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(3, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(3, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(3, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(3, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(3, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(3, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(4, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(4, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(4, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(4, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(4, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(4, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(4, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(4, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(4, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(4, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(4, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(4, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(4, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(5, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(5, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(5, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(5, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(5, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(5, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(5, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(5, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(5, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(5, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(5, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(5, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(5, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(6, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(6, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(6, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(6, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(6, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(6, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(6, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(6, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(6, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(6, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(6, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(6, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(6, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(7, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(7, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(7, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(7, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(7, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(7, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(7, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(7, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(7, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(7, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(7, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(7, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(7, DMAPOFFSET, 0x0) -> S_OK
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- fullscreen, 75 Hz
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 1024x768, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=0, depth=1/77, its flags=0x3, rate=75, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 1024x768 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=0, depth=D24X8, flags=0x3, rate=75, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,1024x768,smoothing0] depth=autodepth[D24X8,1024x768,smoothing0] viewport=(0,0,1024,768,0,1) scissor=off(0,0,1024,768)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,1024x768,smoothing0] depth=autodepth[D24X8,1024x768,smoothing0] viewport=(0,0,1024,768,0,1) scissor=off(0,0,1024,768)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: no, in a frame: no, size 1024x768, its mode: fullscreen 1024x768 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- a window, 4x
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=4/0, swap=1, its window=0x4711, windowed=1, depth=1/77, its flags=0x0, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=4/0, swap=1, windowed=1, depth=D24X8, flags=0x0, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.GetDepthStencilSurface() -> S_OK
+device1.CreateDepthStencilSurface(1024x768, D24X8, smoothing=0/0, discard=1, made depth1) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing4] depth=autodepth[D24X8,800x600,smoothing4] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing4] depth=autodepth[D24X8,800x600,smoothing4] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 4, smoothed: yes, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: yes/yes, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+autodepth.Release() -> 0
+depth1.Release() -> 0
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- fullscreen, 4x
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 1024x768, format=22, back buffers=1, smoothing=4/0, swap=1, its window=0x4711, windowed=0, depth=1/77, its flags=0x0, rate=60, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 1024x768 X8R8G8B8, back buffers=1, smoothing=4/0, swap=1, windowed=0, depth=D24X8, flags=0x0, rate=60, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.GetDepthStencilSurface() -> S_OK
+device1.CreateDepthStencilSurface(1024x768, D24X8, smoothing=0/0, discard=1, made depth1) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,1024x768,smoothing4] depth=autodepth[D24X8,1024x768,smoothing4] viewport=(0,0,1024,768,0,1) scissor=off(0,0,1024,768)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,1024x768,smoothing4] depth=autodepth[D24X8,1024x768,smoothing4] viewport=(0,0,1024,768,0,1) scissor=off(0,0,1024,768)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: no, in a frame: no, size 1024x768, its mode: fullscreen 1024x768 format 22 smoothing 4, smoothed: yes, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: yes/yes, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+autodepth.Release() -> 0
+depth1.Release() -> 0
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- VSync
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x1) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x1
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: yes, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- small versions
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: yes/yes, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- small versions, which the card can't do
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- the second card
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(1, 0x0) -> S_OK
+d3d.CreateDevice(1, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(1, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(1, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- 16 bits
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=23, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/80, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 R5G6B5, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D16, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[R5G6B5,800x600,smoothing0] depth=autodepth[D16,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[R5G6B5,800x600,smoothing0] depth=autodepth[D16,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=23, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 23 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- a card without 16-bit textures
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> 0x8876086a
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: no, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- a mode with no size
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=23, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 R5G6B5, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[R5G6B5,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[R5G6B5,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=23, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 0x0 format 23 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- PerfHUD
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=2, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: NVIDIA PerfHUD [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- not pure
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x40, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- software vertices
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086c
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x40, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x20, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: no, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [SWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x218, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x218, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x218, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- a software device
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x40, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086c
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x20, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=3, window=0x4711, flags=0x20, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: no, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [SWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x218, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x218, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x218, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- last chance
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x40, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x20, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=3, window=0x4711, flags=0x20, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CheckDeviceType(0, type=1, screen=35, back buffer=35, windowed=1) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=35, usage=0x2, resource=1, format=75) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x40, 800x600, format=35, back buffers=1, smoothing=0/0, swap=1, its window=0x4711, windowed=1, depth=1/75, its flags=0x0, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 A2R10G10B10, back buffers=1, smoothing=0/0, swap=1, windowed=1, depth=D24S8, flags=0x0, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[A2R10G10B10,800x600,smoothing0] depth=autodepth[D24S8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[A2R10G10B10,800x600,smoothing0] depth=autodepth[D24S8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- last chance, fullscreen and 4x, with software vertices and formats further down the list
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 1024x768, format=22, back buffers=1, smoothing=4/0, swap=1, its window=0x4711, windowed=0, depth=1/77, its flags=0x0, rate=60, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x40, 1024x768, format=22, back buffers=1, smoothing=4/0, swap=1, its window=0x4711, windowed=0, depth=1/77, its flags=0x0, rate=60, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x20, 1024x768, format=22, back buffers=1, smoothing=4/0, swap=1, its window=0x4711, windowed=0, depth=1/77, its flags=0x0, rate=60, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=3, window=0x4711, flags=0x20, 1024x768, format=22, back buffers=1, smoothing=4/0, swap=1, its window=0x4711, windowed=0, depth=1/77, its flags=0x0, rate=60, interval=0x80000000) -> 0x8876086a
+d3d.CheckDeviceType(0, type=1, screen=35, back buffer=35, windowed=0) -> 0x8876086a
+d3d.CheckDeviceType(0, type=1, screen=22, back buffer=22, windowed=0) -> 0x8876086a
+d3d.CheckDeviceType(0, type=1, screen=24, back buffer=24, windowed=0) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=24, usage=0x2, resource=1, format=75) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=24, usage=0x2, resource=1, format=79) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=24, usage=0x2, resource=1, format=73) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=24, usage=0x2, resource=1, format=71) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x40, 1024x768, format=24, back buffers=1, smoothing=0/0, swap=1, its window=0x4711, windowed=0, depth=1/71, its flags=0x0, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x20, 1024x768, format=24, back buffers=1, smoothing=0/0, swap=1, its window=0x4711, windowed=0, depth=1/71, its flags=0x0, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 1024x768 X1R5G5B5, back buffers=1, smoothing=0/0, swap=1, windowed=0, depth=D32, flags=0x0, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X1R5G5B5,1024x768,smoothing0] depth=autodepth[D32,1024x768,smoothing0] viewport=(0,0,1024,768,0,1) scissor=off(0,0,1024,768)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X1R5G5B5,1024x768,smoothing0] depth=autodepth[D32,1024x768,smoothing0] viewport=(0,0,1024,768,0,1) scissor=off(0,0,1024,768)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: no, windowed: no, in a frame: no, size 1024x768, its mode: fullscreen 1024x768 format 22 smoothing 4, smoothed: yes, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [SWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x218, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x218, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x218, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- last chance, with no format that fits
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x40, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x20, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=3, window=0x4711, flags=0x20, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CheckDeviceType(0, type=1, screen=35, back buffer=35, windowed=1) -> 0x8876086a
+d3d.CheckDeviceType(0, type=1, screen=22, back buffer=22, windowed=1) -> 0x8876086a
+d3d.CheckDeviceType(0, type=1, screen=24, back buffer=24, windowed=1) -> 0x8876086a
+d3d.CheckDeviceType(0, type=1, screen=23, back buffer=23, windowed=1) -> 0x8876086a
+d3d.CheckDeviceType(0, type=1, screen=21, back buffer=21, windowed=1) -> 0x8876086a
+d3d.CheckDeviceType(0, type=1, screen=25, back buffer=25, windowed=1) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=75) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=79) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=73) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=71) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=77) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=80) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=71) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=77) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=75) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=79) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=80) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=73) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=73) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=75) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=79) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=80) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=71) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=77) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=80) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=73) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=71) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=77) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=75) -> 0x8876086a
+d3d.CheckDeviceFormat(0, type=1, screen=0, usage=0x2, resource=1, format=79) -> 0x8876086a
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x40, 800x600, format=0, back buffers=1, smoothing=0/0, swap=1, its window=0x4711, windowed=1, depth=1/0, its flags=0x0, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 UNKNOWN, back buffers=1, smoothing=0/0, swap=1, windowed=1, depth=UNKNOWN, flags=0x0, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[UNKNOWN,800x600,smoothing0] depth=autodepth[UNKNOWN,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[UNKNOWN,800x600,smoothing0] depth=autodepth[UNKNOWN,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- the ATI card that gets software vertices
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x20, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: no, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [SWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x218, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x218, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x218, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- the SiS card that gets software vertices
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x20, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: no, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [SWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x218, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x218, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x218, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- another ATI card
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- the ATI card, whose first device fails
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x20, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> 0x8876086a
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x40, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end

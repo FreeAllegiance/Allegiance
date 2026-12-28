@@ -1,7 +1,12 @@
 #ifndef _tref_H_
 #define _tref_H_
 
-#include "StackTracer.h"
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "crashlog.h"
 
 // BT - 9/17 - Hunting down mystery fedsrv crashes.
 
@@ -79,9 +84,9 @@ public:
 			}
 #ifndef __GNUC__
 		}
-		__except (StackTracer::ExceptionFilter(GetExceptionInformation()))
+		__except (CrashLog::Keep(GetExceptionInformation()))
 		{
-			StackTracer::OutputStackTraceToDebugF();
+			CrashLog::Write();
 		}
 #endif
 		return m_count;

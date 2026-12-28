@@ -6,6 +6,7 @@
 
 #include <crtdbg.h>
 #include <eh.h>
+#include <exception>
 #include <inttypes.h>
 
 #include "alloc.h"
@@ -41,6 +42,10 @@ void MiniDumpFunction(unsigned int nExceptionCode, EXCEPTION_POINTERS *pExceptio
 
 int WINAPI Win32Main(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLine, int nCmdShow);
 
+// In Win32app.cpp
+void WatchForUncaught();
+void LogUncaught(const char* szWhat);
+
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLine, int nCmdShow)
 {
 #ifndef NO_STEAM
@@ -52,6 +57,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLi
 		_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_WNDW);
 
 		InitAllocs();
+		WatchForUncaught();
 
 		// OleInitialize() is needed for Ole Drag and Drop
 
@@ -65,8 +71,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpszCmdLi
 
 		return result;
 	}
+	catch (const std::exception& e)
+	{
+		LogUncaught(e.what());
+		return -1;
+	}
 	catch (...)
 	{
+		LogUncaught("not a C++ standard error, or a crash that Steam's file has");
 		return -1;
 	}
 }

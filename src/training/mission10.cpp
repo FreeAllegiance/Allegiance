@@ -68,7 +68,7 @@ namespace Training
         if (!bUndockHintShown) {
             trekClient.GetCore()->GetIgcSite()->SendChatf(trekClient.GetCore()->GetShip(m_commanderID), CHAT_INDIVIDUAL, trekClient.GetShipID(),
                 NA,
-                "Hint: Click the hangar door to launch your ship back into space.");
+                "Hint: Launch puts your ship back into space. In the classic hangar, click the door.");
             bUndockHintShown = true;
         }
         return true;
@@ -398,7 +398,7 @@ namespace Training
             Goal*	pGoal = new Goal(new ElapsedTimeCondition(0.1f));
 
             pGoal->AddStartAction(new AddRespawnAction(pCreateMiner01Action, 300.0f));
-            pGoal->AddStartAction(new MessageAction("Hint: Press F1 to see an overview of your ship's controls."));
+            pGoal->AddStartAction(new MessageAction("Hint: Press {help} to see an overview of your ship's controls."));
 
             //respawn at base instead of forward
             ModifyCreateDroneActionAction* modMiner = new ModifyCreateDroneActionAction(pCreateMiner01Action);

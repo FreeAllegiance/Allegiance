@@ -1,12 +1,32 @@
 #include "pch.h"
+#include "livebase.h"
 #include "trekctrls.h"
 #include "screen.h"
+#include "trekmdl.h"
 
 #include <button.h>
 #include <controls.h>
 #include <frameimage.h>
 
 TRef<ModifiableNumber>  g_pnumberInTurretNumber;
+
+// What the Launch button does. -localtest uses it too.
+void LaunchFromHangar()
+{
+    if (!HangarLaunchOpen(HangarSecondsLeft()))
+        return;
+    if (!trekClient.IsLockedDown())
+    {
+        if (trekClient.GetShip()->GetParentShip())
+            trekClient.DisembarkAndLaunch();
+        else
+            trekClient.BuyLoadout(trekClient.GetShip(), true);
+    }
+    else
+    {
+        assert(false);
+    }
+}
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -28,6 +48,9 @@ private:
     TRef<ButtonPane> m_pbuttonTeam;
     TRef<ButtonPane> m_pbuttonHelp;
     TRef<ButtonPane> m_pbuttonExit;
+    TRef<ButtonPane> m_pbuttonNewHangar;
+    TRef<ButtonPane> m_pbuttonBriefing;
+    bool                       m_bBriefing = false; // it shows
     TRef<Pane>                 m_ppane;
     Modeler*                   m_pmodeler;
 static  int                    m_iInTurretNumber;
@@ -80,9 +103,15 @@ public:
         CastTo(m_pbuttonTeam,    pns->FindMember("teamButtonPane"));
 
         CastTo(m_pbuttonLaunch,  pns->FindMember("launchButtonPane"));
+        m_pbuttonLaunch->SetHidden(!HangarLaunchOpen(HangarSecondsLeft()));
         CastTo(m_pbuttonExit,  pns->FindMember("exitButtonPane"));
 
         pmodeler->UnloadNameSpace(strNamespace);
+
+        // in the empty strip under the picture, across from the exit button
+        m_pbuttonNewHangar = CreateLabelButton("Try the new hangar", WinPoint(604, 518));
+        m_pbuttonBriefing = CreateLabelButton("Briefing", WinPoint(480, 518));
+        m_pbuttonBriefing->SetHidden(true); // until OnFrame
 
         //
         // Buttons
@@ -97,6 +126,8 @@ public:
         AddEventTarget(&HangarScreen::OnButtonTeleport,  m_pbuttonTeleport->GetEventSource());
         AddEventTarget(&HangarScreen::OnButtonTeam,    m_pbuttonTeam->GetEventSource());
         AddEventTarget(&HangarScreen::OnButtonExit,    m_pbuttonExit->GetEventSource());
+        AddEventTarget(&HangarScreen::OnButtonNewHangar, m_pbuttonNewHangar->GetEventSource());
+        AddEventTarget(&HangarScreen::OnButtonBriefing, m_pbuttonBriefing->GetEventSource());
 
         AddEventTarget(&HangarScreen::OnHoverLaunch,   m_pbuttonLaunch->GetMouseEnterEventSource());
         AddEventTarget(&HangarScreen::OnHoverCommand,  m_pbuttonCommand->GetMouseEnterEventSource());
@@ -125,6 +156,25 @@ public:
         m_pmodeler->UnloadNameSpace("hangardata");
     }
 
+    // The game's blank button with a label on it. It is made here and not in hangar.mdl, so that a hangar.mdl from before it
+    // still works.
+    TRef<ButtonPane> CreateLabelButton(const char* szLabel, const WinPoint& point)
+    {
+        TRef<Surface> psurface = m_pmodeler->LoadSurface("btnblankbmp", true);
+        TRef<ButtonFacePane> pface = CreateButtonFacePane(psurface, ButtonNormal);
+
+        IEngineFont* pfont = TrekResources::SmallFont();
+        TRef<StringPane> plabel = new StringPane(szLabel, pfont, WinPoint(pface->XSize(), pfont->GetHeight()), JustifyCenter());
+        plabel->SetTextColor(Color::White());
+        plabel->SetOffset(WinPoint(0, (pface->YSize() - pfont->GetHeight()) / 2));
+        pface->InsertAtBottom(plabel); // a pane draws its children over itself
+
+        TRef<ButtonPane> pbutton = CreateTrekButton(pface, false, positiveButtonClickSound);
+        pbutton->SetOffset(point);
+        m_ppane->InsertAtBottom(pbutton);
+        return pbutton;
+    }
+
     //////////////////////////////////////////////////////////////////////////////
     //
     // Screen Methods
@@ -136,6 +186,18 @@ public:
         return m_ppane;
     }
 
+    void OnFrame()
+    {
+        const bool bHideLaunch = !HangarLaunchOpen(HangarSecondsLeft());
+        if (m_pbuttonLaunch->IsHidden() != bHideLaunch)
+            m_pbuttonLaunch->SetHidden(bHideLaunch);
+        const bool bBriefing = GetWindow()->CanShowBriefing();
+        if (bBriefing != m_bBriefing) {
+            m_bBriefing = bBriefing;
+            m_pbuttonBriefing->SetHidden(!bBriefing);
+        }
+    }
+
     //////////////////////////////////////////////////////////////////////////////
     //
     // Event handlers
@@ -144,18 +206,8 @@ public:
 
     bool OnButtonLaunch()
     {
-        if (!trekClient.IsLockedDown())
-        {
-            if (trekClient.GetShip()->GetParentShip())
-                trekClient.DisembarkAndLaunch();
-            else
-                trekClient.BuyLoadout(trekClient.GetShip(), true);
-        }
-        else
-        {
-            assert(false);
-        }
-
+        if (!GetWindow()->IsHangarJustShown())
+            LaunchFromHangar();
         return true;
     }
 
@@ -231,6 +283,19 @@ public:
     {
         GetWindow()->StartQuitMission();
         
+        return true;
+    }
+
+    // also after the new hangar failed to open and this one came instead: then it tries again
+    bool OnButtonNewHangar()
+    {
+        GetWindow()->ChooseHangar(true);
+        return true;
+    }
+
+    bool OnButtonBriefing()
+    {
+        GetWindow()->ShowBriefing();
         return true;
     }
 

@@ -68,5 +68,8 @@ public:
             ZString     GetFunctionName() { return "RadarImage"; }
 };
 
+// For what other panels say about this thing: the color its marker has with "Marker colors: Friend and enemy", and otherwise colorSide
+Color GetPanelColor(ImodelIGC* pmodel, const Color& colorSide);
+
 
 #endif

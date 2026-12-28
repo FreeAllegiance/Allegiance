@@ -5,6 +5,9 @@
 #include <d3d9.h>
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
+// The meshes and one-frame vertices as the rest of the engine asks for them, in Direct3D 9's words.
+// It keeps nothing itself: the buffers are in BackendDX9. It goes when its callers use RenderBackend
+// (see RenderBackend.md).
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 class CVBIBManager
 {
@@ -40,59 +43,6 @@ public:
 		}
 	};
 
-
-////////////////////////////////////////////////////////////////////////////////////////////////////
-private:
-	////////////////////////////////////////////////////////////////////////////////////////////
-	//removed memory / size constants for hardware/software modes Imago 6/26/09
-	int m_iMaxNumBuffers;
-	int m_iDefaultBufferSize;
-	D3DPOOL m_iDefaultBufferPool;
-	D3DPOOL m_iDynamicBufferPool;
-
-	////////////////////////////////////////////////////////////////////////////////////////////
-	struct SD3DBuffer
-	{
-		EBufferType		eBufferType;			// Type of this buffer.
-        uint32_t		dwBufferFormat;			// Format of this buffer.
-        uint32_t		dwBufferSize;			// Bytes.
-        uint32_t		dwBufferOffset;			// Bytes.
-        uint32_t		dwElementSize;			// Size of vertex or index.
-
-		struct									// Flags.
-		{
-			bool		bDefaultPool : 1;		// Resource creation pool type.
-			bool		bLocked : 1;			// Currently locked.
-			bool		bResourceEvicted : 1;	// Has this resource been evicted due to a device reset?
-		};
-		
-		// Pointer to specific D3D resource.
-		union 
-		{
-			LPDIRECT3DVERTEXBUFFER9 pVertexBuffer;
-			LPDIRECT3DINDEXBUFFER9 pIndexBuffer;
-		};
-	};
-
-	////////////////////////////////////////////////////////////////////////////////////////////
-	struct SVBIBManagerState
-	{
-		// NOTE: this MUST be the FIRST item in the structure.
-		bool bInitialised;
-
-		struct
-		{
-			bool		bStaticVertexBufferLocked : 1;
-			bool		bStaticIndexBufferLocked : 1;
-		};
-
-		DWORD dwNumBuffersAllocated;
-		SD3DBuffer * pBufferArray[256]; //m_iMaxNumBuffers --imago 6/26/09 changed for < 128MB RAM
-	};
-
-	////////////////////////////////////////////////////////////////////////////////////////////
-	SVBIBManagerState m_sVBIB;
-
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 public:
 	////////////////////////////////////////////////////////////////////////////////////////////
@@ -100,10 +50,7 @@ public:
 	virtual ~ CVBIBManager();
 
 	////////////////////////////////////////////////////////////////////////////////////////////
-	static inline CVBIBManager * Get() {
-		mSingleInstance.Initialise(); // BT - 10/17 - Ensure that the singleton is always initialized. There is a case when calls are going into VBIBManager and this is not initialized yet.
-		return &mSingleInstance;	
-	}
+	static inline CVBIBManager * Get() { return &mSingleInstance; }
 
 	////////////////////////////////////////////////////////////////////////////////////////////
 	void Initialise( );
@@ -115,22 +62,8 @@ public:
 	void EvictDefaultPoolResources( );
 
 	////////////////////////////////////////////////////////////////////////////////////////////
-	bool AllocateVertexRegion(	SVBIBHandle * pResult,
-										DWORD dwNumVertices,
-										DWORD dwVertexSize,
-										DWORD dwFVF,
-										void ** ppData );
-
-	////////////////////////////////////////////////////////////////////////////////////////////
-	bool AllocateIndexRegion(	SVBIBHandle * pResult,
-										DWORD dwNumIndices,
-										D3DFORMAT d3dIndexFormat,
-										void ** ppData );
-
-	////////////////////////////////////////////////////////////////////////////////////////////
-	bool ReleaseRegion( SVBIBHandle * pHandle );
-
-	////////////////////////////////////////////////////////////////////////////////////////////
+	// The functions that store a mesh return false, after logging why, if it can't be stored:
+	// then the handle isn't valid and must not be drawn.
 	bool AddVerticesToBuffer(	SVBIBHandle * pResult,
 										BYTE * pVertices,
 										DWORD dwNumVertices,
@@ -175,17 +108,8 @@ public:
 	HRESULT SetVertexAndIndexStreams( const SVBIBHandle * pVB, const SVBIBHandle * pIB );
 
 	////////////////////////////////////////////////////////////////////////////////////////////
+	// Of one-frame vertices
 	HRESULT SetVertexStream( const SVBIBHandle * pVB );
-
-	////////////////////////////////////////////////////////////////////////////////////////////
-	HRESULT SetIndexStream( const SVBIBHandle * pIB );
-
-////////////////////////////////////////////////////////////////////////////////////////////////////
-private:
-	DWORD FindBuffer(	EBufferType eBufferType, 
-								DWORD dwFormat, 
-								DWORD dwElementSize,
-								DWORD dwNumElements );
 };
 
 #endif // _VBIBMANAGER_H_

@@ -1158,12 +1158,15 @@ public:
      */
     void ForwardSquadMessage(FEDMESSAGE *pSquadMessage)
     {
+        // A text that is longer than the room for it in ZoneSquad.cpp, or damaged, counts as left out
         switch (pSquadMessage->fmid) 
         {
             case FM_S_SQUAD_INFO:
             {
                 CASTPFM(pfmInfo, S, SQUAD_INFO, pSquadMessage);
 
+                if (pfmInfo->column >= SSC_MAX)
+                    break;
                 SQUAD_SORT_COLUMN column = (SQUAD_SORT_COLUMN)pfmInfo->column;
 
                 TRef<IZoneSquad> psquad = NULL;
@@ -1195,7 +1198,7 @@ public:
                     psquad->SetID(pfmInfo->nSquadID);
                 }
 
-                char *szName = FM_VAR_REF(pfmInfo, szName);
+                const char *szName = FM_VAR_TEXT(pfmInfo, szName, 32);
 
                 if(szName == NULL)
                   szName = "";
@@ -1299,7 +1302,7 @@ public:
                     psquad->SetID(pfmInfo->nSquadID);
                 }
 
-                char *szName = FM_VAR_REF(pfmInfo, szName);
+                const char *szName = FM_VAR_TEXT(pfmInfo, szName, 32);
 
                 if(szName)
                     psquad->SetName(szName);
@@ -1342,9 +1345,9 @@ public:
                         m_listPlayers.SetEmpty(); // clear list of players on screen
                     m_psquadLastDetails->SetDetailsReceived();
 
-                    char * szDesc =             FM_VAR_REF(pfmDetails, szDescription);
-                    char * szURL =              FM_VAR_REF(pfmDetails, szURL);
-                    char * szInceptionDate =    FM_VAR_REF(pfmDetails, szInceptionDate);
+                    const char * szDesc =             FM_VAR_TEXT(pfmDetails, szDescription, 512);
+                    const char * szURL =              FM_VAR_TEXT(pfmDetails, szURL, 256);
+                    const char * szInceptionDate =    FM_VAR_TEXT(pfmDetails, szInceptionDate, 32);
 
                     if(szDesc)
                         m_psquadLastDetails->SetDescription(szDesc);
@@ -1358,7 +1361,7 @@ public:
                     m_psquadLastDetails->SetCivID(pfmDetails->civid);
 
                     if(szInceptionDate)
-                        m_psquadLastDetails->SetInceptionDate(szInceptionDate);
+                        m_psquadLastDetails->SetInceptionDate(const_cast<char*>(szInceptionDate)); // which copies it
                     else
                         m_psquadLastDetails->SetInceptionDate("");
 
@@ -1389,7 +1392,7 @@ public:
 
                 TRef<IZonePlayer> pmember = FindPlayerByID(pfmDetails->nMemberID);
 
-                char * szName =       FM_VAR_REF(pfmDetails, szName);
+                const char * szName =       FM_VAR_TEXT(pfmDetails, szName, 40);
 
                 if (pmember == NULL)
                 {
@@ -1399,7 +1402,7 @@ public:
                 if (szName)
                     pmember->SetName(szName);
 
-                char * szLastPlayed = FM_VAR_REF(pfmDetails, szLastPlayed);
+                const char * szLastPlayed = FM_VAR_TEXT(pfmDetails, szLastPlayed, 9);
 
                 // set/refresh member data
 
@@ -1470,7 +1473,8 @@ public:
 
                 if (psquad)
                 {
-                    psquad->SetOwnershipLog(FM_VAR_REF(pfmLogInfo, LogInfo));
+                    const char * szLog = FM_VAR_TEXT_ANY(pfmLogInfo, LogInfo);
+                    psquad->SetOwnershipLog(const_cast<char*>(szLog ? szLog : "")); // which copies it
                     m_pHistoryDialog->SetHistory(psquad->GetOwnershipLog());
                 }
                 else 
@@ -1496,7 +1500,7 @@ public:
             case FM_S_SQUAD_TEXT_MESSAGE:
             {
                 CASTPFM(pfmTextMsg, S, SQUAD_TEXT_MESSAGE, pSquadMessage);
-                char * szTextMsg = FM_VAR_REF(pfmTextMsg, szMsg);
+                const char * szTextMsg = FM_VAR_TEXT_ANY(pfmTextMsg, szMsg);
 
                 MessageBox(szTextMsg);
             }

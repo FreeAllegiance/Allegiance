@@ -55,7 +55,7 @@ public:
         table["Max"] = [](sol::object a, sol::object b) {
             return NumberTransform::Max(wrapValue<float>(a), wrapValue<float>(b));
         };
-        table["Clamp"] = [](sol::object min, sol::object max, sol::object value) {
+        table["Clamp"] = [](sol::object value, sol::object min, sol::object max) {
             return NumberTransform::Min(
                 wrapValue<float>(max),
                 NumberTransform::Max(wrapValue<float>(value), wrapValue<float>(min))

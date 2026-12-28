@@ -113,8 +113,13 @@ public:
 		{
 			m_vStaticCoreInfo = new StaticCoreInfo[cStaticCoreInfo];
 			memcpy(m_vStaticCoreInfo,vStaticCoreInfo,cStaticCoreInfo*sizeof(StaticCoreInfo));
+			for (int i = 0; i < cStaticCoreInfo; i++)
+				m_vStaticCoreInfo[i].cbIGCFile[c_cbFileName - 1] = '\0';
 		}
   }
+  // whether its logon was accepted. Nothing else that it sends counts before that
+  bool GetApproved() { return m_fApproved; }
+  void SetApproved() { m_fApproved = true; }
   int GetcStaticCoreInfo() { return m_cStaticCoreInfo; }
   StaticCoreInfo* GetvStaticCoreInfo() {return m_vStaticCoreInfo;}
   void SetStaticCoreMask(DWORD dwStaticCoreMask) { m_dwStaticCoreMask = dwStaticCoreMask; }
@@ -126,22 +131,22 @@ public:
   int GetMaxGamesAllowed()   { return m_iMaxGames; }
   void SetMaxGamesAllowed(int max) {m_iMaxGames = max;}
   char *GetLocation() { return m_szLocation; }
-  void SetLocation(char *loc) { 
+  void SetLocation(const char *loc) {
 	  Strncpy(m_szLocation,loc,sizeof(m_szLocation)); //Imago use Safe string copy 6/10
 	  m_szLocation[sizeof(m_szLocation)-1]='\0';
   };
   
   //Imago 6/10 #2
   char *GetPrivilegedUsers() {return m_szPrivilegedUsers;} 
-  void SetPrivilegedUsers(char *szPrivilegedUsers) {
+  void SetPrivilegedUsers(const char *szPrivilegedUsers) {
 	  Strncpy(m_szPrivilegedUsers,szPrivilegedUsers,sizeof(m_szPrivilegedUsers));
 	  m_szPrivilegedUsers[sizeof(m_szPrivilegedUsers)-1]='\0';
   }
   //Imago 7/10 #62
   char *GetVersion() {return m_szVersion;} 
-  void SetVersion(char *szVersion) {
+  void SetVersion(const char *szVersion) {
 	  Strncpy(m_szVersion,szVersion,sizeof(m_szVersion));
-	  m_szPrivilegedUsers[sizeof(m_szVersion)-1]='\0';
+	  m_szVersion[sizeof(m_szVersion)-1]='\0';
   }
 
   void Pause(bool fPause);
@@ -162,6 +167,7 @@ private:
   // KGJV #114
   StaticCoreInfo *m_vStaticCoreInfo;
   int m_cStaticCoreInfo;
+  bool m_fApproved = false;
   DWORD m_dwStaticCoreMask;
   int  m_iMaxGames;
   int  m_iCurGames;  // Imago

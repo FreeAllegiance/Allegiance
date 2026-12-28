@@ -22,7 +22,12 @@ public:
 
         TRef<ISoundInstance> pSoundInstance;
 
-        m_pTemplate->CreateSound(pSoundInstance, m_pSoundEngine->GetBufferSource(), NULL);
+        if (!m_pTemplate || FAILED(m_pTemplate->CreateSound(pSoundInstance, m_pSoundEngine->GetBufferSource(), NULL)) || !pSoundInstance)
+            return true;
+
+        // the player's level for sound effects, like every other sound of the game
+        if (TRef<ISoundTweakable> ptweak = pSoundInstance->GetISoundTweakable())
+            ptweak->SetGain(UiEngine::GetSoundGain());
 
         return true;
     }

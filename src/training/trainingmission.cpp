@@ -29,6 +29,7 @@
 #include    "ConditionList.h"
 #include    "ActionList.h"
 #include    "MessageAction.h"
+#include    "Training.h"
 #include    "PlaySoundAction.h"
 #include    "SetCommandAction.h"
 #include    "NoAction.h"
@@ -53,6 +54,7 @@
 #include    "CommandAcknowledgedCondition.h"
 #include    "GetKeyCondition.h"
 #include    "GetChatCondition.h"
+#include    <hudstyles.h>
 
 namespace Training
 {
@@ -71,9 +73,11 @@ namespace Training
         // get the window pointer
         TrekWindow* pWindow = GetWindow ();
 
-        // check to see what the HUD style is, and set it to hardware
-        if ((m_fHUDStyle = pWindow->GetHUDStyle ()) != 0.0f)
-            pWindow->SetHUDStyle (0.0f);
+        // check to see what the HUD style is, and set it to hardware, unless it is the Modern one
+        m_fHUDStyle = pWindow->GetHUDStyle ();
+        const float fTrainingStyle = float (GetTrainingHudStyle (int (m_fHUDStyle)));
+        if (m_fHUDStyle != fTrainingStyle)
+            pWindow->SetHUDStyle (fTrainingStyle);
 
         // load the existing key map Imago 6/20/09 (TheRock@RT)
 		if (!GetWindow()->GetInput()->LoadMap(INPUTMAP_FILE)) 
@@ -159,6 +163,9 @@ namespace Training
         m_pCondition = CreateMission ();
         ResetAction::Initialize ();
         CommandAcknowledgedCondition::SetCommandAcknowledged (c_cidDoNothing);
+        // the voices are older than the keys of today, and the texts name the player's own (lessonkeys.h)
+        if (GetMissionID () != c_TM_6_Practice_Arena && GetMissionID () != c_TM_10_Free_Flight)
+            MessageAction ("The voice names the original keys. Yours are in the text.").Execute ();
         m_pCondition->Start ();
         trekClient.m_serverOffset = 0;
     }
@@ -410,6 +417,21 @@ namespace Training
             break;
         }
         return true;
+    }
+
+    //------------------------------------------------------------------------------
+    bool        TrainingMission::RecordSpaceBar (void)
+    {
+        for (Condition* pCondition : m_KeyConditionList)
+        {
+            GetKeyCondition*    pKeyCondition = static_cast<GetKeyCondition*> (pCondition);
+            if (pKeyCondition->IsWaitingFor (TK_FireBooster))
+            {
+                pKeyCondition->KeyPressed (TK_FireBooster);
+                return true;
+            }
+        }
+        return false;
     }
 
     //------------------------------------------------------------------------------

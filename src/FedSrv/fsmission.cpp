@@ -9,6 +9,11 @@
  *-----------------------------------------------------------------------*/
 
 #include "pch.h"
+#include "serverrules.h"
+#include "teamplan.h"
+#include <startrules.h>
+#include <serverversion.h>
+#include <features.h>
 
 using json = nlohmann::json;
 
@@ -29,6 +34,167 @@ static const char* sideNames[c_cSidesMax] =
     "Team 5",
     "Team 6"
   };
+
+// #ALLY
+// The rules for alliances, for UpdateAlliances and for a waiting room's setup.
+//   rgfAllies, rgfActive: each team's ally group (NA for none) and whether it is open; NumSides: how many teams there are
+//   sideID, sideAlly: as for UpdateAlliances
+static void ResolveAlliances(char rgfAllies[c_cSidesMax], const char rgfActive[c_cSidesMax], SideID NumSides, SideID sideID, SideID sideAlly)
+{
+	// filter bad/corrupted values
+	// sideID: NA or a valid team ID
+	if (sideID != NA)
+		if (!((sideID>=0) && (sideID<c_cSidesMax))) return;
+	// sideAlly: NA or a valid team ID
+	if (sideAlly != NA)
+		if (!((sideAlly>=0) && (sideAlly<c_cSidesMax))) return;
+
+	// convert alliance groups to bitmasks
+	int AlliesMasks[c_cSidesMax];
+	for (SideID i = 0; i <  c_cSidesMax ; i++)
+	{
+		if (rgfAllies[i] != NA)
+		{
+			AlliesMasks[i] = 1<<i;
+			for (SideID j = 0; j <  c_cSidesMax ; j++)
+			{
+				if (rgfAllies[j] == rgfAllies[i])
+					AlliesMasks[i] |= 1<<j;
+			}
+		}
+		else
+			AlliesMasks[i] = 0;
+	}
+
+	debugf("UpdateAlliances begin: %d %d %d %d %d %d\n",rgfAllies[0],rgfAllies[1],rgfAllies[2],rgfAllies[3],rgfAllies[4],rgfAllies[5]);
+	debugf("  m: %d %d %d %d %d %d\n",AlliesMasks[0],AlliesMasks[1],AlliesMasks[2],AlliesMasks[3],AlliesMasks[4],AlliesMasks[5]);
+	debugf("  team %d ,sideAlly = %d\n",sideID,sideAlly);
+
+	if (sideID != NA) // we got a valid parameter sideID
+	{
+		// update sideID AlliesMasks
+
+		// if side is active and sideAlly parameter is a real team
+		if (rgfActive[sideID] && (sideAlly != NA))
+		{
+		   // new allies = current allies + sideAlly + itself
+		   AlliesMasks[sideID] = AlliesMasks[sideID]|(1<<sideAlly)|(1<<sideID);  // update this side allies
+		}
+		else
+			AlliesMasks[sideID]= 0;
+	}
+	debugf("  m1: %d %d %d %d %d %d\n",AlliesMasks[0],AlliesMasks[1],AlliesMasks[2],AlliesMasks[3],AlliesMasks[4],AlliesMasks[5]);
+
+	// propagate the alliances & count active sides
+	int activesides = 0;
+	for (SideID i = 0; i <  NumSides ; i++)
+	{
+		if (!rgfActive[i]) // i is inactive, clear its alliances
+		{
+			AlliesMasks[i] = 0;
+			continue;
+		}
+		activesides++;
+
+		if (sideID == NA) continue;
+		if (i==sideID) continue;
+
+		if (AlliesMasks[sideID] & (1<<i)) // team sideID says it's allied with i
+		{
+			char merged = AlliesMasks[sideID] | AlliesMasks[i];  // so merge their alliances
+			AlliesMasks[sideID] = merged;
+			AlliesMasks[i] = merged;
+		}
+		else
+			AlliesMasks[i] = AlliesMasks[i] & ~(1<<sideID); // if not then make sure team i isnt ally with team sideid
+	}
+	debugf("  m2: %d %d %d %d %d %d\n",AlliesMasks[0],AlliesMasks[1],AlliesMasks[2],AlliesMasks[3],AlliesMasks[4],AlliesMasks[5]);
+
+	// build the final allied groups
+	char Allies[c_cSidesMax]; for (SideID i = 0; i <  c_cSidesMax ; i++) Allies[i] = NA;
+
+	if (activesides >=3) // need at least 3 active teams for alliances
+	{
+		// reset allies for solo teams  (remove them from their own allies mask)
+		for (SideID i = 0; i <  NumSides ; i++)
+		{
+			if (AlliesMasks[i] == (1<<i)) AlliesMasks[i] = 0;
+		}
+		debugf("  m3: %d %d %d %d %d %d\n",AlliesMasks[0],AlliesMasks[1],AlliesMasks[2],AlliesMasks[3],AlliesMasks[4],AlliesMasks[5]);
+
+		// propagate the alliance till it's stable
+		while (true)
+		{
+			bool stop = true;
+			for (SideID i = 0; i <  NumSides ; i++)
+			{
+				for (SideID j = 0; j <  NumSides ; j++)
+				{
+					int ai = AlliesMasks[i];
+					int aj = AlliesMasks[j];
+					if (ai & aj)                      // i & j have common allies
+					{
+						int merged = ai | aj;         // merge them
+						if ((ai != merged) || (aj != merged))
+						{
+							stop = false;             // continue if something changed
+							AlliesMasks[i] = merged;
+							AlliesMasks[j] = merged;
+						}
+					}
+				}
+			}
+			if (stop) break; // nothing changed after this pass, we stop
+		}
+		debugf("  m4: %d %d %d %d %d %d\n",AlliesMasks[0],AlliesMasks[1],AlliesMasks[2],AlliesMasks[3],AlliesMasks[4],AlliesMasks[5]);
+
+		// create the different allied groups
+
+		char groups[c_cAlliancesMax];
+		for (int gr=0;gr<c_cAlliancesMax;gr++)  groups[gr]=0; // clear the groups
+
+		int soloteams = 0; //count the solo teams found
+		int numgroups = 0; //count the groups found
+
+		for (SideID i = 0; i <  NumSides ; i++)
+		{
+			if (AlliesMasks[i] != 0) // this side has allies so find its group or build a new group
+			{
+				bool found_group = false;
+				for (int g=0;g<c_cAlliancesMax;g++)
+				{
+					if (AlliesMasks[i] == groups[g])
+					{
+						Allies[i] = g;
+						found_group = true; // we found its group
+					}
+				}
+				if (!found_group)
+				{
+					// create a new group
+					assert(numgroups<=c_cAlliancesMax) ; // shouldnt happen...
+					groups[numgroups] = AlliesMasks[i];
+					Allies[i] = numgroups;
+					numgroups++;
+				}
+			}
+			else
+			{
+				Allies[i] = NA; // this teams has no allies
+				if (rgfActive[i]) soloteams++; // and it's a solo team if it's active
+			}
+		}
+		// validation: if no group at all OR no solo teams and only 1 group then invalid alliances
+ 		debugf("  final g=%d, st=%d\n",numgroups,soloteams);
+		if ((numgroups==0) || ((soloteams==0) && (numgroups==1)))
+		{
+			// in that case, we clear all alliances
+			for (SideID i = 0; i <  c_cSidesMax ; i++) Allies[i] = NA;
+		}
+	}// activesides >=3
+
+	for (SideID i = 0; i <  c_cSidesMax ; i++) rgfAllies[i] = Allies[i];
+}
 
 void CFSMission::InitSide(SideID sideID)
 {
@@ -60,6 +226,12 @@ void CFSMission::InitSide(SideID sideID)
   m_misdef.rgfAllies	  [sideID] = NA; // #ALLY
   m_rgMoney[sideID] = 0;
 }
+
+// What each player has to spend in a waiting room, so that nobody has to wait for a ship.
+static const Money c_moneyWaitingRoom = 1000000;
+
+// How long a waiting room with enough players waits for more before it starts the match. The creator can start it sooner.
+static const float c_secondsAutoStart = 30.0f;
 
 static int InitializeCivList(const CivilizationListIGC*    pcivs,
                              CivID                         civIDs[])
@@ -156,6 +328,7 @@ CFSMission::CFSMission(
     m_misdef.szDescription[sizeof(m_misdef.szDescription)-1] = '\0';
   }
   m_misdef.iSideMissionOwner = NA; // will turn into the person who created this when they do a SideChange
+  ResetCommanders();
   m_misdef.fAutoAcceptLeaders = true;
   m_misdef.fInProgress = false;
   m_misdef.stage = STAGE_NOTSTARTED;
@@ -410,6 +583,17 @@ void CFSMission::AddPlayerToMission(CFSPlayer * pfsPlayer)
 
   SendPlayerInfo(NULL, pfsPlayer, this);
   assert(0 == g.fm.CbUsedSpaceInOutbox()); // everything should've been sent
+  if (IsWaitingRoom())
+  {
+    SendSetup(pfsPlayer->GetConnection());
+    SendPicks(pfsPlayer->GetConnection());
+  }
+
+  // The lobby sends whoever created a game into it, and lists it for others once they are in. It doesn't tell us their name.
+  if (!m_bHadPlayer && !m_misdef.misparms.bObjectModelCreated)
+    m_shipidCreator = pfsPlayer->GetShipID();
+  m_bHadPlayer = true;
+  SendRoles(pfsPlayer->GetConnection());
 
   // tell the lobby that this character is now in this mission
   if (g.fmLobby.IsConnected())
@@ -498,6 +682,29 @@ void CFSMission::RemovePlayerFromMission(CFSPlayer * pfsPlayer, QuitSideReason r
   g.fm.DeleteConnectionFromGroup(GetGroupLobbySide(), pfsPlayer->GetConnection());
   g.fm.DeleteConnectionFromGroup(GetGroupRealSides(), pfsPlayer->GetConnection());
 
+  const ShipID shipidLeft = pfsPlayer->GetShipID();
+  m_declined.erase(std::remove(m_declined.begin(), m_declined.end(), shipidLeft), m_declined.end());
+  if (m_shipidCreator == shipidLeft)
+    m_shipidCreator = NA;
+  if (m_shipidOwner == shipidLeft)
+  {
+    // someone else in the game, and on a team if there is anyone
+    CFSPlayer* pfsNew = NULL;
+    for (ShipLinkIGC* psl = m_pMission->GetShips()->first(); psl; psl = psl->next())
+    {
+      if (psl->data()->GetObjectID() == shipidLeft || !ISPLAYER(psl->data()) || !psl->data()->GetSide())
+        continue;
+      const bool bOnTeam = psl->data()->GetSide()->GetObjectID() != SIDE_TEAMLOBBY;
+      if (!pfsNew || bOnTeam)
+        pfsNew = ((CFSShip*)(psl->data()->GetPrivateData()))->GetPlayer();
+      if (bOnTeam)
+        break;
+    }
+    SetOwnerPlayer(pfsNew, "as the owner left");
+    if (pfsNew)
+      GetSite()->SendChatf(NULL, CHAT_EVERYONE, NA, NA, "%s left. %s owns the game now.", pfsPlayer->GetName(), pfsNew->GetName());
+  }
+
   // tell the lobby that this character is no longer in this mission
   if (g.fmLobby.IsConnected() && GetCookie())
   {
@@ -520,6 +727,16 @@ void CFSMission::RemovePlayerFromMission(CFSPlayer * pfsPlayer, QuitSideReason r
   }
   else
   {
+    if (!HasPlayers(NULL, true))
+    {
+      // a game of the server's own waits for whoever comes next, so nobody may have locked it
+      m_bEmptied = true;
+      if (m_misdef.misparms.bLockLobby)
+        SetLockLobby(false);
+      if (m_misdef.misparms.bLockSides && GetChosenParams().bObjectModelCreated && (m_bWaitingRoomGame || IsWaitingRoom()))
+        SetLockSides(false);
+      debugf("The server's own game \"%s\" is empty, mission=%x\n", m_misdef.misparms.strGameName, GetCookie());
+    }
     SetLobbyIsDirty();
   }
 }
@@ -531,12 +748,13 @@ void CFSMission::RemovePlayerFromMission(CFSPlayer * pfsPlayer, QuitSideReason r
  * Purpose:
  *    Set a player from the team lobby to a side, to maintain team/mission leader status
  *    This must be called INSTEAD OF IGC's SetSide() for the player's new side.
+ *    The first player on a team gets its default name back, unless bKeepName.
  *
  * Side Effects:
  *    Maintain team/mission leader status
  */
 
-void CFSMission::AddPlayerToSide(CFSPlayer * pfsPlayer, IsideIGC * pside)
+void CFSMission::AddPlayerToSide(CFSPlayer * pfsPlayer, IsideIGC * pside, bool bKeepName)
 {
   assert (pside);
   ShipID    shipid  = pfsPlayer->GetShipID();
@@ -581,7 +799,9 @@ void CFSMission::AddPlayerToSide(CFSPlayer * pfsPlayer, IsideIGC * pside)
   RemoveJoinRequest(pfsPlayer, pside);
 
   // check to see if we need a mission leader...
-  if (m_misdef.iSideMissionOwner < 0)
+  if (IsOwnedByPlayer())
+    ; // whichever team they are on
+  else if (m_misdef.iSideMissionOwner < 0)
     fMissionOwner = true;
   else
   {
@@ -609,6 +829,7 @@ void CFSMission::AddPlayerToSide(CFSPlayer * pfsPlayer, IsideIGC * pside)
     {
       fMissionOwner = true;
       m_misdef.iSideMissionOwner = sideid;
+      debugf("Owner: %s owns the game, as the first on a team, on side %d, mission=%x\n", pfsPlayer->GetName(), sideid, GetCookie());
     }
   }
 
@@ -646,6 +867,13 @@ void CFSMission::AddPlayerToSide(CFSPlayer * pfsPlayer, IsideIGC * pside)
 
   pfsPlayer->SetTreasureObjectID(NA);         //NYI shouldn't we also set money here?
   pfsPlayer->SetSide(this, pside);
+  if (IsWaitingRoom())
+  {
+    m_cWaitingJoined++;
+    debugf("Playtest: waiting room join, now %d waiting, mission=%x, player=%s\n", GetCountOfPlayers(pside, true), GetCookie(),
+            pfsPlayer->GetName());
+    RestorePick(pfsPlayer);
+  }
   // pfsPlayer->SetReady(true); Imago commented out so afk not reset
 
   	//Imago 6/10 we must set server-side default wing to NA! #91
@@ -685,7 +913,7 @@ void CFSMission::AddPlayerToSide(CFSPlayer * pfsPlayer, IsideIGC * pside)
     else if (m_misdef.misparms.bSquadGame)
       SetSideSquad(sideid, pfsPlayer->GetPreferredSquadToLead());
     // otherwise reset the team name
-    else
+    else if (!bKeepName)
       SetSideName(sideid, sideNames[sideid]);
   }
 
@@ -719,7 +947,7 @@ void CFSMission::AddPlayerToSide(CFSPlayer * pfsPlayer, IsideIGC * pside)
   {
     // set them to auto-donate to the team leader
     CFSPlayer* pfsLeader = GetLeader(pside->GetObjectID());
-    pfsPlayer->SetAutoDonate((pfsPlayer != pfsLeader) ? pfsLeader : NULL, 0, true);
+    pfsPlayer->SetAutoDonate((pfsPlayer != pfsLeader && !IsWaitingRoom()) ? pfsLeader : NULL, 0, true);
 
     // tell them their starting sector so they can display the mission briefing
     bool bGenerateCivBriefing = m_strStoryText.IsEmpty();
@@ -767,7 +995,7 @@ void CFSMission::AddPlayerToSide(CFSPlayer * pfsPlayer, IsideIGC * pside)
     assert (pfsPlayer->GetIGCShip()->GetDeaths() == pfsPlayer->GetPlayerScoreObject()->GetDeaths());
     assert (pfsPlayer->GetIGCShip()->GetEjections() == pfsPlayer->GetPlayerScoreObject()->GetEjections());
     assert (pfsPlayer->GetIGCShip()->GetChildShips()->n() == 0);
-    if (pfsPlayer->GetLifepodCluster() && (STAGE_STARTED == GetStage()))
+    if (pfsPlayer->GetLifepodCluster() && (STAGE_STARTED == GetStage()) && !IsWaitingRoom())
     {
         //Flush the send buffer to clear out the flag information.
         g.fm.SendMessages(pfsPlayer->GetConnection(), FM_GUARANTEED, FM_FLUSH);
@@ -829,6 +1057,14 @@ void CFSMission::AddPlayerToSide(CFSPlayer * pfsPlayer, IsideIGC * pside)
 
       g.fm.SendMessages(pfsPlayer->GetConnection(), FM_GUARANTEED, FM_FLUSH);
 
+      if (IsWaitingRoom())
+      {
+        GiveWaitingRoomMoney(pfsPlayer);
+        if (m_bAutoStarting)
+          SendAutoStart(pfsPlayer->GetConnection(), std::max(0.0f, m_timeAutoStart - g.timeNow));
+        JoinReadyCheck(pfsPlayer);
+        UpdateCommanders(); // a leader who wants another team or declined may have waited for them
+      }
     }
   }
 }
@@ -1058,6 +1294,12 @@ void CFSMission::RemovePlayerFromSide(CFSPlayer * pfsPlayer, QuitSideReason reas
 			if (!(m_misdef.misparms.bLockGameOpen) && !m_misdef.misparms.bObjectModelCreated) {//#203 Turkey 6/11
 				m_misdef.misparms.iMinRank = -1;
 				m_misdef.misparms.iMaxRank = 1000;
+				if (IsWaitingRoom())
+				{
+					m_setup.misparms.iMinRank = -1;
+					m_setup.misparms.iMaxRank = 1000;
+					SendSetup(GetGroupMission());
+				}
 			}
         }
 
@@ -1118,7 +1360,11 @@ void CFSMission::RemovePlayerFromSide(CFSPlayer * pfsPlayer, QuitSideReason reas
 
     g.fm.SendMessages(CFSSide::FromIGC(psideOld)->GetGroup(), FM_GUARANTEED, FM_FLUSH);
 
-    payday = pfsPlayer->GetMoney() + pfsPlayer->GetIGCShip()->GetValue();
+    // their team gets the normal money. Bonus cash is theirs alone, in hand or in their ship, and is gone.
+    const PlayerCash cash = pfsPlayer->GetCash();
+    payday = cash.normal + cash.normalInShip;
+    const PlayerCash none = { 0, 0, 0, 0 };
+    pfsPlayer->LogBonusCash(ZString("left the team, which gets $") + ZString(payday), cash, none);
 
     assert(STAGE_STARTING != m_misdef.stage || payday == 0);
   }
@@ -1126,6 +1372,9 @@ void CFSMission::RemovePlayerFromSide(CFSPlayer * pfsPlayer, QuitSideReason reas
     payday = 0;
 
   pfsPlayer->SetMoney(0);
+  pfsPlayer->SetBonusMoney(0, false);   // the game knows that from QUIT_SIDE
+  pfsPlayer->LoseMoneyOwed("they left the team");
+  pfsPlayer->ClearPilotUpgrades("they left the team");
 
   // announce the guy that we were called for. Make sure nothing got wacky
   BEGIN_PFM_CREATE(g.fm, pfmSideChange, CS, QUIT_SIDE)
@@ -1136,12 +1385,22 @@ void CFSMission::RemovePlayerFromSide(CFSPlayer * pfsPlayer, QuitSideReason reas
 
   g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_FLUSH);
 
+  pfsPlayer->LoseCash("they left the match");
   pfsPlayer->Reset(false);
   if (STAGE_STARTED != m_misdef.stage)
       pfsPlayer->GetIGCShip()->SetExperience(1.0f);
 
   pfsPlayer->SetSide(this, pMission->GetSide(SIDE_TEAMLOBBY));
   // pfsPlayer->SetReady(true); Imago commented out so afk not reset
+  if (IsWaitingRoom())
+  {
+    m_cWaitingLeft++;
+    debugf("Playtest: waiting room leave, now %d waiting, reason=%d, mission=%x, player=%s\n", GetCountOfPlayers(psideOld, true),
+            reason, GetCookie(), pfsPlayer->GetName());
+    ForgetPick(pfsPlayer);
+    ForgetReady(pfsPlayer);
+    UpdateCommanders(); // the leader may be another player now
+  }
   GiveSideMoney(psideOld, payday);
 
   bool fDeactivate = (STAGE_NOTSTARTED != m_misdef.stage) && !HasPlayers(psideOld, false);
@@ -1485,6 +1744,8 @@ void    CFSMission::SetLeaderID(SideID sideID, ShipID shipID)
 // BT - WOPR - Moved this out of the header to keep things consitent
 CFSPlayer * CFSMission::GetOwner()
 {
+	if (IsOwnedByPlayer())
+		return FindPlayer(m_shipidOwner);
 	if (m_misdef.iSideMissionOwner == NA)
 		return NULL;
 	else
@@ -1494,6 +1755,13 @@ CFSPlayer * CFSMission::GetOwner()
 // BT - WOPR - Let bots change the mission owner.
 void CFSMission::SetOwner(short iSide)
 {
+	if (IsOwnedByPlayer())
+	{
+		if (CFSPlayer* pfsLeader = GetLeader(iSide))
+			SetOwnerPlayer(pfsLeader, "as a bot chose them");
+		return;
+	}
+
 	m_misdef.iSideMissionOwner = iSide;
 
 	CFSPlayer * currentMissionOwner = GetLeader(iSide);
@@ -1753,6 +2021,8 @@ void CFSMission::SetStage(STAGE stage)
   {
     assert(m_misdef.stage < stage || stage == STAGE_NOTSTARTED); // it's a one-way road (sort of)
     debugf("SetStage, stage=%d, mission=%x\n", stage, GetCookie());
+    if (m_misdef.stage == STAGE_STARTED)
+      LogPlaytestMatch();
     m_misdef.stage = stage;
     m_misdef.fInProgress = stage == STAGE_STARTED;
 
@@ -1788,6 +2058,38 @@ void CFSMission::GiveSideMoney(IsideIGC * pside, Money money)
 
 
 /*-------------------------------------------------------------------------
+ * GetTimedIncome
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    What each timed payday brings a side: its faction's income and what its bases earn. Miners pay separately, when they unload.
+ */
+Money CFSMission::GetTimedIncome(IsideIGC * pside)
+{
+  if (!m_pMission->GetMissionParams()->bAllowDevelopments)
+    return 0;   // DoTick has no paydays then
+
+  Money income = (Money)(m_pMission->GetFloatConstant(c_fcidIncome) * (1.0f + pside->GetCivilization()->GetIncomeMoney()));
+  for (StationLinkIGC* psl = pside->GetStations()->first(); psl; psl = psl->next())
+    income += psl->data()->GetStationType()->GetIncome();
+  return income;
+}
+
+
+/*-------------------------------------------------------------------------
+ * GetTimedShare
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    One player's part of a side's timed payday, with as many players as it has now. Never negative.
+ */
+Money CFSMission::GetTimedShare(IsideIGC * pside)
+{
+  int cPlayers = GetCountOfPlayers(pside, true);    // counted as DoPayday does
+  Money income = GetTimedIncome(pside);
+  return cPlayers > 0 && income > 0 ? income / cPlayers : 0;
+}
+
+
+/*-------------------------------------------------------------------------
  * SetMissionParams
  *-------------------------------------------------------------------------
  * Purpose:
@@ -1798,6 +2100,9 @@ void CFSMission::SetMissionParams(const MissionParams & misparmsNew)
   MissionParams misparms = misparmsNew;
   assert(GetStage() == STAGE_NOTSTARTED);
   assert(misparms.Invalid() == NULL);
+
+  misparms.bWaitingRoom = false; // only we can open one
+  misparms.featuresChanged = KeepKnownFeatures(misparms.featuresChanged);
 
   // don't even think about changing the IGC static stuff.
   misparms.verIGCcore = m_misdef.misparms.verIGCcore;
@@ -1838,6 +2143,18 @@ void CFSMission::SetMissionParams(const MissionParams & misparmsNew)
 
   bool bSquadChange = m_misdef.misparms.bSquadGame != misparms.bSquadGame;
 
+  // a new team without a faction that exists gets a random one
+  const CivilizationListIGC* pcivs = m_pMission->GetCivilizations();
+  for (SideID sideID = numTeamsOld; sideID < misparms.nTeams; sideID++)
+  {
+    if (m_pMission->GetCivilization(misparms.rgCivID[sideID]) || pcivs->n() == 0)
+      continue;
+    CivilizationLinkIGC* pcl = pcivs->first();
+    for (int i = randomInt(0, pcivs->n() - 1); i > 0; i--)
+      pcl = pcl->next();
+    misparms.rgCivID[sideID] = pcl->data()->GetObjectID();
+  }
+
   m_misdef.misparms = misparms;
 
   // set Mission Name here too so that AGC Admin tool reports the params while mission stage is STAGE_NOTSTARTED
@@ -1874,7 +2191,7 @@ void CFSMission::SetMissionParams(const MissionParams & misparmsNew)
 
       RankID rank = pfsPlayer->GetPersistPlayerScore(NA)->GetRank();
 	  // mmf also added check here for special players
-	  if ((misparms.iMinRank > rank || misparms.iMaxRank < rank) && !pfsPlayer->CanCheat() && !UTL::PrivilegedUser(pfsPlayer->GetName(),-1)) //Imago 6/10
+	  if ((misparms.iMinRank > rank || misparms.iMaxRank < rank) && !pfsPlayer->CanCheat() && !IsAdministrator(pfsPlayer)) //Imago 6/10
       {
         RemovePlayerFromMission(pfsPlayer, QSR_RankLimits);
       }
@@ -1951,7 +2268,20 @@ void CFSMission::StartCountdown(float fCountdownLength)
               pside->ResetGlobalAttributeSet();
       }
     }
-    m_pMission->GenerateMission(Time::Now(), &m_misdef.misparms, m_pttbmAltered, m_pttbmNewSetting);
+    m_looks.Clear(this);
+    if (IsWaitingRoom())
+    {
+      // Every technology, only for this match: the next one is generated with the game's own again
+      TechTreeBitMask rgttbmAll[c_cSidesMax];
+      for (TechTreeBitMask& ttbm : rgttbmAll)
+        ttbm.SetAll();
+      m_pMission->GenerateMission(Time::Now(), &m_misdef.misparms, rgttbmAll, rgttbmAll);
+    }
+    else
+      m_pMission->GenerateMission(Time::Now(), &m_misdef.misparms, m_pttbmAltered, m_pttbmNewSetting);
+    LogTechnology();
+    LogRules();
+    LogSetup(IsWaitingRoom() ? "the waiting room is played with" : "the real match is played with", GetCurrentSetup());
 
     // tell each client their starting sector so they can display the mission briefing
     {
@@ -2001,6 +2331,10 @@ void CFSMission::StartCountdown(float fCountdownLength)
                                           ? ((Money)(moneyStart * moneyMultiplier))
                                           : ((Money)0);
 
+        // StartGame's first payday shares it out
+        if (IsWaitingRoom())
+          m_rgMoney[pside->GetObjectID()] = c_moneyWaitingRoom * GetCountOfPlayers(pside, true);
+
         //Set the leader to NULL first (so he is a legitimate autodonate target)
         if (pfsLeader)
             pfsLeader->SetAutoDonate(NULL, 0, false);
@@ -2013,6 +2347,9 @@ void CFSMission::StartCountdown(float fCountdownLength)
         {
           CFSShip* pfsShip = ((CFSShip*)(pshipLink->data()->GetPrivateData()));
           pfsShip->SetMoney(0);
+          pfsShip->GetPlayer()->SetMoneyOwed(0);
+          pfsShip->GetPlayer()->SetBonusMoney(0);
+          pfsShip->GetPlayer()->ClearPilotUpgrades("a match starts");
           pfsShip->GetPlayer()->SetTreasureObjectID(NA);
 
           // w0dk4 join-drop bug fix (allow more time when joining)
@@ -2020,7 +2357,7 @@ void CFSMission::StartCountdown(float fCountdownLength)
 		  pfsShip->GetPlayer()->SetJustJoined(true);
 
           if ((pfsShip != pfsLeader) && pfsShip->IsPlayer())
-              pfsShip->GetPlayer()->SetAutoDonate(pfsLeader, 0, false);
+              pfsShip->GetPlayer()->SetAutoDonate(IsWaitingRoom() ? NULL : pfsLeader, 0, false);
         }
 
         g.fm.SendMessages(CFSSide::FromIGC(pside)->GetGroup(), FM_GUARANTEED, FM_FLUSH);
@@ -2098,8 +2435,8 @@ void CFSMission::StartCountdown(float fCountdownLength)
                 {
                     IshipIGC*   pship = pshipLink->data();
                     WingID      wid = pship->GetWingID();
-                    assert (wid >= 0);
-                    assert (wid < c_widMax);
+                    if (wid < 0 || wid >= c_widMax)
+                        continue; // no wing, so they go to the least populated station below
 
                     if (players[wid]++ == 0)
                         unassignedWings++;
@@ -2152,11 +2489,9 @@ void CFSMission::StartCountdown(float fCountdownLength)
                 {
                     IshipIGC*   pship = pshipLink->data();
                     WingID      wid = pship->GetWingID();
-                    assert (wid >= 0);
-                    assert (wid < c_widMax);
 
                     int   stationMin;
-                    if (assignment[wid] == -1)
+                    if (wid < 0 || wid >= c_widMax || assignment[wid] == -1)
                     {
                         stationMin = 0;
                         {
@@ -2183,7 +2518,7 @@ void CFSMission::StartCountdown(float fCountdownLength)
 
 
 		// KGJV #62 - Eliminate all of the inactive teams bases if bAllowEmptyTeams
-		if (pmp->bAllowEmptyTeams && !pside->GetActiveF())
+		if (pmp->bAllowEmptyTeams && !pside->GetActiveF() && !m_bKeepClosedTeamsBases)
 		{
 		  while (StationLinkIGC* psl = pside->GetStations()->first())
 		  {
@@ -2221,6 +2556,19 @@ void CFSMission::StartCountdown(float fCountdownLength)
 }
 
 /*-------------------------------------------------------------------------
+ * CanLaunchNow
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Whether players can leave their base. Not in the first seconds of a match, while the count in the hangar runs.
+ */
+bool CFSMission::CanLaunchNow() const
+{
+  const bool bCounts = c_bHangarCount && !IsWaitingRoom() && m_misdef.stage == STAGE_STARTED && HasFeature(Feature::HangarCount);
+  return CanLaunchYet(bCounts, Time::Now() - m_misdef.misparms.timeStart);
+}
+
+
+/*-------------------------------------------------------------------------
  * StartGame
  *-------------------------------------------------------------------------
  * Purpose:
@@ -2236,6 +2584,16 @@ void CFSMission::StartGame()
 
   if (GetStage() == STAGE_STARTING)
   {
+    if (c_bHangarCount && !IsWaitingRoom() && HasFeature(Feature::HangarCount))
+    {
+      // Everyone counts from this moment, however long it took to make the map. Before the stage, so that nobody sees a wrong number
+      m_misdef.misparms.timeStart = Time::Now();
+      m_pMission->SetStartTime(m_misdef.misparms.timeStart);
+      BEGIN_PFM_CREATE(g.fm, pfmStartTime, S, SET_START_TIME)
+      END_PFM_CREATE
+      pfmStartTime->timeStart = m_misdef.misparms.timeStart;
+      g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_FLUSH);
+    }
     SetStage(STAGE_STARTED);
     {
         //Connect all players score objects to their side score objects
@@ -2255,6 +2613,18 @@ void CFSMission::StartGame()
     m_psideWon = NULL;
     m_pszReason = NULL;
     m_bDraw = false;
+    m_bRestartRequested = false;
+    m_bAutoStarting = false;
+    m_bRealMatch = !IsWaitingRoom();
+    if (m_bRealMatch)
+    {
+      m_timeMatchStarted = g.timeNow;
+      memset(m_rgPlaytestCash, 0, sizeof(m_rgPlaytestCash));
+      int cPlayers = 0;
+      for (SideID sideID = 0; sideID < m_misdef.misparms.nTeams; sideID++)
+        cPlayers += GetCountOfPlayers(m_pMission->GetSide(sideID), true);
+      debugf("Playtest: match started with %d players, mission=%x\n", cPlayers, GetCookie());
+    }
     m_pMission->EnterGame();
 
 	//Clear out old players to avoid them rejoining the game if they have dropped from a team
@@ -2267,7 +2637,8 @@ void CFSMission::StartGame()
 
     LPCSTR pszContext = GetIGCMission() ? GetIGCMission()->GetContextName() : NULL;
 
-    GetSite()->SendChat(NULL, CHAT_EVERYONE, NA, NA, "The game has started.");
+    GetSite()->SendChat(NULL, CHAT_EVERYONE, NA, NA,
+      IsWaitingRoom() ? "This is the waiting room. The game hasn't started yet." : "The game has started.");
     // TE, Modify GameStarted AGCEvent to include MissionID.
     //Imago / Sgt_Baker: Include alliances info: <allyid>:<team ids>,<allyid>:<team ids>...  NYI 7/10/09
     	//Note:  Alliances may change in-game (NYI), create your own AGC Event! AllsrvEventID_AlliancesChanged
@@ -2291,7 +2662,7 @@ void CFSMission::DoPayday(void)
     }
 }
 
-void CFSMission::DoPayday(IsideIGC* pside)
+void CFSMission::DoPayday(IsideIGC* pside, Money timedShare)
 {
     SideID  sideID = pside->GetObjectID();
 
@@ -2301,12 +2672,14 @@ void CFSMission::DoPayday(IsideIGC* pside)
         int delta = m_rgMoney[sideID] / np;
         if (delta > 0)
         {
+            g.fm.SetDefaultRecipient(CFSSide::FromIGC(pside)->GetGroup(), FM_GUARANTEED);
             BEGIN_PFM_CREATE(g.fm, pfmPayday, S, PAYDAY)
             END_PFM_CREATE
             pfmPayday->dMoney = Money(delta);
-            g.fm.SendMessages(CFSSide::FromIGC(pside)->GetGroup(), FM_GUARANTEED, FM_FLUSH);
 
             m_rgMoney[sideID] -= delta * np;
+
+            std::vector<std::pair<CFSPlayer*, Money>> held;
 
             const ShipListIGC * plistShip = pside->GetShips();
             for(ShipLinkIGC * plinkShip = plistShip->first(); plinkShip; plinkShip = plinkShip->next())
@@ -2314,12 +2687,36 @@ void CFSMission::DoPayday(IsideIGC* pside)
                 CFSShip * pfsShip = (CFSShip *) plinkShip->data()->GetPrivateData();
                 if (pfsShip->IsPlayer())
                 {
-                    CFSPlayer*  pfsDonate = pfsShip->GetPlayer()->GetAutoDonate();
-                    if (pfsDonate)
-                        pfsDonate->SetMoney(pfsDonate->GetMoney() + delta);
-                    else
-                        pfsShip->SetMoney(pfsShip->GetMoney() + delta);
+                    CFSPlayer*  pfsPlayer = pfsShip->GetPlayer();
+                    CFSPlayer*  pfsTo = pfsPlayer->GetAutoDonate();
+                    if (!pfsTo)
+                        pfsTo = pfsPlayer;
+
+                    // What they dropped when podded comes out of their own share, before anyone gets it.
+                    Money       moneyHeld = std::min(pfsPlayer->GetMoneyOwed(), timedShare);
+                    pfsTo->SetMoney(pfsTo->GetMoney() + delta - moneyHeld);
+                    if (moneyHeld > 0)
+                    {
+                        pfsPlayer->SetMoneyOwed(pfsPlayer->GetMoneyOwed() - moneyHeld);
+                        held.push_back(std::make_pair(pfsPlayer, moneyHeld));
+
+                        // PAYDAY gives the full share, so this goes out with it and takes the rest back
+                        BEGIN_PFM_CREATE(g.fm, pfmMoney, S, MONEY_CHANGE)
+                        END_PFM_CREATE
+                        pfmMoney->dMoney = -moneyHeld;
+                        pfmMoney->sidTo = pfsTo->GetShipID();
+                        pfmMoney->sidFrom = NA;
+                    }
                 }
+            }
+            g.fm.SendMessages(CFSSide::FromIGC(pside)->GetGroup(), FM_GUARANTEED, FM_FLUSH);
+
+            for (const std::pair<CFSPlayer*, Money>& h : held)
+            {
+                debugf("Pod drops: held back $%d of the $%d share of %s, who still owes $%d, mission=%x\n", h.second, delta,
+                    h.first->GetName(), h.first->GetMoneyOwed(), GetCookie());
+                GetSite()->SendChatf(NULL, CHAT_INDIVIDUAL_NOFILTER, h.first->GetShipID(), NA,
+                    "$%d of your payday was held back for the cash you dropped.", h.second);
             }
         }
     }
@@ -2334,7 +2731,7 @@ void CFSMission::DoTick(Time timeNow)
 
     // check for the timeout winning condition
     {
-        if (pmp->IsCountdownGame())
+        if (pmp->IsCountdownGame() && !IsWaitingRoom()) // the clock starts again with the real game
         {
             if ((timeNow - pmp->timeStart) > pmp->GetCountDownTime())
             {
@@ -2511,6 +2908,17 @@ void CFSMission::DoTick(Time timeNow)
       return;
     }
 
+    if (m_bReadyCheck)
+      UpdateReadyCheck(timeNow);
+    else if (IsWaitingRoom())
+      UpdateAutoStart(timeNow);
+
+    if (m_bRestartRequested)
+    {
+      ProcessRestart();
+      return;
+    }
+
     if (timeNow >= m_timeNextPayday)
     {
         float dtPayday = m_pMission->GetFloatConstant(c_fcidSecondsBetweenPaydays);
@@ -2519,36 +2927,16 @@ void CFSMission::DoTick(Time timeNow)
         m_timeNextPayday = m_timeNextPayday + dtPayday;
         if (pmp->bAllowDevelopments)
         {
-            //Get the average pot size for all teams
-            float moneyIncome = m_pMission->GetFloatConstant(c_fcidIncome);
-
-            const SideListIGC*  psides = GetIGCMission()->GetSides();
-            {
-                for (SideLinkIGC*   l = psides->first();
-                     (l != NULL);
-                     l = l->next())
-                {
-                    IsideIGC*   pside = l->data();
-
-                    SideID      sideID = pside->GetObjectID();
-
-                    //Calculate side income
-                    m_rgMoney[sideID] += (Money)(moneyIncome * (1.0f + pside->GetCivilization()->GetIncomeMoney()));
-
-                    Money   income = 0;
-                    for (StationLinkIGC*    psl = pside->GetStations()->first();
-                         (psl != NULL);
-                         psl = psl->next())
-                    {
-                        income += psl->data()->GetStationType()->GetIncome();
-                    }
-
-                    m_rgMoney[sideID] += income;
-                }
-            }
-
             //Paydays for the various sides
-            DoPayday();
+            for (SideLinkIGC*   l = GetIGCMission()->GetSides()->first();
+                 (l != NULL);
+                 l = l->next())
+            {
+                IsideIGC*   pside = l->data();
+
+                m_rgMoney[pside->GetObjectID()] += GetTimedIncome(pside);
+                DoPayday(pside, GetTimedShare(pside));
+            }
         }
 
         {
@@ -2581,6 +2969,8 @@ void CFSMission::DoTick(Time timeNow)
             }
         }
     }
+
+    UpdateCashMagnets(timeNow);
 
     // update any pending ballots
     for (BallotList::Iterator iter(m_ballots); !iter.End();)
@@ -2741,8 +3131,8 @@ void POSTGameStats(std::string& url, std::string& postData)
         httplib::Client client(host);
 
         httplib::Result result = client.Post(path, postData, "application/json");
-        int response = result->status;
-        debugf("Game Stats Update(%ld): %s\n", response, url);
+        int response = result ? result->status : 0; // no result when the service can't be reached
+        debugf("Game Stats Update(%d): %s\n", response, url.c_str());
     } catch(...) {
         debugf("Game Stats Update Exception, check if url is valid (e.g. begins with http://)");
     }
@@ -3055,8 +3445,9 @@ void CFSMission::RecordPlayerResults(IshipIGC* pship, CFSPlayer *player, SideID 
 
    Parameters:
       The winning side is in m_psideWon
+      bWaitingRoomNext: the whole match is over, and a new waiting room comes after it
  */
-void CFSMission::QueueGameoverMessage()
+void CFSMission::QueueGameoverMessage(bool bWaitingRoomNext)
 {
   // queue the general game over stats and side stats
 
@@ -3083,6 +3474,7 @@ void CFSMission::QueueGameoverMessage()
   pfmGameOver->nNumSides = m_pMission->GetSides()->n();
   pfmGameOver->iSideWinner = m_psideWon ? m_psideWon->GetObjectID() : NA;
   pfmGameOver->bEjectPods = m_misdef.misparms.bEjectPods;
+  pfmGameOver->bWaitingRoomNext = bWaitingRoomNext;
 
 
   // queue the player stats
@@ -3158,6 +3550,169 @@ static float    GetExpMult(float totalExp, float sideExp, int nSides)
 }
 
 /*-------------------------------------------------------------------------
+ * ClearPlayersAndDrones
+ *-------------------------------------------------------------------------
+   Purpose:
+      Forget everything the players did in the game that just ended, take their
+      ships away and destroy the drones. Everyone keeps their team.
+ */
+void CFSMission::ClearPlayersAndDrones()
+{
+  for (ShipLinkIGC* pShiplink = m_pMission->GetShips()->first(); pShiplink; pShiplink = pShiplink->next())
+  {
+    CFSShip * pfsShip = (CFSShip *) pShiplink->data()->GetPrivateData();
+    if (pfsShip->IsPlayer())
+    {
+      pfsShip->GetPlayer()->SetLifepod(NULL, Vector::GetZero());
+      pfsShip->GetPlayer()->LoseCash("the match ended");
+      pfsShip->GetPlayer()->LoseMoneyOwed("the match ended");
+      pfsShip->GetPlayer()->ClearPilotUpgrades("the match is over");
+
+      PlayerScoreObject*  ppso = pfsShip->GetPlayerScoreObject();
+      ppso->Reset(true);
+    }
+  }
+
+  // Purge the old players list
+  m_oldPlayers.purge();
+
+  // clear the clusters and destroy the drones
+  Vacate();
+
+  // kill any pending votes
+  while (!m_ballots.IsEmpty())
+    delete m_ballots.PopFront();
+}
+
+/*-------------------------------------------------------------------------
+ * CanRestart
+ *-------------------------------------------------------------------------
+   Purpose:
+      Can the running game end without results and start again? Not while the
+      server is paused, which is when no new game may start.
+ */
+bool CFSMission::CanRestart()
+{
+  return GetStage() == STAGE_STARTED && !g.fPaused && m_misdef.misparms.bAllowRestart;
+}
+
+/*-------------------------------------------------------------------------
+ * RequestRestart
+ *-------------------------------------------------------------------------
+   Purpose:
+      End the running game without results and start it again at once with the
+      same players. They keep their teams, except that a waiting room's players
+      are spread over the real ones. DoTick does it, unless a team wins first.
+
+   Returns:
+      false if this game can't be restarted now
+ */
+bool CFSMission::RequestRestart()
+{
+  if (!CanRestart())
+    return false;
+
+  m_bRestartRequested = true;
+  return true;
+}
+
+/*-------------------------------------------------------------------------
+ * ProcessRestart
+ *-------------------------------------------------------------------------
+   Purpose:
+      The quiet version of ProcessGameOver: no winner, no scores saved, no Steam
+      results and no results message. Then the next game starts with no countdown.
+ */
+void CFSMission::ProcessRestart()
+{
+  debugf("Restarting mission=%x without results\n", GetCookie());
+  m_bRestartRequested = false;
+
+  // This is the real start. Everyone is still on the waiting room's team, and gets a real one below.
+  const bool bWaitingRoom = IsWaitingRoom();
+  int cPlayers = 0;
+  std::vector<std::pair<ShipID, unsigned char>> notReady; // and the teams that refused them
+  if (bWaitingRoom)
+  {
+    notReady = SendBackNotReady();
+    debugf("Waiting room closed, mission=%x\n", GetCookie());
+    m_misdef.misparms.bWaitingRoom = false;
+    m_bWaitingRoomGame = true;
+
+    for (SideID sideID = 0; sideID < m_misdef.misparms.nTeams; sideID++)
+      cPlayers += GetCountOfPlayers(m_pMission->GetSide(sideID), true);
+    debugf("Playtest: waiting room done, %d joined, %d left, %d stayed to the start, mission=%x\n", m_cWaitingJoined,
+            m_cWaitingLeft, cPlayers, GetCookie());
+  }
+  // one player alone stays on the first team, unless they want another one
+  auto Spreads = [this](int cPlayers) { return cPlayers > 1 || (cPlayers == 1 && !StaysOnFirstTeam(GetLeader(0))); };
+
+  // Teams the owner switched off stay off. Otherwise every team opens again, and StartCountdown shuts the empty ones.
+  // ApplySetup does this after a waiting room.
+  for (SideID sideID = 0; sideID < m_misdef.misparms.nTeams; sideID++)
+  {
+    if (!bWaitingRoom && !m_misdef.misparms.bAllowEmptyTeams)
+    {
+      m_misdef.rgfActive[sideID] = true;
+      m_pMission->GetSide(sideID)->SetActiveF(true);
+    }
+    m_rgMoney[sideID] = 0;
+  }
+
+  // Before anything is cleared, so that nobody's game acts on what follows as if the old game were still on
+  g.fm.SetDefaultRecipient(GetGroupMission(), FM_GUARANTEED);
+  BEGIN_PFM_CREATE(g.fm, pfmGameRestart, S, GAME_RESTART)
+  END_PFM_CREATE
+  for (SideID sideID = 0; sideID < c_cSidesMax; sideID++)
+  {
+    pfmGameRestart->rgfActive[sideID] = bWaitingRoom
+      ? sideID == 0 || (Spreads(cPlayers) && sideID < m_setup.misparms.nTeams && m_setup.rgfActive[sideID])
+      : sideID < m_misdef.misparms.nTeams && m_pMission->GetSide(sideID)->GetActiveF();
+  }
+  g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_FLUSH);
+
+  for (ShipLinkIGC* psl = m_pMission->GetShips()->first(); psl; psl = psl->next())
+  {
+    CFSShip * pfsShip = (CFSShip *) psl->data()->GetPrivateData();
+    if (pfsShip->IsPlayer())
+      pfsShip->GetPlayerScoreObject()->Disconnect(g.timeNow); // StartGame connects it again
+  }
+  ClearPlayersAndDrones();
+
+  SetStage(STAGE_NOTSTARTED);
+
+  for (SideLinkIGC* psl = m_pMission->GetSides()->first(); psl; psl = psl->next())
+    psl->data()->Reset();
+  m_pMission->ResetMission();
+
+  // Everyone has the new stage and an empty map by now, so this is like changing settings and teams before any other game
+  if (bWaitingRoom)
+  {
+    ApplySetup();
+
+    // some may not have the rank for it
+    cPlayers = GetCountOfPlayers(m_pMission->GetSide(0), true);
+    if (cPlayers == 0)
+    {
+      ResetCommanders();
+      return;
+    }
+    if (Spreads(cPlayers))
+      RandomizeSides(true);
+    CloseEmptyTeams();
+    SettleCommanders();
+    for (const std::pair<ShipID, unsigned char>& back : notReady)
+    {
+      if (CFSPlayer* pfsPlayer = FindPlayer(back.first))
+        pfsPlayer->SetBannedSideMask(back.second);
+    }
+  }
+
+  // UpdateMissions calls StartGame on its next pass
+  StartCountdown(0.0f);
+}
+
+/*-------------------------------------------------------------------------
  * ProcessGameOver
  *-------------------------------------------------------------------------
    Purpose:
@@ -3173,6 +3728,9 @@ void CFSMission::ProcessGameOver()
   ShipLinkIGC * pShiplink;
 
   m_flGameDuration = g.timeNow - m_misdef.misparms.timeStart;
+
+  // A waiting room can still end here, such as when its team resigns. Then nothing is saved.
+  const bool bStatsCount = m_misdef.misparms.DoStatsCount();
 
   //Xynth Determine Rank Ratio and load it into PlayerScoreObjects
   {
@@ -3381,7 +3939,7 @@ void CFSMission::ProcessGameOver()
 
           }
 	  }
-	  if (winnerELO != -1 && loserELO != -1) //steam comm worked
+	  if (bStatsCount && winnerELO != -1 && loserELO != -1) //steam comm worked
 	  {
 		  CSteamAchievements * pWinAchievements = theWinner->GetSteamAchievements();
 		  pWinAchievements->UpdateCommanderStats(loserELO, true);
@@ -3391,6 +3949,7 @@ void CFSMission::ProcessGameOver()
   }
 
   //Save player scores
+  if (bStatsCount)
   {
       for (pShiplink = pShips->first(); pShiplink; pShiplink = pShiplink->next())
       {
@@ -3407,6 +3966,7 @@ void CFSMission::ProcessGameOver()
       }
   }
 
+  if (bStatsCount)
   {
     for (OldPlayerLink* popl = m_oldPlayers.first(); (popl != NULL); popl = popl->next())
     {
@@ -3418,7 +3978,7 @@ void CFSMission::ProcessGameOver()
   }
 
   // if this was a squads game, record the wins and losses for the squads
-  if (m_misdef.misparms.bSquadGame && m_misdef.misparms.bScoresCount && m_psideWon
+  if (bStatsCount && m_misdef.misparms.bSquadGame && m_misdef.misparms.bScoresCount && m_psideWon
       && m_misdef.misparms.nTeams == 2
       && m_pMission->GetSide(0)->GetSquadID() != m_pMission->GetSide(1)->GetSquadID())
   {
@@ -3429,36 +3989,20 @@ void CFSMission::ProcessGameOver()
   //if (m_misdef.misparms.bScoresCount) // Only if scores count
   //{
   // BT - STEAM - Scores always count. 
+  if (bStatsCount)
     RecordGameResults();
   //}
 
   // Queue the GameOver message to all connected users
   g.fm.SetDefaultRecipient(GetGroupMission(), FM_GUARANTEED);
-  QueueGameoverMessage();
+  const bool bHadWaitingRoom = (m_bWaitingRoomGame && !m_bEmptied) || IsWaitingRoom();
+  const bool bWaitingRoomNext = bHadWaitingRoom && CanHaveWaitingRoom();
+  QueueGameoverMessage(bWaitingRoomNext);
+  if (bHadWaitingRoom) // a classic game has nothing to say about waiting rooms
+    debugf("Next waiting room: told everyone that %s comes after this match, mission=%x\n", bWaitingRoomNext ? "one" : "none", GetCookie());
   g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_FLUSH);
-  {
-    for (pShiplink = pShips->first(); pShiplink; pShiplink = pShiplink->next())
-    {
-      CFSShip * pfsShip = (CFSShip *) pShiplink->data()->GetPrivateData();
-      if (pfsShip->IsPlayer())
-      {
-        pfsShip->GetPlayer()->SetLifepod(NULL, Vector::GetZero());
 
-        PlayerScoreObject*  ppso = pfsShip->GetPlayerScoreObject();
-        ppso->Reset(true);
-      }
-    }
-  }
-
-  // Purge the old players list
-  m_oldPlayers.purge();
-
-  // clear the clusters and destroy the drones
-  Vacate();
-
-  // kill any pending votes
-  while (!m_ballots.IsEmpty())
-    delete m_ballots.PopFront();
+  ClearPlayersAndDrones();
 
   /*GetSite()->SendChatf(NULL, CHAT_EVERYONE, NA,
                        NA, "The game is over. %s are victorious!.",
@@ -3488,6 +4032,9 @@ void CFSMission::ProcessGameOver()
   #endif
 
   SetStage(bRestartable ? STAGE_NOTSTARTED : STAGE_OVER); // set to STAGE_OVER if game should not restart.
+  const bool bWaitingRoom = IsWaitingRoom();
+  m_misdef.misparms.bWaitingRoom = false; // the clients do the same when they get the results
+  ResetCommanders();
 
   // set all of the sides to active and not forced ready
   for (SideID sideID = 0; sideID < m_misdef.misparms.nTeams; sideID++)
@@ -3498,14 +4045,14 @@ void CFSMission::ProcessGameOver()
     if (pside->GetSquadID() != NA)
       MaintainSquadLeadership(sideID);
 
-    m_misdef.rgfReady       [sideID] = false;
+    m_misdef.rgfReady       [sideID] = true; // as every client has it by now, so that the check below tells them who isn't
     m_misdef.rgfForceReady  [sideID] = false;
     m_misdef.rgfActive      [sideID] = true;
     m_rgMoney               [sideID] = 0;
     pside->SetActiveF(true);
 	// KGJV #62 - reset AET
 	bool bAET = m_misdef.misparms.bAllowEmptyTeams;
-	if (!m_misdef.misparms.bObjectModelCreated)
+	if (!m_misdef.misparms.bObjectModelCreated || m_bWaitingRoomGame || bWaitingRoom) // a waiting room and its match turn it on by themselves
 		m_misdef.misparms.bAllowEmptyTeams = false;
 	// send new AET value if changed
 	if (bAET)
@@ -3525,6 +4072,14 @@ void CFSMission::ProcessGameOver()
   for (SideLinkIGC*   psl = m_pMission->GetSides()->first(); (psl != NULL); psl = psl->next())
       psl->data()->Reset();
   m_pMission->ResetMission();
+
+  // a waiting room that ended without its match: the next game is still the one that was chosen
+  if (bWaitingRoom)
+    m_bWaitingRoomGame = true;
+  if (bWaitingRoom && bRestartable)
+    ApplySetup();
+  if (bWaitingRoomNext)
+    ReturnToWaitingRoom();
 
   LPCSTR pszContext = GetIGCMission() ? GetIGCMission()->GetContextName() : NULL;
   // TE, Modify GameOver AGCEvent to include MissionID.
@@ -3567,6 +4122,10 @@ IsideIGC*   CFSMission::CheckForVictoryByStationCapture(IsideIGC* psideTest, Isi
 
 IsideIGC*   CFSMission::CheckForVictoryByStationKill(IstationIGC* pstationKilled, IsideIGC* psideOld)
 {
+  // nobody wins a waiting room by their bases
+  if (IsWaitingRoom())
+    return NULL;
+
   IsideIGC*   psideWon = NULL;
   const MissionParams* pmp = m_pMission->GetMissionParams();
   // Imago account for allies 7/17/09
@@ -4016,16 +4575,19 @@ void CFSMission::QueueLobbyMissionInfo()
 
   char szAddr[64]= "XXX-YYY-ZZZ-TTT"; // KGJV #114 IMAGO REVIEW IPv6!!!!
   ZVersionInfo vi; ZString zInfo = (LPCSTR)vi.GetFileVersionString(); //Imago 7/10 #62
+  const std::string strVersion = MarkMessageVersion(PCC(zInfo), MSGVER, 64); // so that players see if they can get in
+  // the game list shows a waiting room as the game it is going to be
+  const MissionParams& mp = GetChosenParams();
   // KGJV: added sending m_misdef.misparms.szIGCStaticFile to lobby
   BEGIN_PFM_CREATE(g.fmLobby, pfmLobbyMissionInfo, LS, LOBBYMISSIONINFO)
-    FM_VAR_PARM(m_misdef.misparms.strGameName, CB_ZTS)
+    FM_VAR_PARM(mp.strGameName, CB_ZTS)
     FM_VAR_PARM(nSquadCount ? rgSquadIDs : NULL, nSquadCount * sizeof(SquadID))
     FM_VAR_PARM((PCC)m_strDetailsFiles, CB_ZTS)
 	FM_VAR_PARM(m_misdef.misparms.szIGCStaticFile,CB_ZTS)
 	FM_VAR_PARM((PCC)(g.strLocalAddress),CB_ZTS) // KGJV #114 - ServerName
 	FM_VAR_PARM(szAddr,64)                       // KGJV #114 - ServerAddr - placeholder here, lobby will fill it /Revisit, this can be Oct'ed and sent non variable
-	FM_VAR_PARM(PCC(UTL::GetPrivilegedUsers(-1)),CB_ZTS) //Imago 6/10
-	FM_VAR_PARM(PCC(zInfo),CB_ZTS) //Imago 7/10
+	FM_VAR_PARM("",CB_ZTS) //Imago 6/10
+	FM_VAR_PARM(strVersion.c_str(),CB_ZTS) //Imago 7/10
   END_PFM_CREATE
   pfmLobbyMissionInfo->dwPort = dwPort;
   pfmLobbyMissionInfo->dwCookie = GetCookie();
@@ -4049,7 +4611,8 @@ void CFSMission::QueueLobbyMissionInfo()
     {
       IsideIGC * pside = plinkSide->data();
       int nNumPlayersOnSide = GetCountOfPlayers(pside, false);
-      int nAvailablePositions = m_misdef.misparms.nMaxPlayersPerTeam - nNumPlayersOnSide;
+      int nAvailablePositions = IsWaitingRoom() ? std::max(0, GetWaitingPlaces() - nNumPlayersOnSide)
+                                                : m_misdef.misparms.nMaxPlayersPerTeam - nNumPlayersOnSide;
 
       // if it is possible to join this side...
       if ((STAGE_NOTSTARTED == GetStage() || (GetBase(pside) && pside->GetActiveF()))
@@ -4068,56 +4631,44 @@ void CFSMission::QueueLobbyMissionInfo()
     }
   }
 
-  pfmLobbyMissionInfo->nTeams                   = m_misdef.misparms.nTeams;
-  pfmLobbyMissionInfo->nMinRank                 = m_misdef.misparms.iMinRank;
-  pfmLobbyMissionInfo->nMaxRank                 = m_misdef.misparms.iMaxRank;
-  pfmLobbyMissionInfo->nMaxPlayersPerGame       = std::min<int>(m_misdef.misparms.nTotalMaxPlayersPerGame,
-                                                    m_misdef.misparms.nTeams
-                                                        * m_misdef.misparms.nMaxPlayersPerTeam);
-  pfmLobbyMissionInfo->nMinPlayersPerTeam       = m_misdef.misparms.nMinPlayersPerTeam;
-  pfmLobbyMissionInfo->nMaxPlayersPerTeam       = m_misdef.misparms.nMaxPlayersPerTeam;
-  pfmLobbyMissionInfo->fInProgress              = m_misdef.fInProgress;
-  pfmLobbyMissionInfo->fCountdownStarted        = (GetStage() == STAGE_STARTING
-                                                  || (GetStage() == STAGE_NOTSTARTED && m_misdef.misparms.bAutoRestart));
-  pfmLobbyMissionInfo->fMSArena                 = m_misdef.misparms.bObjectModelCreated;
-  pfmLobbyMissionInfo->fScoresCount             = m_misdef.misparms.bScoresCount;
-  pfmLobbyMissionInfo->fInvulnerableStations    = m_misdef.misparms.bInvulnerableStations;
-  pfmLobbyMissionInfo->fAllowDevelopments       = m_misdef.misparms.bAllowDevelopments;
-  pfmLobbyMissionInfo->fLimitedLives            = m_misdef.misparms.iLives != 0x7fff;
-  pfmLobbyMissionInfo->fConquest                = m_misdef.misparms.IsConquestGame();
-  pfmLobbyMissionInfo->fDeathMatch              = m_misdef.misparms.IsDeathMatchGame();
-  pfmLobbyMissionInfo->fCountdown               = m_misdef.misparms.IsCountdownGame();
-  pfmLobbyMissionInfo->fProsperity              = m_misdef.misparms.IsProsperityGame();
-  pfmLobbyMissionInfo->fArtifacts               = m_misdef.misparms.IsArtifactsGame();
-  pfmLobbyMissionInfo->fFlags                   = m_misdef.misparms.IsFlagsGame();
-  pfmLobbyMissionInfo->fTerritorial             = m_misdef.misparms.IsTerritoryGame();
-  pfmLobbyMissionInfo->fSquadGame               = m_misdef.misparms.bSquadGame;
-  pfmLobbyMissionInfo->fEjectPods               = m_misdef.misparms.bEjectPods;
+  pfmLobbyMissionInfo->nTeams                   = mp.nTeams;
+  pfmLobbyMissionInfo->nMinRank                 = mp.iMinRank;
+  pfmLobbyMissionInfo->nMaxRank                 = mp.iMaxRank;
+  pfmLobbyMissionInfo->nMaxPlayersPerGame       = std::min<int>(mp.nTotalMaxPlayersPerGame,
+                                                    mp.nTeams
+                                                        * mp.nMaxPlayersPerTeam);
+  pfmLobbyMissionInfo->nMinPlayersPerTeam       = mp.nMinPlayersPerTeam;
+  pfmLobbyMissionInfo->nMaxPlayersPerTeam       = mp.nMaxPlayersPerTeam;
+  // a waiting room is a game that hasn't started
+  pfmLobbyMissionInfo->fInProgress              = m_misdef.fInProgress && !IsWaitingRoom();
+  pfmLobbyMissionInfo->fCountdownStarted        = ((GetStage() == STAGE_STARTING && !IsWaitingRoom())
+                                                  || (GetStage() == STAGE_NOTSTARTED && mp.bAutoRestart));
+  pfmLobbyMissionInfo->fMSArena                 = mp.bObjectModelCreated;
+  pfmLobbyMissionInfo->fScoresCount             = mp.bScoresCount;
+  pfmLobbyMissionInfo->fInvulnerableStations    = mp.bInvulnerableStations;
+  pfmLobbyMissionInfo->fAllowDevelopments       = mp.bAllowDevelopments;
+  pfmLobbyMissionInfo->fLimitedLives            = mp.iLives != 0x7fff;
+  pfmLobbyMissionInfo->fConquest                = mp.IsConquestGame();
+  pfmLobbyMissionInfo->fDeathMatch              = mp.IsDeathMatchGame();
+  pfmLobbyMissionInfo->fCountdown               = mp.IsCountdownGame();
+  pfmLobbyMissionInfo->fProsperity              = mp.IsProsperityGame();
+  pfmLobbyMissionInfo->fArtifacts               = mp.IsArtifactsGame();
+  pfmLobbyMissionInfo->fFlags                   = mp.IsFlagsGame();
+  pfmLobbyMissionInfo->fTerritorial             = mp.IsTerritoryGame();
+  pfmLobbyMissionInfo->fSquadGame               = mp.bSquadGame;
+  pfmLobbyMissionInfo->fEjectPods               = mp.bEjectPods;
+  pfmLobbyMissionInfo->fHasPassword             = mp.strGamePassword[0] != '\0';
 }
 
 /*-------------------------------------------------------------------------
- * SendMissionInfo
+ * SendClusterInfo
  *-------------------------------------------------------------------------
  * Purpose:
- *    Send the player all the data they need to play in the mission.
- *    This is *different* from the info that just defined the mission on the mission board
- *
- * Parameters:
- *    Who the junk goes to (if pfsPlayer is NULL, send it to the entire side)
+ *    Give a bot of WOPR every sector and the ways between them, as it plans its way to the enemy's base from the start
  */
-void CFSMission::SendMissionInfo(CFSPlayer * pfsPlayer, IsideIGC*   pside)
+void CFSMission::SendClusterInfo(CFSPlayer * pfsBot)
 {
-    ImissionIGC * pMission = GetIGCMission();
-
-    g.fm.SetDefaultRecipient(pfsPlayer ?
-                                (CFMRecipient*) pfsPlayer->GetConnection() :
-                                (CFMRecipient*) CFSSide::FromIGC(pside)->GetGroup(),
-                             FM_GUARANTEED);
-
-    SideID  sideID = pside->GetObjectID();
-
-	// Send all clusters, and what that side sees in them
-	const ClusterListIGC * pclstlist = pMission->GetClusters();
+	const ClusterListIGC * pclstlist = GetIGCMission()->GetClusters();
 	ClusterLinkIGC * pclstlink;
 
 	// BT - WOPR - Bots can't see tha map preview, so give them a cluster over view, but without position. 
@@ -4163,10 +4714,42 @@ void CFSMission::SendMissionInfo(CFSPlayer * pfsPlayer, IsideIGC*   pside)
 		}
 	}
 
-	// BT - WOPR - End.
+	g.fm.SendMessages(pfsBot->GetConnection(), FM_GUARANTEED, FM_FLUSH);
+}
 
+/*-------------------------------------------------------------------------
+ * SendMissionInfo
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Send the player all the data they need to play in the mission.
+ *    This is *different* from the info that just defined the mission on the mission board
+ *
+ * Parameters:
+ *    Who the junk goes to (if pfsPlayer is NULL, send it to the entire side)
+ */
+void CFSMission::SendMissionInfo(CFSPlayer * pfsPlayer, IsideIGC*   pside)
+{
+    ImissionIGC * pMission = GetIGCMission();
 
-    
+    // Everyone else gets the ways between sectors once their team has found them
+    for (ShipLinkIGC* psl = pside->GetShips()->first(); (psl != NULL); psl = psl->next())
+    {
+        CFSShip* pfsShip = GETFSSHIP(psl->data());
+        if (pfsShip->IsPlayer() && pfsShip->GetPlayer()->IsBot() && (!pfsPlayer || pfsShip == pfsPlayer))
+            SendClusterInfo(pfsShip->GetPlayer());
+    }
+
+    g.fm.SetDefaultRecipient(pfsPlayer ?
+                                (CFMRecipient*) pfsPlayer->GetConnection() :
+                                (CFMRecipient*) CFSSide::FromIGC(pside)->GetGroup(),
+                             FM_GUARANTEED);
+
+    SideID  sideID = pside->GetObjectID();
+
+	// Send all clusters, and what that side sees in them
+	const ClusterListIGC * pclstlist = pMission->GetClusters();
+	ClusterLinkIGC * pclstlink;
+
     for (pclstlink = pclstlist->first(); pclstlink; pclstlink = pclstlink->next())
     {
         IclusterIGC * pcluster = pclstlink->data();
@@ -4321,6 +4904,7 @@ void CFSMission::SendMissionInfo(CFSPlayer * pfsPlayer, IsideIGC*   pside)
             }
         }
     }
+    m_looks.QueueTeamSight(sideID);
     {
         //Broadcast the victory rankings to all sides
         BEGIN_PFM_CREATE(g.fm, pfmGameState, S, GAME_STATE)
@@ -4367,85 +4951,6 @@ CFSMission * CFSMission::GetMissionFromIGCMissionID(DWORD dwIGCMissionID)
 
 
 /*-------------------------------------------------------------------------
- * FAllReady
- *-------------------------------------------------------------------------
- * Purpose:
- *    See if all teams are ready, and if so, tell them to start
- */
-bool CFSMission::FAllReady()
-{
-    {
-        //Not everyone is ready if sides are imbalanced
-        int   minPlayers;
-        int   maxPlayers;
-		int   minTeamRank = 1000000; // TE: Added for rank balancing
-		int   maxTeamRank = 1;       // TE: Added for rank balancing
-
-        SideLinkIGC*   psl = m_pMission->GetSides()->first();
-        assert (psl);
-		// KGJV: fix initial values
-        minPlayers = m_misdef.misparms.nMaxPlayersPerTeam; // or anything 'big' enough
-		maxPlayers = 0;//psl->data()->GetShips()->n();
-        while (true)
-        {
-            int n = psl->data()->GetShips()->n();
-
-			// KGJV #62 AllowEmptyTeams
-			// KGJV: fix to include 1st team
-			bool bSkipTeam = false;
-			if (m_misdef.misparms.bAllowEmptyTeams)
-				if (n==0 && !m_misdef.rgfActive[psl->data()->GetObjectID()])
-					bSkipTeam = true; // skip inactive & empty teams
-
-			if (!bSkipTeam)
-			{
-            if (n < minPlayers)
-                minPlayers = n;
-
-            if (n > maxPlayers)
-                maxPlayers = n;
-
-			// TE: Remember highest/lowest rank
-			int r = GetSideRankSum(psl->data(), false);
-
-			if (r < minTeamRank)
-				minTeamRank = r;
-
-			if (r > maxTeamRank)
-				maxTeamRank = r;
-			}
-			// KGJV: moved here to include 1st team in the loop
-			psl = psl->next();
-            if (psl == NULL)
-                break;
-        }
-
-		int threshold = GetRankThreshold();
-
-        if ((minPlayers < m_misdef.misparms.nMinPlayersPerTeam) ||
-            (maxPlayers > m_misdef.misparms.nMaxPlayersPerTeam) ||
-            (minPlayers + m_misdef.misparms.iMaxImbalance < maxPlayers) ||
-			((m_misdef.misparms.iMaxImbalance == 0x7ffe) && (maxTeamRank - minTeamRank) > threshold))	// TE: Add check for rank balancing if it's on
-			// mmf changed to MaxImbalance
-            return false;
-		
-	return true;
-    }
-
-    SideID iSide = m_misdef.misparms.nTeams;
-
-	// KGJV #62 AllowEmptyTeams - not active + AllowEmptyTeams = team ready
-	while (iSide-- > 0 && (
-		GetReady(iSide) ||
-		(m_misdef.misparms.bAllowEmptyTeams && (!m_misdef.rgfActive[iSide]))
-		));
-    ;
-
-    return iSide < 0;
-}
-
-
-/*-------------------------------------------------------------------------
  * PickNewSide
  *-------------------------------------------------------------------------
  * Purpose:
@@ -4463,6 +4968,7 @@ SideID CFSMission::PickNewSide(CFSPlayer* pfsPlayer, bool bAllowTeamLobby, unsig
   IsideIGC * psideLowestRank = NULL;
   int nFewestPlayers = 2147483646; // TE: Records the #players on the smallest team; Initialize to very high number
   int nLowestRank = 2147483646;	// TE: Records the lowest rank of a team; Initialize to very high number
+  int nLowestRankPlayers = 2147483646; // the #players on that team
   int nNumPlayers = -1;
   int nRankSum = -1;
 
@@ -4482,10 +4988,12 @@ SideID CFSMission::PickNewSide(CFSPlayer* pfsPlayer, bool bAllowTeamLobby, unsig
       // TE: Removed AutoAccept check (since it's disabled before this runs) and comm check
       {
        // Flag this team as the lowest-ranked team if they are
-        if (nRankSum < nLowestRank)
+        // and of teams with the same rank, the one with fewer players
+        if (nRankSum < nLowestRank || (nRankSum == nLowestRank && nNumPlayers < nLowestRankPlayers))
         {
           psideLowestRank = pside;
           nLowestRank = nRankSum;
+          nLowestRankPlayers = nNumPlayers;
         }
 
         // Flag this team as the most-open team if it is
@@ -4521,6 +5029,1064 @@ SideID CFSMission::PickNewSide(CFSPlayer* pfsPlayer, bool bAllowTeamLobby, unsig
   return psideNewSide
          ? psideNewSide->GetObjectID()
          : SIDE_TEAMLOBBY;
+}
+
+
+/*-------------------------------------------------------------------------
+ * CanOpenWaitingRoom
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Can the next player who is placed open this game's waiting room? Only while nobody is on a team. A game somebody is
+ *    setting up on the team screen stays as it is, and so do squad and private games.
+ */
+bool CFSMission::CanOpenWaitingRoom()
+{
+  if (GetStage() != STAGE_NOTSTARTED || !CanHaveWaitingRoom())
+    return false;
+
+  for (SideID sideID = 0; sideID < m_misdef.misparms.nTeams; sideID++)
+  {
+    if (HasPlayers(m_pMission->GetSide(sideID), true))
+      return false;
+  }
+  return true;
+}
+
+// Is this the kind of game that has one? See above.
+bool CFSMission::CanHaveWaitingRoom()
+{
+  return GameHasWaitingRoom(GetChosenParams(), g.fPaused, RequiresInvitation());
+}
+
+
+/*-------------------------------------------------------------------------
+ * ReturnToWaitingRoom
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    The match that came after a waiting room is over. Take everyone off their teams, so that the first player who has seen
+ *    the results opens a new waiting room (PlacePlayer) and the others join it. The owner, name, password, locked lobby and
+ *    chosen settings stay. The teams are unlocked, or nobody could come in.
+ */
+void CFSMission::ReturnToWaitingRoom()
+{
+  assert(GetStage() == STAGE_NOTSTARTED && !IsWaitingRoom());
+  const MissionParams misparms = m_misdef.misparms; // the last player to leave a team can unlock the lobby and let every rank in
+
+  for (SideID sideID = 0; sideID < misparms.nTeams; sideID++)
+    RejectSideJoinRequests(m_pMission->GetSide(sideID));
+
+  std::vector<CFSPlayer*> players;
+  int cPlayers = 0;
+  for (ShipLinkIGC* psl = m_pMission->GetShips()->first(); psl; psl = psl->next())
+  {
+    if (!ISPLAYER(psl->data()) || !psl->data()->GetSide())
+      continue;
+    cPlayers++;
+    if (psl->data()->GetSide()->GetObjectID() >= 0)
+      players.push_back(((CFSShip*)(psl->data()->GetPrivateData()))->GetPlayer());
+  }
+  for (CFSPlayer* pfsPlayer : players)
+    RemovePlayerFromSide(pfsPlayer, QSR_NextWaitingRoom);
+
+  m_misdef.misparms.bLockLobby = misparms.bLockLobby;
+  m_misdef.misparms.iMinRank = misparms.iMinRank;
+  m_misdef.misparms.iMaxRank = misparms.iMaxRank;
+  m_misdef.misparms.bLockSides = false;
+  m_pMission->SetMissionParams(&m_misdef.misparms);
+  g.fm.ForwardMessage(GetGroupMission(), GetMissionDef(), FM_GUARANTEED);
+  SetLobbyIsDirty();
+
+  CFSPlayer* pfsOwner = GetOwner();
+  debugf("Next waiting room: the match is over and %d players can go to a new waiting room, owner %s, name \"%s\", password %s, mission=%x\n",
+          cPlayers, pfsOwner ? pfsOwner->GetName() : "nobody", misparms.strGameName, misparms.strGamePassword[0] ? "yes" : "no", GetCookie());
+}
+
+// True from then until the new waiting room opens.
+bool CFSMission::IsBetweenWaitingRooms()
+{
+  return m_bWaitingRoomGame && !m_bEmptied && CanOpenWaitingRoom();
+}
+
+
+/*-------------------------------------------------------------------------
+ * SetCreatorPassword
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    The password someone typed for the game they are creating comes with their own join, which is the first one. After that, it
+ *    only changes in the settings.
+ */
+void CFSMission::SetCreatorPassword(const char* szPassword)
+{
+  MissionParams& mp = m_misdef.misparms;
+  if (m_bHadPlayer || mp.bObjectModelCreated || mp.strGamePassword[0] != '\0' || !szPassword || szPassword[0] == '\0')
+    return;
+
+  strncpy(mp.strGamePassword, szPassword, c_cbGamePassword - 1);
+  mp.strGamePassword[c_cbGamePassword - 1] = '\0';
+  m_pMission->SetMissionParams(&mp);
+  SetLobbyIsDirty();
+  debugf("Game password: \"%s\" has one, set by its creator, mission=%x\n", mp.strGameName, GetCookie());
+}
+
+
+/*-------------------------------------------------------------------------
+ * SetWaitingRoom
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Before a game has started, and with nobody on a team: make its next match a waiting room, with only the first team
+ *    open, or undo that. The real match comes after it, through RequestRestart. PlacePlayer says who owns it.
+ *    After a match, the new waiting room is played like the first one, and what was chosen for the match is kept for the next.
+ */
+void CFSMission::SetWaitingRoom(bool bWaitingRoom)
+{
+  assert(GetStage() == STAGE_NOTSTARTED);
+  debugf("Waiting room %s, mission=%x\n", bWaitingRoom ? "opened" : "not opened after all", GetCookie());
+
+  m_cWaitingJoined = m_cWaitingLeft = 0;
+  ResetCommanders();
+  if (bWaitingRoom)
+  {
+    m_bEmptied = false;
+    // before the waiting room's own changes
+    m_setup = GetCurrentSetup();
+    m_setup.misparms.bAllowEmptyTeams = false;
+    for (char& fActive : m_setup.rgfActive)
+      fActive = true;
+
+    if (!m_bWaitingRoomGame)
+      m_misparmsRoom = m_misdef.misparms;
+    else
+    {
+      // such as a match nobody may join late, or with few lives
+      MissionParams misparms = m_misparmsRoom;
+      strcpy(misparms.strGameName, m_setup.misparms.strGameName);
+      strcpy(misparms.strGamePassword, m_setup.misparms.strGamePassword);
+      misparms.bLockLobby = m_setup.misparms.bLockLobby;
+      misparms.featuresChanged = m_setup.misparms.featuresChanged; // the same rules as in the match
+      misparms.bLockSides = false;
+      misparms.iMinRank = -1; // who may join depends on the settings of the match
+      misparms.iMaxRank = 1000;
+      for (char& sideAllies : m_misdef.rgfAllies)
+        sideAllies = NA;
+      SetMissionParams(misparms); // which tells the teams about that too
+      debugf("Next waiting room: opened after a match, name \"%s\", password %s, mission=%x\n", misparms.strGameName,
+              misparms.strGamePassword[0] ? "yes" : "no", GetCookie());
+    }
+
+    // a commander may have refused someone in an earlier match
+    for (ShipLinkIGC* psl = m_pMission->GetShips()->first(); psl; psl = psl->next())
+    {
+      if (ISPLAYER(psl->data()))
+        ((CFSShip*)(psl->data()->GetPrivateData()))->GetPlayer()->SetBannedSideMask(0);
+    }
+  }
+  m_misdef.misparms.bWaitingRoom = bWaitingRoom;
+  m_misdef.misparms.bAllowEmptyTeams = bWaitingRoom;
+  for (SideID sideID = 0; sideID < m_misdef.misparms.nTeams; sideID++)
+    m_misdef.rgfActive[sideID] = !bWaitingRoom || sideID == 0;
+  m_pMission->SetMissionParams(&m_misdef.misparms);
+
+  g.fm.ForwardMessage(GetGroupMission(), GetMissionDef(), FM_GUARANTEED);
+  if (bWaitingRoom)
+    SendSetup(GetGroupMission());
+  else if (m_bWaitingRoomGame)
+    ApplySetup(); // the match's own settings again
+  SetLobbyIsDirty();
+}
+
+
+/*-------------------------------------------------------------------------
+ * GetCurrentSetup
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    The settings and teams as they are now.
+ */
+GameSetup CFSMission::GetCurrentSetup()
+{
+  GameSetup setup;
+  setup.misparms = m_misdef.misparms;
+  memcpy(setup.rgszName, m_misdef.rgszName, sizeof(setup.rgszName));
+  memcpy(setup.rgfActive, m_misdef.rgfActive, sizeof(setup.rgfActive));
+  memcpy(setup.rgfAllies, m_misdef.rgfAllies, sizeof(setup.rgfAllies));
+  for (SideID sideID = 0; sideID < m_misdef.misparms.nTeams; sideID++) // commanders change these, not the settings
+    setup.misparms.rgCivID[sideID] = m_pMission->GetSide(sideID)->GetCivilization()->GetObjectID();
+  return setup;
+}
+
+
+/*-------------------------------------------------------------------------
+ * CountSetupTeams
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    How many teams are open in the match after this waiting room.
+ */
+int CFSMission::CountSetupTeams() const
+{
+  int cTeams = 0;
+  for (SideID sideID = 0; sideID < m_setup.misparms.nTeams; sideID++)
+    cTeams += m_setup.rgfActive[sideID] ? 1 : 0;
+  return cTeams;
+}
+
+int CFSMission::GetWaitingPlaces() const
+{
+  return CountSetupTeams() * m_setup.misparms.nMaxPlayersPerTeam;
+}
+
+
+/*-------------------------------------------------------------------------
+ * SetUpParams
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    The owner chose other settings for the match. SetMissionParams does the same before any other game.
+ */
+void CFSMission::SetUpParams(const MissionParams& misparmsNew)
+{
+  assert(IsWaitingRoom());
+  assert(misparmsNew.Invalid() == NULL);
+  const SideID nTeamsOld = m_setup.misparms.nTeams;
+  const MissionParams misparmsOld = m_setup.misparms;
+
+  MissionParams misparms = misparmsNew;
+  // The owner's copy of these can be the waiting room's, and players can't change them anyway
+  misparms.bWaitingRoom = false;
+  misparms.featuresChanged = KeepKnownFeatures(misparms.featuresChanged);
+  misparms.timeStart    = m_misdef.misparms.timeStart;
+  misparms.verIGCcore   = m_misdef.misparms.verIGCcore;
+  misparms.bClubGame    = m_misdef.misparms.bClubGame;
+  misparms.bSquadGame   = m_misdef.misparms.bSquadGame; // squad games have no waiting room
+  strncpy(misparms.szIGCStaticFile, m_misdef.misparms.szIGCStaticFile, c_cbFileName);
+  memcpy(misparms.rgCivID, m_setup.misparms.rgCivID, sizeof(misparms.rgCivID)); // the commanders choose these
+  if (misparms.strGameName[0] == '\0') // the game list needs one
+    strcpy(misparms.strGameName, m_setup.misparms.strGameName);
+  m_setup.misparms = misparms;
+  m_shipidUnsaved = NA;
+
+  for (SideID sideID = nTeamsOld; sideID < misparms.nTeams; sideID++)
+  {
+    strcpy(m_setup.rgszName[sideID], sideNames[sideID]);
+    m_setup.rgfActive[sideID] = true;
+    m_setup.rgfAllies[sideID] = NA;
+  }
+
+  // the locks are about who can come in, so they don't wait for the match
+  if (misparms.bLockLobby != m_misdef.misparms.bLockLobby)
+  {
+    SetLockLobby(misparms.bLockLobby);
+    BEGIN_PFM_CREATE(g.fm, pfmLockLobby, CS, LOCK_LOBBY)
+    END_PFM_CREATE
+    pfmLockLobby->fLock = misparms.bLockLobby;
+    g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_FLUSH);
+  }
+  if (misparms.bLockSides != m_misdef.misparms.bLockSides)
+  {
+    SetLockSides(misparms.bLockSides);
+    BEGIN_PFM_CREATE(g.fm, pfmLockSides, CS, LOCK_SIDES)
+    END_PFM_CREATE
+    pfmLockSides->fLock = misparms.bLockSides;
+    g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_FLUSH);
+  }
+
+  OnSetupChanged();
+  AdvertiseIfRenamed(misparmsOld);
+}
+
+// A team with players on it can't be switched off before any other game either. Here that is the team everyone waits on.
+void CFSMission::SetUpSideActive(SideID sideID, bool bActive)
+{
+  assert(IsWaitingRoom());
+  if (sideID < 0 || sideID >= m_setup.misparms.nTeams)
+    return;
+
+  IsideIGC* pside = m_pMission->GetSide(sideID); // NULL if the match has more teams than the waiting room
+  if (bActive || !pside || !HasPlayers(pside, true))
+    m_setup.rgfActive[sideID] = bActive;
+  OnSetupChanged(); // also when refused, so that the owner sees that
+}
+
+void CFSMission::SetUpSideCiv(SideID sideID, CivID civID)
+{
+  assert(IsWaitingRoom());
+  if (sideID < 0 || sideID >= m_setup.misparms.nTeams)
+    return;
+  m_setup.misparms.rgCivID[sideID] = civID;
+  OnSetupChanged();
+}
+
+void CFSMission::SetUpSideName(SideID sideID, const char* szName)
+{
+  assert(IsWaitingRoom());
+  if (sideID < 0 || sideID >= m_setup.misparms.nTeams)
+    return;
+  strncpy(m_setup.rgszName[sideID], szName, c_cbName - 1); // as SetSideName
+  m_setup.rgszName[sideID][c_cbName - 1] = '\0';
+  OnSetupChanged();
+}
+
+
+/*-------------------------------------------------------------------------
+ * OnSetupChanged
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Keep what depends on the changed part right, and tell the players and the lobby.
+ */
+void CFSMission::OnSetupChanged()
+{
+  m_setup.misparms.bAllowEmptyTeams = CountSetupTeams() < m_setup.misparms.nTeams;
+  ResolveAlliances(m_setup.rgfAllies, m_setup.rgfActive, m_setup.misparms.nTeams, NA, NA);
+  LogSetup("the match will be played with", m_setup);
+  SendSetup(GetGroupMission());
+  SetLobbyIsDirty();
+  UpdateCommanders(); // a team may have closed
+}
+
+void CFSMission::SendSetup(CFMRecipient* precipient)
+{
+  BEGIN_PFM_CREATE(g.fm, pfmGameSetup, S, GAME_SETUP)
+  END_PFM_CREATE
+  pfmGameSetup->setup = m_setup;
+  g.fm.SendMessages(precipient, FM_GUARANTEED, FM_FLUSH);
+}
+
+
+/*-------------------------------------------------------------------------
+ * LogSetup
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Log settings and teams: of the match that starts now, or what was chosen for it. tools/game-setup-test.ps1 checks them.
+ */
+void CFSMission::LogSetup(const char* szWhat, const GameSetup& setup)
+{
+  const MissionParams& mp = setup.misparms;
+  debugf("Game setup: %s map type %d, %d teams, %d to %d players each, friendly fire %s, locked lobby %s, locked teams %s, "
+          "name \"%s\", password %s, %d sectors now, mission=%x\n", szWhat, mp.mmMapType, mp.nTeams, mp.nMinPlayersPerTeam,
+          mp.nMaxPlayersPerTeam, mp.bAllowFriendlyFire ? "on" : "off", mp.bLockLobby ? "yes" : "no", mp.bLockSides ? "yes" : "no",
+          mp.strGameName, mp.strGamePassword[0] ? "yes" : "no", m_pMission->GetClusters()->n(), GetCookie());
+  if (mp.featuresChanged)
+    debugf("Game setup: %s new rules %s, mission=%x\n", szWhat, GetFeaturesText(mp.featuresChanged).c_str(), GetCookie());
+  for (SideID sideID = 0; sideID < mp.nTeams; sideID++)
+  {
+    IcivilizationIGC* pciv = m_pMission->GetCivilization(mp.rgCivID[sideID]);
+    debugf("Game setup: %s side %d \"%s\", %s, %s, alliance %d, mission=%x\n", szWhat, sideID, setup.rgszName[sideID],
+            pciv ? pciv->GetName() : "no faction", setup.rgfActive[sideID] ? "open" : "closed", setup.rgfAllies[sideID], GetCookie());
+  }
+}
+
+
+/*-------------------------------------------------------------------------
+ * ApplySetup
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    The waiting room is over and its map is gone: make what was chosen in it this game's own settings and teams. Everyone
+ *    in the game is told as if the owner and the commanders had chosen it just now.
+ */
+void CFSMission::ApplySetup()
+{
+  assert(GetStage() == STAGE_NOTSTARTED && !IsWaitingRoom());
+  const GameSetup setup = m_setup;
+
+  SetMissionParams(setup.misparms);
+  for (SideID sideID = 0; sideID < setup.misparms.nTeams; sideID++)
+  {
+    m_misdef.rgfActive[sideID] = setup.rgfActive[sideID];
+    m_misdef.rgfAllies[sideID] = setup.rgfAllies[sideID];
+    m_pMission->GetSide(sideID)->SetActiveF(!!setup.rgfActive[sideID]);
+  }
+
+  // first, as the players' games don't have any new teams before this
+  g.fm.ForwardMessage(GetGroupMission(), GetMissionDef(), FM_GUARANTEED);
+
+  for (SideID sideID = 0; sideID < setup.misparms.nTeams; sideID++)
+  {
+    IsideIGC* pside = m_pMission->GetSide(sideID);
+    if (strcmp(m_misdef.rgszName[sideID], setup.rgszName[sideID]) != 0)
+      SetSideName(sideID, setup.rgszName[sideID]);
+
+    // a team whose commander chose none keeps the one it started with
+    const CivID civStarted = pside->GetCivilization()->GetObjectID(), civChosen = setup.misparms.rgCivID[sideID];
+    IcivilizationIGC* pciv = m_pMission->GetCivilization((CivID)GetFactionAtStart(civChosen, !!m_pMission->GetCivilization(civChosen), civStarted));
+    debugf("Faction: side %d %s %s, mission=%x\n", sideID, pciv == pside->GetCivilization() ? "keeps the one it started with," : "plays the one it chose,",
+            pciv ? pciv->GetName() : "none", GetCookie());
+    if (pciv && pciv != pside->GetCivilization())
+    {
+      SetSideCiv(pside, pciv);
+      BEGIN_PFM_CREATE(g.fm, pfmChangeTeamCiv, CS, CHANGE_TEAM_CIV)
+      END_PFM_CREATE
+      pfmChangeTeamCiv->iSide = sideID;
+      pfmChangeTeamCiv->civID = pciv->GetObjectID();
+      pfmChangeTeamCiv->random = false;
+      g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_FLUSH);
+    }
+  }
+
+  UpdateAlliances(NA, NA);
+  SetLobbyIsDirty();
+}
+
+
+/*-------------------------------------------------------------------------
+ * FindPlayer
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    A player in this mission, on any team or in the team lobby. NULL if there is none.
+ */
+CFSPlayer* CFSMission::FindPlayer(ShipID shipID)
+{
+  for (ShipLinkIGC* psl = m_pMission->GetShips()->first(); shipID != NA && psl; psl = psl->next())
+  {
+    if (psl->data()->GetObjectID() == shipID && ISPLAYER(psl->data()) && psl->data()->GetSide())
+      return ((CFSShip*)(psl->data()->GetPrivateData()))->GetPlayer();
+  }
+  return NULL;
+}
+
+CFSPlayer* CFSMission::FindPlayer(const char* szName)
+{
+  for (ShipLinkIGC* psl = m_pMission->GetShips()->first(); psl; psl = psl->next())
+  {
+    if (ISPLAYER(psl->data()) && psl->data()->GetSide() && _stricmp(psl->data()->GetName(), szName) == 0)
+      return ((CFSShip*)(psl->data()->GetPrivateData()))->GetPlayer();
+  }
+  return NULL;
+}
+
+
+/*-------------------------------------------------------------------------
+ * SetOwnerPlayer
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Make a player own this game, on whatever team they are, and tell everyone. With NULL, the leader of a team owns it
+ *    again, as in a game without a waiting room. szWhy is for the log, which tools/owner-commander-test.ps1 checks.
+ */
+void CFSMission::SetOwnerPlayer(CFSPlayer* pfsPlayer, const char* szWhy)
+{
+  m_shipidOwner = pfsPlayer ? pfsPlayer->GetShipID() : NA;
+  m_shipidUnsaved = NA;
+  m_misdef.iSideMissionOwner = NA;
+  if (pfsPlayer)
+    debugf("Owner: %s owns the game, %s, on side %d, mission=%x\n", pfsPlayer->GetName(), szWhy, pfsPlayer->GetSide()->GetObjectID(), GetCookie());
+  else
+    debugf("Owner: no player owns the game, %s, mission=%x\n", szWhy, GetCookie());
+  SendRoles(GetGroupMission());
+}
+
+void CFSMission::PassOwner(CFSPlayer* pfsFrom, CFSPlayer* pfsTo)
+{
+  assert(IsOwnedByPlayer() && GetOwner() == pfsFrom);
+  if (pfsTo == pfsFrom)
+    return;
+
+  const ZString strWhy = ZString("passed on by ") + pfsFrom->GetName();
+  SetOwnerPlayer(pfsTo, strWhy);
+  GetSite()->SendChatf(NULL, CHAT_EVERYONE, NA, NA, "%s passed the game on. %s owns it now.", pfsFrom->GetName(), pfsTo->GetName());
+}
+
+
+/*-------------------------------------------------------------------------
+ * SendRoles
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Tell players who owns the game and who volunteered to command.
+ */
+void CFSMission::SendRoles(CFMRecipient* precipient)
+{
+  BEGIN_PFM_CREATE(g.fm, pfmGameRoles, S, GAME_ROLES)
+  END_PFM_CREATE
+  pfmGameRoles->shipidOwner = m_shipidOwner;
+  memcpy(pfmGameRoles->rgshipidCommanders, m_rgshipidCommanders, sizeof(pfmGameRoles->rgshipidCommanders));
+  memcpy(pfmGameRoles->rgfAutoAccept, m_rgfPickAutoAccept, sizeof(pfmGameRoles->rgfAutoAccept));
+  g.fm.SendMessages(precipient, FM_GUARANTEED, FM_FLUSH);
+}
+
+
+/*-------------------------------------------------------------------------
+ * Commanders of the match after a waiting room
+ *-------------------------------------------------------------------------
+ * Everyone waits on the first team, and its leader also leads that team in the match, unless they picked another one.
+ * m_rgshipidCommanders has who volunteered, at most one player for each open team and one team for each player. The first team's
+ * entry is always its leader, or nobody. What players picked (teampicks.cpp) and who is ready (readycheck.cpp) are forgotten at the
+ * same time.
+ */
+void CFSMission::ResetCommanders()
+{
+  for (ShipID& shipID : m_rgshipidCommanders)
+    shipID = NA;
+  m_declined.clear();
+  m_picks.clear();
+  for (bool& bAutoAccept : m_rgfPickAutoAccept)
+    bAutoAccept = true;
+  ResetReadyCheck();
+}
+
+bool CFSMission::HasDeclined(ShipID shipID) const
+{
+  return std::find(m_declined.begin(), m_declined.end(), shipID) != m_declined.end();
+}
+
+bool CFSMission::IsCommandSideOpen(SideID sideID) const
+{
+  return sideID >= 0 && sideID < m_setup.misparms.nTeams && m_setup.rgfActive[sideID];
+}
+
+// The team a player volunteered for, or NA.
+SideID CFSMission::GetVolunteerSide(ShipID shipID) const
+{
+  for (SideID sideID = 0; sideID < c_cSidesMax; sideID++)
+  {
+    if (m_rgshipidCommanders[sideID] == shipID)
+      return sideID;
+  }
+  return NA;
+}
+
+SideID CFSMission::GetCommandSide(CFSPlayer* pfsPlayer)
+{
+  const SideID sideID = GetVolunteerSide(pfsPlayer->GetShipID());
+  if (sideID != NA)
+    return sideID;
+  return GetLeader(0) == pfsPlayer && StaysOnFirstTeam(pfsPlayer) ? 0 : NA;
+}
+
+// The team they picked, and else the first that is free. The first team's leader gets that one. For others it comes last, as its
+// leader may be about to volunteer. NA if every team has a volunteer or doesn't want them.
+SideID CFSMission::PickCommandSide(CFSPlayer* pfsPlayer)
+{
+  auto CanCommand = [this, pfsPlayer](SideID sideID)
+  {
+    return IsCommandSideOpen(sideID) && m_rgshipidCommanders[sideID] == NA && !IsRefused(pfsPlayer, sideID) && !HasToBeAccepted(pfsPlayer, sideID);
+  };
+
+  const SideID sidePicked = GetPickedSide(pfsPlayer->GetShipID());
+  if (sidePicked != NA)
+    return CanCommand(sidePicked) ? sidePicked : NA;
+  if (GetLeader(0) == pfsPlayer)
+    return 0;
+  for (SideID sideID = 1; sideID < c_cSidesMax; sideID++)
+  {
+    if (CanCommand(sideID))
+      return sideID;
+  }
+  return CanCommand(0) ? 0 : NA;
+}
+
+// The player with the highest rank on a team who hasn't declined, but not pfsNot. NULL if there is none.
+CFSPlayer* CFSMission::PickCommander(SideID sideID, CFSPlayer* pfsNot, bool bVolunteersToo)
+{
+  CFSPlayer* pfsBest = NULL;
+  for (ShipLinkIGC* psl = m_pMission->GetSide(sideID)->GetShips()->first(); psl; psl = psl->next())
+  {
+    if (!ISPLAYER(psl->data()))
+      continue;
+    CFSPlayer* pfsPlayer = ((CFSShip*)(psl->data()->GetPrivateData()))->GetPlayer();
+    if (pfsPlayer == pfsNot || HasDeclined(pfsPlayer->GetShipID())
+        || (!bVolunteersToo && (!StaysOnFirstTeam(pfsPlayer) || GetVolunteerSide(pfsPlayer->GetShipID()) != NA || IsRefused(pfsPlayer, sideID))))
+      continue;
+    if (!pfsBest || pfsPlayer->GetPersistPlayerScore(NA)->GetRank() > pfsBest->GetPersistPlayerScore(NA)->GetRank())
+      pfsBest = pfsPlayer;
+  }
+  return pfsBest;
+}
+
+
+/*-------------------------------------------------------------------------
+ * UpdateCommanders
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    After a player, a leader or the teams of the match changed in a waiting room: keep m_rgshipidCommanders right, and pass
+ *    the first team from a leader who declined or picked another team to someone who hasn't. Tells everyone.
+ */
+void CFSMission::UpdateCommanders()
+{
+  assert(IsWaitingRoom());
+
+  // pass the first team on, if there is anyone to take it
+  CFSPlayer* pfsLeader = GetLeader(0);
+  if (pfsLeader && (HasDeclined(pfsLeader->GetShipID()) || !StaysOnFirstTeam(pfsLeader)))
+  {
+    if (CFSPlayer* pfsNew = PickCommander(0, pfsLeader, false))
+    {
+      debugf("Command: side 0 goes from %s, who %s, to %s, mission=%x\n", pfsLeader->GetName(),
+              StaysOnFirstTeam(pfsLeader) ? "declined" : "picked another team", pfsNew->GetName(), GetCookie());
+      SetLeader(pfsNew);
+      pfsLeader = pfsNew;
+      GetSite()->SendChatf(NULL, CHAT_EVERYONE, NA, NA, "%s commands %s now.", pfsNew->GetName(), m_setup.rgszName[0]);
+    }
+  }
+
+  // the first team's volunteer leads it, and who has left has none
+  const ShipID shipidLeader = pfsLeader ? pfsLeader->GetShipID() : NA;
+  if (m_rgshipidCommanders[0] != shipidLeader)
+    m_rgshipidCommanders[0] = NA;
+  for (SideID sideID = 1; sideID < c_cSidesMax; sideID++)
+  {
+    ShipID& shipID = m_rgshipidCommanders[sideID];
+    if (shipID == NA)
+      continue;
+    CFSPlayer* pfsPlayer = FindPlayer(shipID);
+    if (!pfsPlayer || pfsPlayer->GetSide()->GetObjectID() < 0)
+      shipID = NA;
+  }
+
+  // the owner closed their team
+  for (SideID sideID = 1; sideID < c_cSidesMax; sideID++)
+  {
+    if (m_rgshipidCommanders[sideID] == NA || IsCommandSideOpen(sideID))
+      continue;
+    CFSPlayer* pfsPlayer = FindPlayer(m_rgshipidCommanders[sideID]);
+    m_rgshipidCommanders[sideID] = NA;
+    SetPick(pfsPlayer, NA, NA, true);
+    const SideID sideNew = PickCommandSide(pfsPlayer);
+    debugf("Command: side %d was closed, so %s gets side %d, mission=%x\n", sideID, pfsPlayer->GetName(), sideNew, GetCookie());
+    if (sideNew == NA)
+    {
+      GetSite()->SendChat(NULL, CHAT_INDIVIDUAL_NOFILTER, pfsPlayer->GetShipID(), NA, "Your team was closed, and every other team has a commander.");
+      continue;
+    }
+    m_rgshipidCommanders[sideNew] = pfsPlayer->GetShipID();
+    if (sideNew == 0 && GetLeader(0) != pfsPlayer)
+      SetLeader(pfsPlayer);
+    GetSite()->SendChatf(NULL, CHAT_EVERYONE, NA, NA, "%s will command %s.", pfsPlayer->GetName(), m_setup.rgszName[sideNew]);
+  }
+
+  UpdatePicks();
+  SendRoles(GetGroupMission());
+}
+
+
+/*-------------------------------------------------------------------------
+ * SetCommandWish
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    A player in a waiting room said "I'll command" or "I won't command".
+ */
+void CFSMission::SetCommandWish(CFSPlayer* pfsPlayer, bool bCommand)
+{
+  assert(IsWaitingRoom());
+  const ShipID shipID = pfsPlayer->GetShipID();
+  if (pfsPlayer->GetSide()->GetObjectID() < 0)
+    return; // still joining
+
+  const SideID sideOld = GetVolunteerSide(shipID);
+  if (!bCommand)
+  {
+    if (sideOld != NA)
+      m_rgshipidCommanders[sideOld] = NA;
+    if (!HasDeclined(shipID))
+      m_declined.push_back(shipID);
+    debugf("Command: %s declined, mission=%x\n", pfsPlayer->GetName(), GetCookie());
+    UpdateCommanders();
+    GetSite()->SendChat(NULL, CHAT_INDIVIDUAL_NOFILTER, shipID, NA, GetLeader(0) == pfsPlayer
+            ? "Nobody else can take over yet, so you still command." : "You won't command, unless nobody else on your team can.");
+    return;
+  }
+
+  if (sideOld != NA)
+  {
+    GetSite()->SendChatf(NULL, CHAT_INDIVIDUAL_NOFILTER, shipID, NA, "You already command %s.", m_setup.rgszName[sideOld]);
+    return;
+  }
+
+  const SideID sideNew = PickCommandSide(pfsPlayer);
+  if (sideNew == NA)
+  {
+    const SideID sidePicked = GetPickedSide(shipID);
+    debugf("Command: %s volunteered, but %s, mission=%x\n", pfsPlayer->GetName(),
+            sidePicked == NA ? "every team has a volunteer" : "can't command the team they picked", GetCookie());
+    if (sidePicked == NA)
+      GetSite()->SendChat(NULL, CHAT_INDIVIDUAL_NOFILTER, shipID, NA, "Every team already has a commander who volunteered.");
+    else
+      GetSite()->SendChatf(NULL, CHAT_INDIVIDUAL_NOFILTER, shipID, NA, "%s already has a commander. Pick another team to command that one.",
+              m_setup.rgszName[sidePicked]);
+    return;
+  }
+  m_declined.erase(std::remove(m_declined.begin(), m_declined.end(), shipID), m_declined.end());
+  m_rgshipidCommanders[sideNew] = shipID;
+  debugf("Command: %s volunteered and gets side %d, mission=%x\n", pfsPlayer->GetName(), sideNew, GetCookie());
+  if (sideNew == 0 && GetLeader(0) != pfsPlayer)
+    SetLeader(pfsPlayer);
+  GetSite()->SendChatf(NULL, CHAT_EVERYONE, NA, NA, "%s volunteered and will command %s.", pfsPlayer->GetName(), m_setup.rgszName[sideNew]);
+  UpdateCommanders();
+}
+
+
+/*-------------------------------------------------------------------------
+ * HandOverCommand
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Make leader in a waiting room: someone who will command a team gives it to another player, who then commands it at the start
+ *    as if they had volunteered.
+ */
+void CFSMission::HandOverCommand(CFSPlayer* pfsFrom, CFSPlayer* pfsTo)
+{
+  assert(IsWaitingRoom());
+  const SideID sideID = GetCommandSide(pfsFrom);
+  if (sideID == NA || pfsTo == pfsFrom || pfsTo->GetSide()->GetObjectID() < 0)
+    return;
+  if (HasDeclined(pfsTo->GetShipID()))
+  {
+    GetSite()->SendChatf(NULL, CHAT_INDIVIDUAL_NOFILTER, pfsFrom->GetShipID(), NA, "%s doesn't want to command.", pfsTo->GetName());
+    return;
+  }
+  const SideID sideTo = GetCommandSide(pfsTo);
+  if (sideID != 0 && sideTo != NA)
+  {
+    GetSite()->SendChatf(NULL, CHAT_INDIVIDUAL_NOFILTER, pfsFrom->GetShipID(), NA, "%s already commands %s.", pfsTo->GetName(), m_setup.rgszName[sideTo]);
+    return;
+  }
+  const SideID sidePicked = GetPickedSide(pfsTo->GetShipID());
+  if (sideTo == NA && sidePicked != NA && sidePicked != sideID)
+  {
+    GetSite()->SendChatf(NULL, CHAT_INDIVIDUAL_NOFILTER, pfsFrom->GetShipID(), NA, "%s picked another team.", pfsTo->GetName());
+    return;
+  }
+
+  debugf("Command: %s handed side %d over to %s, mission=%x\n", pfsFrom->GetName(), sideID, pfsTo->GetName(), GetCookie());
+  m_rgshipidCommanders[sideID] = pfsTo->GetShipID();
+  if (sideID == 0)
+  {
+    if (sideTo > 0) // they change teams for this
+      m_rgshipidCommanders[sideTo] = NA;
+    SetLeader(pfsTo);
+  }
+  if (sidePicked != NA || sideID != 0 || m_rgshipidCommanders[0] == pfsTo->GetShipID())
+    SetPick(pfsTo, sideID, NA, true);
+  GetSite()->SendChatf(NULL, CHAT_EVERYONE, NA, NA, "%s made %s the commander of %s.", pfsFrom->GetName(), pfsTo->GetName(), m_setup.rgszName[sideID]);
+  UpdateCommanders();
+}
+
+
+/*-------------------------------------------------------------------------
+ * SettleCommanders
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    A waiting room's match starts, and everyone has a team. Volunteers lead theirs already. Without one, the highest rank on the
+ *    team who didn't decline leads it (PickMatchCommander). Logs who commands each team, and forgets the wishes.
+ */
+void CFSMission::SettleCommanders()
+{
+  for (SideID sideID = 0; sideID < m_misdef.misparms.nTeams; sideID++)
+  {
+    CFSPlayer* pfsLeader = GetLeader(sideID);
+    if (!pfsLeader)
+      continue;
+    std::vector<CFSPlayer*> players;
+    std::vector<CommandCandidate> candidates;
+    for (ShipLinkIGC* psl = m_pMission->GetSide(sideID)->GetShips()->first(); psl; psl = psl->next())
+    {
+      if (!ISPLAYER(psl->data()))
+        continue;
+      CFSPlayer* pfsPlayer = ((CFSShip*)(psl->data()->GetPrivateData()))->GetPlayer();
+      CommandCandidate candidate;
+      candidate.rank = pfsPlayer->GetPersistPlayerScore(NA)->GetRank();
+      candidate.bVolunteered = m_rgshipidCommanders[sideID] == pfsPlayer->GetShipID();
+      candidate.bDeclined = HasDeclined(pfsPlayer->GetShipID());
+      candidate.bLeads = pfsPlayer == pfsLeader;
+      players.push_back(pfsPlayer);
+      candidates.push_back(candidate);
+    }
+    const int iNew = PickMatchCommander(candidates);
+    if (iNew >= 0 && players[iNew] != pfsLeader)
+    {
+      CFSPlayer* pfsNew = players[iNew];
+      debugf("Command: side %d goes from %s, rank %d%s, to %s, rank %d, mission=%x\n", sideID, pfsLeader->GetName(),
+              (int)pfsLeader->GetPersistPlayerScore(NA)->GetRank(), HasDeclined(pfsLeader->GetShipID()) ? ", who declined" : "",
+              pfsNew->GetName(), (int)pfsNew->GetPersistPlayerScore(NA)->GetRank(), GetCookie());
+      SetLeader(pfsNew);
+      pfsLeader = pfsNew;
+    }
+    const bool bVolunteered = m_rgshipidCommanders[sideID] == pfsLeader->GetShipID();
+    debugf("Command: %s commands side %d in the match, %s, mission=%x\n", pfsLeader->GetName(), sideID,
+            bVolunteered ? "as a volunteer" : "without volunteering", GetCookie());
+    if (!bVolunteered && candidates.size() > 1)
+      GetSite()->SendChatf(NULL, CHAT_TEAM, sideID, NA, "Nobody asked to command, so %s does, with the highest rank.", pfsLeader->GetName());
+  }
+  ResetCommanders();
+}
+
+
+/*-------------------------------------------------------------------------
+ * CloseEmptyTeams
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Just before a match that nobody can stop from starting: an open team with nobody on it would lose at once, which can
+ *    win the match for the others. Close it instead, as the owner can.
+ */
+void CFSMission::CloseEmptyTeams()
+{
+  for (SideID sideID = 0; sideID < m_misdef.misparms.nTeams; sideID++)
+  {
+    IsideIGC* pside = m_pMission->GetSide(sideID);
+    if (!m_misdef.rgfActive[sideID] || HasPlayers(pside, true))
+      continue;
+
+    debugf("Nobody is on side %d, so it stays closed, mission=%x\n", sideID, GetCookie());
+    m_misdef.rgfActive[sideID] = false;
+    m_misdef.misparms.bAllowEmptyTeams = true;
+    pside->SetActiveF(false);
+
+    BEGIN_PFM_CREATE(g.fm, pfmSideInactive, CS, SIDE_INACTIVE)
+    END_PFM_CREATE
+    pfmSideInactive->sideID = sideID;
+    pfmSideInactive->bActive = false;
+    pfmSideInactive->bChangeAET = true;
+    pfmSideInactive->bAET = true;
+    g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_FLUSH);
+  }
+  UpdateAlliances(NA, NA);
+}
+
+
+/*-------------------------------------------------------------------------
+ * GiveWaitingRoomMoney
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    For someone who joins a waiting room that is already open. StartCountdown does it for those who open it.
+ */
+void CFSMission::GiveWaitingRoomMoney(CFSPlayer* pfsPlayer)
+{
+  pfsPlayer->SetMoney(pfsPlayer->GetMoney() + c_moneyWaitingRoom);
+
+  BEGIN_PFM_CREATE(g.fm, pfmMoneyChange, S, MONEY_CHANGE)
+  END_PFM_CREATE
+  pfmMoneyChange->dMoney = c_moneyWaitingRoom;
+  pfmMoneyChange->sidTo = pfsPlayer->GetShipID();
+  pfmMoneyChange->sidFrom = NA;
+  g.fm.SendMessages(CFSSide::FromIGC(pfsPlayer->GetSide())->GetGroup(), FM_GUARANTEED, FM_FLUSH);
+}
+
+
+/*-------------------------------------------------------------------------
+ * HasEnoughWaiting
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Are there enough players in this waiting room to give every open team of the real match its smallest size? They are all
+ *    on one team until then, so this counts them together. GetStartBlockers looks at each open team, and would pass with one
+ *    player. Who missed the last ready check doesn't count until they say that they are ready. Commanders aren't checked: without
+ *    a volunteer, the highest rank on a team leads it (SettleCommanders). One player alone is never enough, even if the owner closed all the other teams. The
+ *    owner can still press Start.
+ */
+bool CFSMission::HasEnoughWaiting(int* pcWaiting, int* pcNeeded)
+{
+  *pcWaiting = 0;
+  for (SideID sideID = 0; sideID < m_misdef.misparms.nTeams; sideID++)
+    *pcWaiting += GetCountOfPlayers(m_pMission->GetSide(sideID), true); // in base and flying, but not still joining
+  *pcWaiting -= (int)m_missedReady.size();
+  *pcNeeded = std::max(2, CountSetupTeams() * m_setup.misparms.nMinPlayersPerTeam);
+  return *pcWaiting >= *pcNeeded;
+}
+
+
+/*-------------------------------------------------------------------------
+ * UpdateAutoStart
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Start the countdown of a waiting room once enough players are in it, call it off if too many leave, and ask everyone
+ *    if they are ready for the real match when it ends.
+ */
+void CFSMission::UpdateAutoStart(Time timeNow)
+{
+  if (m_bRestartRequested)
+    return; // the creator was first
+
+  int cWaiting, cNeeded;
+  bool bEnough = HasEnoughWaiting(&cWaiting, &cNeeded) && CanRestart();
+
+  // enough of them can still be too uneven, such as when a commander wants none of the others
+  if (!bEnough)
+    m_strAutoBlockers = ZString();
+  else if (timeNow >= m_timeAutoBlockers)
+  {
+    m_timeAutoBlockers = timeNow + 1.0f;
+    const ZString strBlockers = GetMatchBlockers(c_mpNotMissed);
+    if (!strBlockers.IsEmpty() && m_strAutoBlockers.IsEmpty())
+      RefuseStart(NULL, strBlockers);
+    m_strAutoBlockers = strBlockers;
+  }
+  bEnough = bEnough && m_strAutoBlockers.IsEmpty();
+
+  if (bEnough != m_bAutoStarting)
+  {
+    m_bAutoStarting = bEnough;
+    m_timeAutoStart = timeNow + c_secondsAutoStart;
+    debugf("Automatic start: countdown %s, %d waiting, %d needed, mission=%x\n", bEnough ? "begins" : "called off",
+            cWaiting, cNeeded, GetCookie());
+    SendAutoStart(GetGroupMission(), bEnough ? c_secondsAutoStart : -1.0f);
+    if (bEnough)
+      GetSite()->SendChatf(NULL, CHAT_EVERYONE, NA, NA, "There are enough players. The match starts in %d seconds.", (int)c_secondsAutoStart);
+    else
+      GetSite()->SendChat(NULL, CHAT_EVERYONE, NA, NA, "The countdown has stopped. The match starts when there are enough players.");
+  }
+  else if (m_bAutoStarting && timeNow >= m_timeAutoStart)
+  {
+    debugf("Automatic start: starting the match with %d waiting, mission=%x\n", cWaiting, GetCookie());
+    if (!RequestStart(NULL) && m_bAutoStarting)
+    {
+      // everyone knows why, so the countdown begins again once that is over
+      m_bAutoStarting = false;
+      m_strAutoBlockers = "the teams don't fit";
+      m_timeAutoBlockers = timeNow + 1.0f;
+      SendAutoStart(GetGroupMission(), -1.0f);
+    }
+  }
+}
+
+
+/*-------------------------------------------------------------------------
+ * SendAutoStart
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Tell players how long this waiting room's countdown still runs, or that it was called off (less than 0).
+ */
+void CFSMission::SendAutoStart(CFMRecipient* precipient, float secondsLeft)
+{
+  g.fm.SetDefaultRecipient(precipient, FM_GUARANTEED);
+  BEGIN_PFM_CREATE(g.fm, pfmAutoStart, S, AUTO_START)
+  END_PFM_CREATE
+  pfmAutoStart->secondsLeft = secondsLeft;
+  g.fm.SendMessages(precipient, FM_GUARANTEED, FM_FLUSH);
+}
+
+
+/*-------------------------------------------------------------------------
+ * LogTechnology
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Log how much technology each team starts this match with. tools/local-test.ps1 shows it.
+ */
+void CFSMission::LogTechnology()
+{
+  for (SideLinkIGC* psl = m_pMission->GetSides()->first(); psl; psl = psl->next())
+  {
+    const TechTreeBitMask& ttbm = psl->data()->GetDevelopmentTechs();
+    int cUnlockedTechs = 0;
+    for (TechTreeBit ttb = 0; ttb < c_ttbMax; ttb++)
+      cUnlockedTechs += ttbm.GetBit(ttb) ? 1 : 0;
+    debugf("Technology: side %d starts the %s with %d of %d, mission=%x\n", psl->data()->GetObjectID(),
+            IsWaitingRoom() ? "waiting room" : "real match", cUnlockedTechs, (int)c_ttbMax, GetCookie());
+  }
+}
+
+
+/*-------------------------------------------------------------------------
+ * LogRules
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Log the rules that a waiting room changes, as this match has them. tools/local-test.ps1 checks them.
+ */
+void CFSMission::LogRules()
+{
+  const MissionParams* pmp = m_pMission->GetMissionParams(); // the copy that ships and bases go by
+  debugf("Rules: the %s has friendly fire %s, escape pods %s, unbreakable bases %s, winning by bases %s, stats %s, mission=%x\n",
+          IsWaitingRoom() ? "waiting room" : "real match",
+          pmp->IsFriendlyFireOn() ? "on" : "off", pmp->AreEjectPodsOn() ? "on" : "off",
+          pmp->AreStationsInvulnerable() ? "on" : "off", pmp->CanWinByStations() ? "on" : "off",
+          pmp->DoStatsCount() ? "on" : "off", GetCookie());
+}
+
+
+/*-------------------------------------------------------------------------
+ * LogPlaytestMatch
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Log the numbers of the match that just ended, however it did, or that a waiting room ended without a match.
+ *    tools/playtest-summary.ps1 reads every line that starts with "Playtest:", so change both together.
+ */
+void CFSMission::LogPlaytestMatch()
+{
+  if (IsWaitingRoom())
+    debugf("Playtest: waiting room abandoned, %d joined, %d left, mission=%x\n", m_cWaitingJoined, m_cWaitingLeft, GetCookie());
+
+  // Not set after a waiting room, also when it became the real match and isn't a waiting room any more
+  if (!m_bRealMatch)
+    return;
+  m_bRealMatch = false;
+
+  for (SideID sideID = 0; sideID < m_misdef.misparms.nTeams; sideID++)
+  {
+    const Money* rgCash = m_rgPlaytestCash[sideID];
+    debugf("Playtest: cash of team %d, dropped $%d, threw out $%d, picked up $%d, banked $%d, mission=%x, name=%s\n", sideID + 1,
+            rgCash[c_pcDropped], rgCash[c_pcThrownOut], rgCash[c_pcPickedUp], rgCash[c_pcBanked], GetCookie(),
+            m_pMission->GetSide(sideID)->GetName());
+  }
+  debugf("Playtest: match length %d s, mission=%x\n", (int)(g.timeNow - m_timeMatchStarted), GetCookie());
+}
+
+
+/*-------------------------------------------------------------------------
+ * CountPlaytestCash
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    Add to what LogPlaytestMatch logs. What happens in a waiting room is forgotten when the match starts.
+ */
+void CFSMission::CountPlaytestCash(IsideIGC* pside, PlaytestCash pc, Money amount)
+{
+  const SideID sideID = pside ? pside->GetObjectID() : NA;
+  if (sideID >= 0 && sideID < c_cSidesMax)
+    m_rgPlaytestCash[sideID][pc] += amount;
+}
+
+
+/*-------------------------------------------------------------------------
+ * PlacePlayer
+ *-------------------------------------------------------------------------
+ * Purpose:
+ *    A player in the team lobby asked us to choose their team. From there on it is as if they had asked for that team.
+ */
+void CFSMission::PlacePlayer(CFSPlayer* pfsPlayer)
+{
+  // someone rejoining their old team can be on it before they ask
+  if (pfsPlayer->GetSide()->GetObjectID() != SIDE_TEAMLOBBY)
+    return;
+
+  // only bots are allowed on the first team of a game with drones
+  bool bBot = strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0;
+  unsigned char bannedSideMask = (m_pMission->GetMissionParams()->bDrones && !bBot) ? SideMask((SideID)0) : 0;
+
+  bool bOpening = CanOpenWaitingRoom();
+  if (bOpening)
+  {
+    SetWaitingRoom(true);
+    if (!GetOwner()) // or they have it since an earlier match
+    {
+      CFSPlayer* pfsCreator = FindPlayer(m_shipidCreator);
+      SetOwnerPlayer(pfsCreator ? pfsCreator : pfsPlayer, pfsCreator ? "as its creator" : "as its creator isn't here");
+    }
+  }
+
+  SideID sideID = PickNewSide(pfsPlayer, false, bannedSideMask);
+  debugf("Placing player %s, ship=%d on side %d, mission=%x\n",
+          pfsPlayer->GetName(), pfsPlayer->GetShipID(), sideID, GetCookie());
+
+  if (sideID != SIDE_TEAMLOBBY)
+  {
+    RequestPosition(pfsPlayer, m_pMission->GetSide(sideID), false);
+
+    if (bOpening)
+    {
+      if (pfsPlayer->GetSide()->GetObjectID() != SIDE_TEAMLOBBY)
+        StartCountdown(0.0f); // UpdateMissions calls StartGame on its next pass
+      else
+      {
+        SetWaitingRoom(false);
+        SetOwnerPlayer(NULL, "as there is no waiting room");
+      }
+    }
+    return;
+  }
+
+  if (bOpening)
+  {
+    SetWaitingRoom(false);
+    SetOwnerPlayer(NULL, "as there is no waiting room");
+  }
+
+  // no team can take them
+  BEGIN_PFM_CREATE(g.fm, pfmDelPosReq, CS, DELPOSITIONREQ)
+  END_PFM_CREATE
+  pfmDelPosReq->shipID    = pfsPlayer->GetShipID();
+  pfmDelPosReq->iSide     = SIDE_TEAMLOBBY;
+  pfmDelPosReq->reason    = DPR_Other;
+  g.fm.SendMessages(pfsPlayer->GetConnection(), FM_GUARANTEED, FM_FLUSH);
 }
 
 
@@ -4604,6 +6170,10 @@ DelPositionReqReason CFSMission::CheckPositionRequest(CFSPlayer * pfsPlayer, Isi
 
     if (RequiresInvitation() && !CFSSide::FromIGC(pside)->IsInvited(pfsPlayer))
       return DPR_PrivateGame;
+
+    // Everyone in a waiting room is on one team, so team sizes and ranks don't matter. JoinMission has checked the game's.
+    if (IsWaitingRoom() && (STAGE_NOTSTARTED == GetStage() || (GetBase(pside) && pside->GetActiveF())))
+      return (DelPositionReqReason)NA;
 
     int nNumPlayers = GetCountOfPlayers(pside, false);
     int maxPlayers = pmp->nMaxPlayersPerTeam;
@@ -4756,6 +6326,7 @@ void CFSMission::RequestPosition(CFSPlayer * pfsPlayer, IsideIGC * pside, bool b
   {
     if ((!GetLeader(sideID) && m_misdef.fAutoAcceptLeaders)
         || bRejoin
+        || IsWaitingRoom()
         || m_misdef.rgfAutoAccept[sideID])
     {
       AddPlayerToSide(pfsPlayer, pside);
@@ -5025,6 +6596,11 @@ void CFSMission::SetLockLobby(bool bLock)
 {
   m_misdef.misparms.bLockLobby = bLock;
   m_pMission->SetMissionParams(&m_misdef.misparms);
+  if (IsWaitingRoom())
+  {
+    m_setup.misparms.bLockLobby = bLock;
+    SendSetup(GetGroupMission());
+  }
   SetLobbyIsDirty();
 }
 
@@ -5042,6 +6618,11 @@ void CFSMission::SetLockSides(bool bLock)
 {
   m_misdef.misparms.bLockSides = bLock;
   m_pMission->SetMissionParams(&m_misdef.misparms);
+  if (IsWaitingRoom())
+  {
+    m_setup.misparms.bLockSides = bLock;
+    SendSetup(GetGroupMission());
+  }
 }
 
 /* mmf added this function to support #autobalance chat command
@@ -5058,6 +6639,11 @@ void CFSMission::SetMaxTeamImbalance(int imbalance)
 {
   m_misdef.misparms.iMaxImbalance = imbalance;
   m_pMission->SetMissionParams(&m_misdef.misparms);
+  if (IsWaitingRoom())
+  {
+    m_setup.misparms.iMaxImbalance = imbalance;
+    SendSetup(GetGroupMission());
+  }
 }
 
 /*-------------------------------------------------------------------------
@@ -5133,38 +6719,39 @@ bool CFSMission::GetLockSides()
  * RandomizeSides (TE: Now works like "BalanceSides")
  *-------------------------------------------------------------------------
  * Purpose:
- *    [Assigns everyone in the mission to a random team except the team leaders] --MS
- *    Evenly distributes all non-afk players to all available teams --TE
+ *    Spreads players over all open teams by rank, the highest first. Team leaders stay where they are.
+ *
+ * Parameters:
+ *    bStarting: false while people pick teams before a game. Players in the team lobby get a team too, except those who
+ *               are away, and from then on each leader has to accept whoever asks to join.
+ *               true when a waiting room's match starts now. Everyone who was on a team gets one again, also if they are
+ *               away: the one they picked, if the teams can be balanced (PlacePicks). Players who come later don't wait to be
+ *               accepted. Anyone in the team lobby is still joining, and is placed as soon as they ask.
  */
-void CFSMission::RandomizeSides()
+void CFSMission::RandomizeSides(bool bStarting)
 {
   assert(GetStage() == STAGE_NOTSTARTED);
 
-  // turn on auto accept for all sides
-  // KGJV: changed to turn on auto accept off
+  for (SideLinkIGC* psl = m_pMission->GetSides()->first(); psl != NULL; psl = psl->next())
   {
-    for (SideLinkIGC* psl = m_pMission->GetSides()->first(); psl != NULL; psl = psl->next())
+    if (GetAutoAccept(psl->data()) != bStarting)
     {
-      if (GetAutoAccept(psl->data()))
-      {
-        SetAutoAccept(psl->data(), false);
-        BEGIN_PFM_CREATE(g.fm, pfmAutoAccept, CS, AUTO_ACCEPT)
-        END_PFM_CREATE
-        pfmAutoAccept->iSide = psl->data()->GetObjectID();
-        pfmAutoAccept->fAutoAccept = false;
-        g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_DONT_FLUSH);
-      }
+      SetAutoAccept(psl->data(), bStarting);
+      BEGIN_PFM_CREATE(g.fm, pfmAutoAccept, CS, AUTO_ACCEPT)
+      END_PFM_CREATE
+      pfmAutoAccept->iSide = psl->data()->GetObjectID();
+      pfmAutoAccept->fAutoAccept = bStarting;
+      g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_DONT_FLUSH);
     }
-    g.fm.PurgeOutBox();
   }
+  g.fm.PurgeOutBox();
 
   // move everyone who's not a team leader to the lobby side.
+  std::vector<CFSPlayer*> players; // who gets a team
+  CFSPlayer* const pfsStays = bStarting && GetLeader(0) && StaysOnFirstTeam(GetLeader(0)) ? GetLeader(0) : NULL;
   {
-    const ShipListIGC*      pships = m_pMission->GetShips();
     ShipLinkIGC* pshipLinkNext;
-    for (ShipLinkIGC* pshipLink = pships->first();
-         (pshipLink != NULL);
-         pshipLink = pshipLinkNext)
+    for (ShipLinkIGC* pshipLink = m_pMission->GetShips()->first(); (pshipLink != NULL); pshipLink = pshipLinkNext)
     {
       pshipLinkNext = pshipLink->next();
       CFSPlayer* pfsPlayer = ((CFSShip*)(pshipLink->data()->GetPrivateData()))->GetPlayer();
@@ -5174,17 +6761,22 @@ void CFSMission::RandomizeSides()
       // clear their banned side mask (it simplifies life)
       pfsPlayer->SetBannedSideMask(0);
 
-	  // if they are not already on the lobby side and not a team leader
-      if (sideID != SIDE_TEAMLOBBY && GetLeader(sideID) != pfsPlayer)
+      const bool bInLobby = sideID == SIDE_TEAMLOBBY;
+      if (!bInLobby && pfsPlayer == (bStarting ? pfsStays : GetLeader(sideID)))
+        continue;
+
+      if (!bInLobby)
       {
         RemovePlayerFromSide(pfsPlayer, QSR_BalanceSides);
         // mdvalley: empty last side masks
         pfsPlayer->SetLastSide(SIDE_TEAMLOBBY);
+      }
 
-	  }	  	 	  
+      if (bStarting ? !bInLobby : pfsPlayer->GetReady())
+        players.push_back(pfsPlayer);
     }
   }
-  
+
   //Xynth #13 8/2010  Need to remove all join requests.
   LinkJoinReq* plinkNext;
   for (LinkJoinReq* plinkJR = m_listJoinReq.first(); (plinkJR != NULL); plinkJR = plinkNext)
@@ -5194,75 +6786,31 @@ void CFSMission::RandomizeSides()
 	  RemoveJoinRequest(pjr->pfsPlayer, pjr->pSide);
   }
 
-  // TE: Assign players to sides
-  IsideIGC* psideLobby = m_pMission->GetSide(SIDE_TEAMLOBBY);
-  const ShipListIGC* pshipsLobby = psideLobby->GetShips();
-
-  bool bPickTeamFailed = false;
-  CFSPlayer* pshipHighestRank = NULL;
-  CFSPlayer* pshipTemp = NULL;
-
-  // this is O(n^2), but I think n is small enough and it's used rarely
-  // enough that it won't matter.
-
   // Loop through highest to lowest rank, assigning them to the team with the lowest rank
-  while (pshipsLobby->n() > 0 && !bPickTeamFailed)
+  std::stable_sort(players.begin(), players.end(), [](CFSPlayer* pfsA, CFSPlayer* pfsB)
   {
-    // Pick player with highest rank from Lobby
-    {
-      ShipLinkIGC* pshipLinkNext;
-      pshipTemp = NULL;
-      pshipHighestRank = NULL;
+    return pfsA->GetPersistPlayerScore(NA)->GetRank() > pfsB->GetPersistPlayerScore(NA)->GetRank();
+  });
 
-      for (ShipLinkIGC* pshipLink = pshipsLobby->first();
-          (pshipLink != NULL);
-           pshipLink = pshipLinkNext)
-      {
-          // Get the current player
-			pshipLinkNext = pshipLink->next();
-			pshipTemp = ((CFSShip*)(pshipLink->data()->GetPrivateData()))->GetPlayer();
-
-			// Grab the current player's rank
-			RankID rank = pshipTemp->GetPersistPlayerScore(NA)->GetRank();
-
-			// Ignore AFK players
-			if (pshipTemp->GetReady())
-			{
-				if (pshipHighestRank == NULL)
-					pshipHighestRank = pshipTemp;
-
-				// If current player's rank is higher than our current, remember highest rank
-				if (pshipTemp->GetPersistPlayerScore(NA)->GetRank() > pshipHighestRank->GetPersistPlayerScore(NA)->GetRank())
-					pshipHighestRank = pshipTemp;
-			}
-        }
-
-        // pshipHighestRank is now the highest-ranked non-AFK player on NOAT
-		// or it's NULL, meaning we've gone through all non-AFK players.
-		// If we didn't find any non-AFK players on NOAT, we're done!
-		if (pshipHighestRank == NULL)
-		{
-			bPickTeamFailed = true;
-			break;
-      }
-    }
-
-    // try to find a side to assign them to.
-    SideID sideID = PickNewSide(pshipHighestRank, true, pshipHighestRank->GetBannedSideMask());
-
-    if (sideID == SIDE_TEAMLOBBY)
-      bPickTeamFailed = true;
-    else
-      AddPlayerToSide(pshipHighestRank, m_pMission->GetSide(sideID));
-  }
-
+  if (bStarting)
   {
-    //SetLockSides(true);  // TE: Commented this. Randomize should not touch sides!
-    //BEGIN_PFM_CREATE(g.fm, pfmLockSides, CS, LOCK_SIDES)
-    //END_PFM_CREATE
-    //pfmLockSides->fLock = true;
+    PlacePicks(players, pfsStays);
     g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_FLUSH);
+    return;
   }
+
+  for (CFSPlayer* pfsPlayer : players)
+  {
+    SideID sideID = PickNewSide(pfsPlayer, true, pfsPlayer->GetBannedSideMask());
+    debugf("Rebalancing: player %s, rank %d%s, goes to side %d, mission=%x\n", pfsPlayer->GetName(),
+            (int)pfsPlayer->GetPersistPlayerScore(NA)->GetRank(), pfsPlayer->GetReady() ? "" : ", away", sideID, GetCookie());
+    if (sideID == SIDE_TEAMLOBBY)
+      break;
+
+    AddPlayerToSide(pfsPlayer, m_pMission->GetSide(sideID));
+  }
+
+  g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_FLUSH);
 }
 
 void CFSMission::SetSideCiv(IsideIGC * pside, IcivilizationIGC * pciv)
@@ -5374,7 +6922,8 @@ void CFSMission::DeactivateSide(IsideIGC * pside)
 	  pfmSideInactive->bActive = false; // KGJV #62
 	  pfmSideInactive->bChangeAET = false; // KGJV #62
       g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_FLUSH);
-      GetSite()->SendChatf(NULL, CHAT_EVERYONE, NA, NA, "%s is no more.", pside->GetName());
+      if (!(IsWaitingRoom() && GetStage() == STAGE_STARTING)) // these teams just aren't open yet
+        GetSite()->SendChatf(NULL, CHAT_EVERYONE, NA, NA, "%s is no more.", pside->GetName());
 
 
       bool bAllSidesInactive;
@@ -5627,6 +7176,24 @@ void CFSMission::SetLobbyIsDirty()
   UpdateLobby(Time::Now());
 }
 
+// The game list shows a new name, and whether there is a password, at once. UpdateLobby would let players see the old ones for up to
+// c_flUpdateTimeInterval. Call it after SetLobbyIsDirty, with the settings from before the change.
+void CFSMission::AdvertiseIfRenamed(const MissionParams& misparmsOld)
+{
+  const MissionParams& mp = GetChosenParams();
+  const bool bPassword = mp.strGamePassword[0] != '\0';
+  if (strcmp(mp.strGameName, misparmsOld.strGameName) == 0 && bPassword == (misparmsOld.strGamePassword[0] != '\0'))
+    return;
+
+  if (m_fLobbyDirty) // not sent yet
+  {
+    m_timeLastLobbyMissionInfo = Time::Now() - c_flUpdateTimeInterval;
+    UpdateLobby(Time::Now());
+  }
+  debugf("Game list: %s name \"%s\", password %s, mission=%x\n", m_fLobbyDirty || !g.fmLobby.IsConnected() ? "the lobby doesn't have" : "told the lobby",
+          mp.strGameName, bPassword ? "yes" : "no", GetCookie());
+}
+
 // #ALLY
 // CFSMission::UpdateAlliances
 //   master logic for alliances
@@ -5646,168 +7213,30 @@ void CFSMission::UpdateAlliances(SideID sideID,SideID sideAlly)
 	if (sideAlly != NA)
 		if (!((sideAlly>=0) && (sideAlly<c_cSidesMax))) return;
 
-	// convert alliance groups to bitmasks
-	int AlliesMasks[c_cSidesMax];
-	for (SideID i = 0; i <  c_cSidesMax ; i++)
-	{
-		if (GetSideAllies(i) != NA)
-		{
-			AlliesMasks[i] = 1<<i;
-			for (SideID j = 0; j <  c_cSidesMax ; j++)
-			{
-				if (GetSideAllies(j) == GetSideAllies(i))
-					AlliesMasks[i] |= 1<<j;
-			}
-		}
-		else
-			AlliesMasks[i] = 0;
-	}
+	ResolveAlliances(m_misdef.rgfAllies, m_misdef.rgfActive, GetCountSides(), sideID, sideAlly);
 
-	debugf("UpdateAlliances begin: %d %d %d %d %d %d\n",GetSideAllies(0),GetSideAllies(1),GetSideAllies(2),GetSideAllies(3),GetSideAllies(4),GetSideAllies(5));
-	debugf("  m: %d %d %d %d %d %d\n",AlliesMasks[0],AlliesMasks[1],AlliesMasks[2],AlliesMasks[3],AlliesMasks[4],AlliesMasks[5]);
-	debugf("  team %d ,sideAlly = %d\n",sideID,sideAlly);
-
-	if (sideID != NA) // we got a valid parameter sideID
-	{
-		// update sideID AlliesMasks
-
-		// if side is active and sideAlly parameter is a real team
-		if (GetSideActive(sideID) && (sideAlly != NA))
-		{
-		   // new allies = current allies + sideAlly + itself
-		   AlliesMasks[sideID] = AlliesMasks[sideID]|(1<<sideAlly)|(1<<sideID);  // update this side allies
-		}
-		else
-			AlliesMasks[sideID]= 0;
-	}
-	debugf("  m1: %d %d %d %d %d %d\n",AlliesMasks[0],AlliesMasks[1],AlliesMasks[2],AlliesMasks[3],AlliesMasks[4],AlliesMasks[5]);
-
-	SideID NumSides = GetCountSides();
-
-	// propagate the alliances & count active sides
-	int activesides = 0;
-	for (SideID i = 0; i <  NumSides ; i++)
-	{
-		if (!GetSideActive(i)) // i is inactive, clear its alliances
-		{
-			AlliesMasks[i] = 0;
-			continue;
-		}
-		activesides++;
-
-		if (sideID == NA) continue;
-		if (i==sideID) continue;
-
-		if (AlliesMasks[sideID] & (1<<i)) // team sideID says it's allied with i
-		{
-			char merged = AlliesMasks[sideID] | AlliesMasks[i];  // so merge their alliances
-			AlliesMasks[sideID] = merged;
-			AlliesMasks[i] = merged;
-		}
-		else
-			AlliesMasks[i] = AlliesMasks[i] & ~(1<<sideID); // if not then make sure team i isnt ally with team sideid
-	}
-	debugf("  m2: %d %d %d %d %d %d\n",AlliesMasks[0],AlliesMasks[1],AlliesMasks[2],AlliesMasks[3],AlliesMasks[4],AlliesMasks[5]);
-
-	// build the final allied groups
-	char Allies[c_cSidesMax]; for (SideID i = 0; i <  c_cSidesMax ; i++) Allies[i] = NA;
-
-	if (activesides >=3) // need at least 3 active teams for alliances
-	{
-		// reset allies for solo teams  (remove them from their own allies mask)
-		for (SideID i = 0; i <  NumSides ; i++)
-		{
-			if (AlliesMasks[i] == (1<<i)) AlliesMasks[i] = 0;
-		}
-		debugf("  m3: %d %d %d %d %d %d\n",AlliesMasks[0],AlliesMasks[1],AlliesMasks[2],AlliesMasks[3],AlliesMasks[4],AlliesMasks[5]);
-
-		// propagate the alliance till it's stable
-		while (true)
-		{
-			bool stop = true;
-			for (SideID i = 0; i <  NumSides ; i++)
-			{
-				for (SideID j = 0; j <  NumSides ; j++)
-				{
-					int ai = AlliesMasks[i];
-					int aj = AlliesMasks[j];
-					if (ai & aj)                      // i & j have common allies
-					{
-						int merged = ai | aj;         // merge them
-						if ((ai != merged) || (aj != merged))
-						{
-							stop = false;             // continue if something changed
-							AlliesMasks[i] = merged;
-							AlliesMasks[j] = merged;
-						}
-					}
-				}
-			}
-			if (stop) break; // nothing changed after this pass, we stop
-		}
-		debugf("  m4: %d %d %d %d %d %d\n",AlliesMasks[0],AlliesMasks[1],AlliesMasks[2],AlliesMasks[3],AlliesMasks[4],AlliesMasks[5]);
-
-		// create the different allied groups
-
-		char groups[c_cAlliancesMax];
-		for (int gr=0;gr<c_cAlliancesMax;gr++)  groups[gr]=0; // clear the groups
-
-		int soloteams = 0; //count the solo teams found
-		int numgroups = 0; //count the groups found
-
-		for (SideID i = 0; i <  NumSides ; i++)
-		{
-			if (AlliesMasks[i] != 0) // this side has allies so find its group or build a new group
-			{
-				bool found_group = false;
-				for (int g=0;g<c_cAlliancesMax;g++)
-				{
-					if (AlliesMasks[i] == groups[g])
-					{
-						Allies[i] = g;
-						found_group = true; // we found its group
-					}
-				}
-				if (!found_group)
-				{
-					// create a new group
-					assert(numgroups<=c_cAlliancesMax) ; // shouldnt happen...
-					groups[numgroups] = AlliesMasks[i];
-					Allies[i] = numgroups;
-					numgroups++;
-				}
-			}
-			else
-			{
-				Allies[i] = NA; // this teams has no allies
-				if (GetSideActive(i)) soloteams++; // and it's a solo team if it's active
-			}
-		}
-		// validation: if no group at all OR no solo teams and only 1 group then invalid alliances
- 		debugf("  final g=%d, st=%d\n",numgroups,soloteams);
-		if ((numgroups==0) || ((soloteams==0) && (numgroups==1)))
-		{
-			// in that case, we clear all alliances
-			for (SideID i = 0; i <  c_cSidesMax ; i++) Allies[i] = NA;
-		}
-	}// activesides >=3
-
-	// here we have valid alliances (in Allies[]) so we save them, broadcast them to everyone and update the IGC sides
+	// here we have valid alliances so we broadcast them to everyone and update the IGC sides
 
 	BEGIN_PFM_CREATE(g.fm, pfmUpdateAlliances, S, CHANGE_ALLIANCES)
 	END_PFM_CREATE
 	for (SideID i = 0; i <  c_cSidesMax ; i++)
 	{
-		pfmUpdateAlliances->Allies[i] = Allies[i]; // the message
-		SetSideAllies(i,Allies[i]);         // the server CFSMission
+		pfmUpdateAlliances->Allies[i] = GetSideAllies(i); // the message
 		IsideIGC* side = m_pMission->GetSide(i);
 		if (side)
-			side->SetAllies(Allies[i]);     // the server IGC sides
+			side->SetAllies(GetSideAllies(i));     // the server IGC sides
 	}
 	g.fm.SendMessages(GetGroupMission(), FM_GUARANTEED, FM_FLUSH);
 
 	debugf("UpdateAlliances end: %d %d %d %d %d %d\n",GetSideAllies(0),GetSideAllies(1),GetSideAllies(2),GetSideAllies(3),GetSideAllies(4),GetSideAllies(5));
 
+}
+
+void CFSMission::SetUpAlliances(SideID sideID, SideID sideAlly)
+{
+	assert(IsWaitingRoom());
+	ResolveAlliances(m_setup.rgfAllies, m_setup.rgfActive, m_setup.misparms.nTeams, sideID, sideAlly);
+	OnSetupChanged();
 }
 // #ALLY end
 

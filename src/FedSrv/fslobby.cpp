@@ -10,6 +10,75 @@
 #include "pch.h"
 #include "FedSrv.H"
 
+// The file of hashes comes from a web server, so a thread of its own waits for it and the games go on. It is saved under another
+// name first: the last one stays in use until the new one is complete, and also if that never happens.
+static volatile LONG s_cHashDownloads = 0; // one at work, and one waiting for it
+static HANDLE        s_hmutexHashDownload = NULL;
+
+static DWORD WINAPI HashDownloadThread(LPVOID pvUrl)
+{
+  char * szUrl = static_cast<char *>(pvUrl);
+  WaitForSingleObject(s_hmutexHashDownload, INFINITE);
+
+  if (IHTTPSession * pHTTPSession = CreateHTTPSession(NULL))
+  {
+    debugf("Downloading drm hash file...\n");
+    const char * szFileList[] = { szUrl, "drm_hashes.new",  NULL };
+    pHTTPSession->InitiateDownload(szFileList, "."); // . means current path
+
+    const DWORD c_dwMostToWait = 60000;
+    const DWORD dwStart = GetTickCount();
+    bool fDone = false;
+    while (!fDone && GetTickCount() - dwStart <= c_dwMostToWait)
+    {
+      fDone = !pHTTPSession->ContinueDownload();
+      if (!fDone)
+        Sleep(100);
+    }
+    const bool fComplete = fDone && !pHTTPSession->GetLastErrorMessage();
+    delete pHTTPSession; // closes the file
+
+    // a logon can be reading the last one at this moment
+    bool fReplaced = false;
+    for (int i = 0; fComplete && !fReplaced && i < 20; i++)
+    {
+      fReplaced = !!MoveFileExA("drm_hashes.new", "drm_hashes.txt", MOVEFILE_REPLACE_EXISTING);
+      if (!fReplaced)
+        Sleep(100);
+    }
+    debugf(fReplaced ? "The drm hash file is new\n" : "There is no new drm hash file, so the last one stays\n");
+  }
+
+  delete [] szUrl;
+  InterlockedDecrement(&s_cHashDownloads); // before the next one starts, so that a message after that isn't left out
+  ReleaseMutex(s_hmutexHashDownload);
+  return 0;
+}
+
+static void StartHashDownload(const char * szUrl)
+{
+  if (!s_hmutexHashDownload)
+    s_hmutexHashDownload = CreateMutex(NULL, FALSE, NULL);
+
+  if (InterlockedIncrement(&s_cHashDownloads) > 2 || !s_hmutexHashDownload)
+  {
+    InterlockedDecrement(&s_cHashDownloads); // the one that waits gets the newest file anyway
+    return;
+  }
+
+  char * szCopy = new char[strlen(szUrl) + 1];
+  strcpy(szCopy, szUrl);
+  DWORD dwThreadID;
+  HANDLE hThread = CreateThread(NULL, 0, HashDownloadThread, szCopy, 0, &dwThreadID);
+  if (hThread)
+    CloseHandle(hThread); // it ends by itself
+  else
+  {
+    delete [] szCopy;
+    InterlockedDecrement(&s_cHashDownloads);
+  }
+}
+
 HRESULT FedSrvLobbySite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnFrom, FEDMESSAGE * pfm)
 {
   HRESULT hr = S_OK;
@@ -27,75 +96,31 @@ HRESULT FedSrvLobbySite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 #if !defined(SRV_CHILD)
         CASTPFM(pfmCreateMissionReq, L, CREATE_MISSION_REQ, pfm);
         MissionParams mp;
-		lstrcpy(mp.strGameName,    ZString(FM_VAR_REF(pfmCreateMissionReq, GameName)));// + "'s game");
-		lstrcpy(mp.szIGCStaticFile,ZString(FM_VAR_REF(pfmCreateMissionReq, IGCStaticFile)));
+		static_assert(sizeof(mp.strGameName) == c_cbNewGameName, "the lobby has to check for the same size");
+		const char * szGameName = pfmCreateMissionReq->cbGameName
+			? FM_VAR_TEXT(pfmCreateMissionReq, GameName, sizeof(mp.strGameName)) : "";
+		const char * szIGCStaticFile = FM_VAR_TEXT(pfmCreateMissionReq, IGCStaticFile, sizeof(mp.szIGCStaticFile));
+		if (!szGameName || !szIGCStaticFile)
+		{
+			debugf("Lobby sent a game without a usable name or core, ignoring message\n");
+			break;
+		}
+		lstrcpy(mp.strGameName, szGameName);
+		lstrcpy(mp.szIGCStaticFile, szIGCStaticFile);
         mp.bScoresCount = true; // BT - 9/17 - Scores always count. 
 		mp.iMaxImbalance = 0x7ffe;// added
+		// A test server can ask for large maps, where each team starts with two garrisons. The owner can still choose in Game setup.
+		char szMapSize[8] = "";
+		if (GetEnvironmentVariable("HELIUMRUN_LARGE_MAPS", szMapSize, sizeof(szMapSize)) == 1 && szMapSize[0] == '1')
+			mp.iMapSize = 1;
         assert(!mp.Invalid());
 #endif
 
 		//Imago - give birth right here, feed it and off it goes...
 
 #if defined(SRV_PARENT)
-		//start missions as thier own process
-		STARTUPINFO si;
-		PROCESS_INFORMATION pi;
-		ZeroMemory( &si, sizeof(si) );	
-		si.cb = sizeof(si);				
-		ZeroMemory( &pi, sizeof(pi) );	
-		char szCmd[255]; char szName[32]; char szFile[32];
-		ZString strName = mp.strGameName;
-		ZString strFile = mp.szIGCStaticFile;
-		si.lpTitle = mp.strGameName;
-		Strcpy(szName,(PCC)strName);
-		Strcpy(szFile,(PCC)strFile);
-		sprintf(szCmd,"AllSrv.exe \"%s\" %s %x",szName,szFile,pfmCreateMissionReq->dwCookie);
-		
-		// Create a NULL dacl to give "everyone" access
-		SECURITY_DESCRIPTOR sd;
-		SECURITY_ATTRIBUTES sa = {sizeof(sa), &sd, false};
-		InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION);
-		SetSecurityDescriptorDacl(&sd, true, NULL, FALSE);
-
-		if( !CreateProcess(
-			NULL,                   // No module name (use command line). 
-			szCmd,					
-			NULL,                   
-			NULL,                   
-			FALSE,                  // Set handle inheritance to FALSE. 
-			CREATE_NEW_PROCESS_GROUP|CREATE_NEW_CONSOLE, // we're destined to do amazing things
-			NULL,                   // Use parent's environment block. 
-			NULL,                   // Use parent's starting directory. 
-			&si,                    // Pointer to STARTUPINFO structure.
-			&pi )                   // Pointer to PROCESS_INFORMATION structure.
-		) 
-		{
-			debugf( "CreateProcess failed (%d).\n", GetLastError() );
-		}
-
-		// check to make sure the child is ready before restart
- 		char strFilename[10] = "\0";
-		sprintf(strFilename,"%d.pid",pi.dwProcessId);
-        HANDLE hFile = (HANDLE)CreateFile(strFilename, 0, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
-		DWORD dwError = GetLastError();
-		int i = 0;
-		while(hFile == INVALID_HANDLE_VALUE || dwError == ERROR_FILE_NOT_FOUND) {	
-			if (i >= 14) //30s
-				break;
-
-			Sleep(2500);
-			hFile = (HANDLE)CreateFile(strFilename, 0, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, NULL);
-			dwError = GetLastError();
-			i++;
-		}
-		_Module.AddPID(pi.dwProcessId);
-		CloseHandle(hFile);
-		CloseHandle(pi.hProcess);
-		CloseHandle(pi.hThread);
-		g.bRestarting = true;
-		PostQuitMessage(0);
-
-#endif 
+#error "A process for each game is gone: it put the game's name in a command line. Give the name to the new process in a safe way first."
+#endif
 	
 #if !defined(SRV_CHILD)
 #if !defined(SRV_PARENT)
@@ -115,6 +140,7 @@ HRESULT FedSrvLobbySite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 			FedSrvSite * psiteFedSrv = new FedSrvSite();
 			CFSMission * pfsMissionNew = new CFSMission(mp, "", psiteFedSrv, psiteFedSrv, NULL, NULL);
 			pfsMissionNew->SetCookie(pfmCreateMissionReq->dwCookie);
+			pfsMissionNew->AwaitCreator();
 		}
 		else
 		{
@@ -135,6 +161,7 @@ HRESULT FedSrvLobbySite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
       {
         pfsm->SetCookie(pfmNewMissionAck->dwCookie);
         // If we already have players (e.g. reconnect), tell the lobby who's in the game
+        pthis->SetDefaultRecipient(pthis->GetServerConnection(), FM_GUARANTEED); // for a list that needs more than one packet
         const ShipListIGC * plistShip = pfsm->GetIGCMission()->GetShips();
         for (ShipLinkIGC * plinkShip = plistShip->first(); plinkShip; plinkShip = plinkShip->next())
         {
@@ -143,8 +170,12 @@ HRESULT FedSrvLobbySite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
           if (pfsShip->IsPlayer() && !pShip->IsGhost())
           {
             CFSPlayer* pfsPlayer = pfsShip->GetPlayer();
+            char szAddress[64] = "";
+            g.fm.GetIPAddress(*pfsPlayer->GetConnection(), szAddress);
             BEGIN_PFM_CREATE(g.fmLobby, pfmPlayerJoined, S, PLAYER_JOINED)
               FM_VAR_PARM(pfsPlayer->GetName(), CB_ZTS)
+              FM_VAR_PARM(pfsPlayer->GetCDKey(), CB_ZTS)
+              FM_VAR_PARM(szAddress, CB_ZTS)
             END_PFM_CREATE
             pfmPlayerJoined->dwMissionCookie = pfsm->GetCookie();
           }
@@ -157,7 +188,9 @@ HRESULT FedSrvLobbySite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
     case FM_L_TOKEN:
     {
       CASTPFM(pfmToken, L, TOKEN, pfm);
-      Strcpy(g.m_szToken, FM_VAR_REF(pfmToken, Token));
+      const char * szToken = FM_VAR_TEXT(pfmToken, Token, sizeof(g.m_szToken));
+      if (szToken)
+        Strcpy(g.m_szToken, szToken);
     }
     break;
     
@@ -165,8 +198,10 @@ HRESULT FedSrvLobbySite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
     {
       CASTPFM(pfmRemovePlayer, L, REMOVE_PLAYER, pfm);
       CFSMission * pfsMission = CFSMission::GetMission(pfmRemovePlayer->dwMissionCookie);
-      const char* szCharacterName = FM_VAR_REF(pfmRemovePlayer, szCharacterName);
-      const char* szMessageParam = FM_VAR_REF(pfmRemovePlayer, szMessageParam);
+      const char* szCharacterName = FM_VAR_TEXT(pfmRemovePlayer, szCharacterName, c_cbName);
+      const char* szMessageParam = FM_VAR_TEXT(pfmRemovePlayer, szMessageParam, 1024); // NULL if there is none
+      if (!szCharacterName)
+        break;
       
 	  // BT - STEAM - enable a nice message to be displayed to the banned user.
 	  QuitSideReason quitSideReason;
@@ -208,31 +243,42 @@ HRESULT FedSrvLobbySite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 
       CASTPFM(pfmLogonNack, L, LOGON_SERVER_NACK, pfm);
       
-      szReason = FM_VAR_REF(pfmLogonNack, Reason);
+      szReason = const_cast<char *>(static_cast<const char *>(FM_VAR_TEXT(pfmLogonNack, Reason, 1024)));
 
       OnMessageBox(pthis, szReason ? szReason : "Error while try to log onto server.", "Allegiance Server Error", MB_SERVICE_NOTIFICATION);
       // TODO: consider firing out an event message
       PostQuitMessage(-1);
     }
+    break;
 
 	// BT - 12/21/2010 ACSS - The lobby server will relay the rank details back to the game server.
 	case FM_LS_PLAYER_RANK:
 	{
+		CASTPFM(pfmPlayerRank, LS, PLAYER_RANK, pfm);
+
+		CFMConnection * pcnxnPlayer = g.fm.GetConnectionFromId(pfmPlayerRank->dwConnectionID);
+		if (!pcnxnPlayer || !pcnxnPlayer->GetLogonPending())
+			break; // they have left, or this server didn't ask about them
+
 		CQLogonStats * pquery = new CQLogonStats(GotLogonDetails);
 		CQLogonStatsData * pqd = pquery->GetData();
 
-		CASTPFM(pfmPlayerRank, LS, PLAYER_RANK, pfm);
+		const char * szCDKey = FM_VAR_TEXT(pfmPlayerRank, szCDKey, sizeof(pqd->szCDKey));
+		const char * szCharacterName = FM_VAR_TEXT(pfmPlayerRank, szCharacterName, sizeof(pqd->szCharacterName));
+		const char * szPassword = FM_VAR_TEXT(pfmPlayerRank, szPassword, sizeof(pqd->szPassword));
+		const char * szReason = FM_VAR_TEXT(pfmPlayerRank, szReason, sizeof(pqd->szReason));
+		const bool fUsable = szCDKey && szCharacterName; // otherwise it's answered as a failed logon
 
-		lstrcpy(pqd->szCDKey, FM_VAR_REF(pfmPlayerRank, szCDKey));
-		lstrcpy(pqd->szCharacterName, FM_VAR_REF(pfmPlayerRank, szCharacterName));
-		lstrcpy(pqd->szPassword, FM_VAR_REF(pfmPlayerRank, szPassword));
-		lstrcpy(pqd->szReason, FM_VAR_REF(pfmPlayerRank, szReason));
+		lstrcpy(pqd->szCDKey, szCDKey ? szCDKey : "");
+		lstrcpy(pqd->szCharacterName, szCharacterName ? szCharacterName : "");
+		lstrcpy(pqd->szPassword, szPassword ? szPassword : "");
+		lstrcpy(pqd->szReason, szReason ? szReason : "");
 
 		pqd->characterID = pfmPlayerRank->characterID;
 		pqd->fCanCheat = pfmPlayerRank->fCanCheat;
 		pqd->fRetry = pfmPlayerRank->fRetry;
 		pqd->dwCookie = pfmPlayerRank->dwCookie;
-		pqd->fValid = pfmPlayerRank->fValid;
+		pqd->fValid = pfmPlayerRank->fValid && fUsable;
 		pqd->dwConnectionID = pfmPlayerRank->dwConnectionID;
 
 		pqd->rank = pfmPlayerRank->rank;
@@ -251,39 +297,13 @@ HRESULT FedSrvLobbySite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 	{
 		CASTPFM(pfmUpdateDrmHashes, L, UPDATE_DRM_HASHES, pfm);
 
-		char drmDownloadUrl[MAX_PATH];
-		Strcpy(drmDownloadUrl, FM_VAR_REF(pfmUpdateDrmHashes, DrmDownloadUrl));
+		const char * drmDownloadUrl = FM_VAR_TEXT(pfmUpdateDrmHashes, DrmDownloadUrl, MAX_PATH);
+		if (!drmDownloadUrl)
+			break;
 
 		debugf("received drm update request with url: %s\n", drmDownloadUrl);
 
-		IHTTPSession * pHTTPSession = CreateHTTPSession(NULL);
-
-		const char * szFileList[] = { drmDownloadUrl, "drm_hashes.txt",  NULL };
-		pHTTPSession->InitiateDownload(szFileList, "."); // . means current path
-
-		if (pHTTPSession)
-		{
-			debugf("Downloading drm hash file...");
-
-			// we block as we download the cfg file; should be okay since we are not connected to the zone.
-			while (pHTTPSession->ContinueDownload())
-			{
-				Sleep(100);
-			}
-
-			debugf("Done\n");
-
-			//
-			// At this point we are done downloading cfg file
-			//
-			bool bErrorOccurred = pHTTPSession->GetLastErrorMessage() ? true : false;
-			char szErrorMsg[512];
-			if (bErrorOccurred)
-				_snprintf(szErrorMsg, sizeof(szErrorMsg), "\nError Connecting to Zone.  You will not be able to host a public game. \r\n%s", pHTTPSession->GetLastErrorMessage());
-
-			delete pHTTPSession;
-		}
-
+		StartHashDownload(drmDownloadUrl);
 		break;
 	}
 
@@ -293,7 +313,7 @@ HRESULT FedSrvLobbySite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
     break;
   }
 
-  timerOnAppMessage.Stop("...for message type %s\n", g_rgszMsgNames[pfm->fmid]);
+  timerOnAppMessage.Stop("...for message type %s\n", GetMessageName(pfm->fmid));
   return hr;
 }
 
@@ -315,9 +335,8 @@ HRESULT FedSrvLobbySite::OnSessionLost(FedMessaging * pthis)
 #ifndef NO_MSG_CRC
 void FedSrvLobbySite::OnBadCRC(FedMessaging * pthis, CFMConnection & cnxn, BYTE * pMsg, DWORD cbMsg)
 {
-  assert(0); // we should never get a bad crc from one of our own servers.
-  // todo: something better for people running their own servers, but sufficient for our servers, 
-  // since they communicate on a back channel
+  // The rest of the packet is skipped. The lobby stays connected: a server doesn't look for it again while a game runs
+  debugf("The lobby sent a damaged message (%u bytes) - ignored.\n", cbMsg);
 }
 #endif
 

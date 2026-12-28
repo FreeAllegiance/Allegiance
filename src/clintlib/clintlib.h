@@ -4,12 +4,42 @@
 #include <Messages.h>
 #include <messageslc.h>
 #include <mission.h>
+#include <hangarrules.h>
+#include <sectorlook.h>
+#include <podcallrules.h>
+#include <map>
+#include <ripcordanswer.h>
+#include <joinrequests.h>
+#include <set>
+#include <string>
+#include <vector>
 #include <steam_api.h>
 
 class MissionInfo;
 class SideInfo;
 class PlayerInfo;
 class ChatInfo;
+
+// Where our team saw a ship last, before it slipped out of sight (sectorlook.cpp)
+struct ShipMark
+{
+    ShipID      shipID = NA;    // NA if it isn't in the match any more
+    SideID      sideID = NA;
+    HullID      hullID = NA;
+    SectorID    sectorID = NA;
+    Vector      position = Vector(0.0f, 0.0f, 0.0f);
+    Time        time;           // our clock
+};
+
+// A "look here" of somebody on our team
+struct LookHereMark
+{
+    ShipID      shipID = NA;
+    SectorID    sectorID = NA;
+    Vector      position = Vector(0.0f, 0.0f, 0.0f);
+    bool        bCommander = false;
+    Time        timeEnd;        // our clock
+};
 
 class IClientEventSink;
 class IClientEventSource;
@@ -100,6 +130,10 @@ public:
     virtual void OnDiscoveredStation(IstationIGC* pstation) = 0;
     virtual void OnDiscoveredAsteroid(IasteroidIGC* pasteroid) = 0;
     virtual void OnClusterChanged(IclusterIGC* pcluster) = 0;
+    virtual void OnLookChanged(IclusterIGC* pcluster) = 0;
+    virtual void OnMarksChanged(IclusterIGC* pcluster) = 0;
+    virtual void OnRadarChanged(IclusterIGC* pcluster) = 0;
+    virtual void OnLookHere(const LookHereMark& mark) = 0;
     virtual void OnGameoverStats() = 0;
     virtual void OnGameoverPlayers() = 0;
  
@@ -173,6 +207,10 @@ public:
     virtual void OnDiscoveredStation(IstationIGC* pstation) {};
     virtual void OnDiscoveredAsteroid(IasteroidIGC* pasteroid) {};
     virtual void OnClusterChanged(IclusterIGC* pcluster) {};
+    virtual void OnLookChanged(IclusterIGC* pcluster) {};   // the server showed us that sector, or the look is over (NULL)
+    virtual void OnMarksChanged(IclusterIGC* pcluster) {};  // a mark came there, or went for good
+    virtual void OnRadarChanged(IclusterIGC* pcluster) {};  // our team's radar there came or went
+    virtual void OnLookHere(const LookHereMark& mark) {};
     virtual void OnGameoverStats() {};
     virtual void OnGameoverPlayers() {};
 
@@ -270,6 +308,7 @@ typedef TList<BallotInfo> BallotList;
 class PlayerInfo : public IObject
 {
     FMD_S_PLAYERINFO            m_fmPlayerInfo;
+    Money                       m_moneyBonus = 0;   // only known for ourselves
 
     TRef<IshipIGC>              m_pship;
     ImissionIGC*                m_pmission;
@@ -373,6 +412,10 @@ public:
     Money       GetMoney() const                    { return m_fmPlayerInfo.money; }
     void        SetMoney(Money money)               { m_fmPlayerInfo.money = money; }
 
+    // Only known for ourselves. It buys our own ships and parts, and can't be donated or invested.
+    Money       GetBonusMoney() const               { return m_moneyBonus; }
+    void        SetBonusMoney(Money money)          { m_moneyBonus = money; }
+
     const ShipStatus& GetShipStatus(void) const             { return m_shipStatus; }
     void              SetShipStatus(const ShipStatus& ss)
     {
@@ -424,6 +467,7 @@ public:
     void              Reset(bool bFull)
     {
         SetMoney(0);
+        SetBonusMoney(0);
         GetShip()->Reset(bFull);
         ResetShipStatus();
     }
@@ -491,7 +535,36 @@ protected:
     SquadID squadIDs[c_cSidesMax];
     bool m_fGuaranteedSlotsAvailable;
     bool m_fAnySlotsAvailable;
+    bool m_fHasPassword = false;
     bool m_fCountdownStarted;
+    bool m_bAutoStarting = false;
+    Time m_timeAutoStart;
+    GameSetup m_setup;
+    bool m_bHasSetup = false;
+    int m_nSetupRevision = 0;
+    ShipID m_shipidOwner = NA;
+    ShipID m_rgshipidCommanders[c_cSidesMax];
+    bool m_rgfPickAutoAccept[c_cSidesMax];
+
+public:
+    // What a player in a waiting room picked for the match after it, see S_TEAM_PICK.
+    struct TeamPick
+    {
+        SideID sideID = NA;         // NA for any team
+        ShipID shipidFriend = NA;   // whose picks they follow
+        bool   bAccepted = true;    // by the commander of that team
+        unsigned char refused = 0;  // a bit for each team whose commander doesn't want them
+        bool   IsRefused(SideID side) const { return side >= 0 && (refused & (1 << side)) != 0; }
+    };
+
+protected:
+    std::map<ShipID, TeamPick> m_picks;
+    bool m_bReadyCheck = false;
+    Time m_timeReadyCheck;
+    std::set<ShipID> m_readyPlayers;
+    bool m_bMissedReady = false;
+    bool m_bMatchCounting = false;  // the ready check is done, and the match starts at m_timeMatch
+    Time m_timeMatch;
 
 public:
     MissionInfo(DWORD dwCookie);
@@ -520,6 +593,8 @@ public:
     
     // Mission Accessors
     SideID          NumSides()              { return m_pfmMissionDef->misparms.nTeams; }
+    bool            HasTeam(SideID sideID)  { return IsTeamNumber(sideID) && sideID < NumSides(); } // for a number from a message
+    bool            HasPassword() const     { return m_fHasPassword; } // as the lobby says, for the game list
     bool            InProgress()            { return !!m_pfmMissionDef->fInProgress; }
     bool            CountdownStarted()      { return m_fCountdownStarted; }
     LPCSTR          Name()                  { return m_pfmMissionDef->misparms.strGameName; }
@@ -559,6 +634,49 @@ public:
     const ZString&  GetDetailsFiles()       { return m_strGameDetailsFiles; }
 
 	// KGJV #62
+    bool            IsWaitingRoom()                 { return m_pfmMissionDef->misparms.bWaitingRoom; }
+    void            SetWaitingRoom(bool bValue)     { m_pfmMissionDef->misparms.bWaitingRoom = bValue; m_bAutoStarting = false; m_bHasSetup = false; ClearCommanders(); }
+    // What is chosen for the match after this waiting room, or null if this isn't one. GetMissionParams has the waiting room's own.
+    const GameSetup* GetSetup()                     { return IsWaitingRoom() && m_bHasSetup ? &m_setup : nullptr; }
+    void            SetSetup(const GameSetup& setup) { m_setup = setup; m_bHasSetup = true; m_nSetupRevision++; }
+    // Goes up each time a setup arrives, or who owns or commands changes.
+    int             GetSetupRevision()              { return m_nSetupRevision; }
+    // Makes this mission what the waiting room's own would be if its match hadn't started yet: the same players, and the settings,
+    // factions, team names and alliances chosen for the match. The game setup screens work on such a copy. Does nothing if the
+    // waiting room has no setup.
+    void            CopySetup(MissionInfo& missionWaiting);
+    // The player who owns a waiting-room game, on whatever team they are, or NA if the leader of MissionOwnerSideID owns this one.
+    bool            IsOwnedByPlayer()               { return m_shipidOwner != NA; }
+    ShipID          GetOwnerShipID()                { return m_shipidOwner; }
+    void            SetRoles(ShipID shipidOwner, const ShipID* rgshipidCommanders, const bool* rgfAutoAccept);
+    void            ClearRoles()                    { m_shipidOwner = NA; ClearCommanders(); }
+    void            ClearCommanders();              // and what players picked
+    // In a waiting room: who volunteered to command a team of the match after it, or NA.
+    ShipID          GetVolunteer(SideID sideID)     { return IsWaitingRoom() && sideID >= 0 && sideID < c_cSidesMax ? m_rgshipidCommanders[sideID] : NA; }
+    bool            HasVolunteered(ShipID shipID);
+    // In a waiting room: the team of that match this player commands so far, or NA. Without a volunteer for the first team, that
+    // is whoever leads it now, unless they picked another one. They choose its faction and name, and who may play on it.
+    SideID          GetCommandSide(ShipID shipID);
+    ShipID          GetPickCommander(SideID sideID); // the other way round
+    // Also only in a waiting room. Players who picked nothing have the default.
+    TeamPick        GetTeamPick(ShipID shipID);
+    void            SetTeamPick(ShipID shipID, const TeamPick& pick);
+    bool            IsPickAutoAccept(SideID sideID) { return sideID < 0 || sideID >= c_cSidesMax || m_rgfPickAutoAccept[sideID]; }
+    int             CountPickRequests(SideID sideID); // how many players wait for that team's commander
+    // The ready check of a waiting room, see S_READY_CHECK. shipidUs is for whether we missed one that was called off.
+    void            SetReadyCheck(float secondsLeft, ShipID shipidUs);
+    void            SetReadyForMatch(ShipID shipID, ShipID shipidUs);
+    bool            IsReadyCheckRunning()           { return IsWaitingRoom() && m_bReadyCheck; }
+    // Once it is done, that is until the match starts, and 1 if that is late
+    int             GetReadyCheckSeconds()          { return !IsReadyCheckRunning() ? 0 : m_bMatchCounting ? std::max(1, GetMatchCount()) : std::max(0, int(m_timeReadyCheck - Time::Now())) + 1; }
+    // The last seconds before the match, which everyone in the waiting room sees large, see S_SET_START_TIME: 3, 2, 1, or 0 if nobody counts.
+    void            SetMatchTime(Time timeMatch)    { m_bMatchCounting = m_bReadyCheck; m_timeMatch = timeMatch; }
+    int             GetMatchCount();
+    bool            IsReadyForMatch(ShipID shipID)  { return IsReadyCheckRunning() && m_readyPlayers.count(shipID) != 0; }
+    bool            HasMissedReadyCheck()           { return IsWaitingRoom() && !m_bReadyCheck && m_bMissedReady; }
+    void            SetAutoStart(float secondsLeft) { m_bAutoStarting = secondsLeft >= 0.0f; m_timeAutoStart = Time::Now() + secondsLeft; }
+    // Whole seconds until a waiting room starts the match by itself, at least 1, or 0 if it isn't counting down.
+    int             GetAutoStartSeconds()           { return IsWaitingRoom() && m_bAutoStarting ? std::max(0, int(m_timeAutoStart - Time::Now())) + 1 : 0; }
 	void			SetAllowEmptyTeams(bool bValue)	{ m_pfmMissionDef->misparms.bAllowEmptyTeams = bValue;}
 	
 	// IMAGO ALLY 7/5/09
@@ -583,24 +701,24 @@ public:
 	char			SideAllies(SideID sideID)       { return (sideID == SIDE_TEAMLOBBY) ? NA : m_pfmMissionDef->rgfAllies[sideID]; } // #ALLY
 
     // Team Operations
-	void			SetSideAllies(SideID sideID, char allies) { assert(sideID != SIDE_TEAMLOBBY); m_pfmMissionDef->rgfAllies[sideID] = allies; } // #ALLY
+	void			SetSideAllies(SideID sideID, char allies) { if (!IsTeamNumber(sideID)) return; m_pfmMissionDef->rgfAllies[sideID] = GetUsableAlliance(allies); } // #ALLY
     void            SetSideActive(SideID sideID, bool fActive) 
-                    { assert(sideID != SIDE_TEAMLOBBY); m_pfmMissionDef->rgfActive[sideID] = fActive; }
+                    { if (!IsTeamNumber(sideID)) return; m_pfmMissionDef->rgfActive[sideID] = fActive; }
     void            SetSideAutoAccept(SideID sideID, bool fAutoAccept) 
-                    { assert(sideID != SIDE_TEAMLOBBY); m_pfmMissionDef->rgfAutoAccept[sideID] = fAutoAccept; }
+                    { if (!IsTeamNumber(sideID)) return; m_pfmMissionDef->rgfAutoAccept[sideID] = fAutoAccept; }
     void            SetSideReady(SideID sideID, bool fReady) 
-                    { assert(sideID != SIDE_TEAMLOBBY); m_pfmMissionDef->rgfReady[sideID] = fReady; }
+                    { if (!IsTeamNumber(sideID)) return; m_pfmMissionDef->rgfReady[sideID] = fReady; }
     void            SetSideForceReady(SideID sideID, bool fForceReady) 
-                    { assert(sideID != SIDE_TEAMLOBBY); m_pfmMissionDef->rgfForceReady[sideID] = fForceReady; }
+                    { if (!IsTeamNumber(sideID)) return; m_pfmMissionDef->rgfForceReady[sideID] = fForceReady; }
     void            SetSideLeader(PlayerInfo* pPlayerInfo);
     /*void            SetSideCivID(SideID sideID, CivID civID) 
                     { assert(sideID != SIDE_TEAMLOBBY); m_pfmMissionDef->rgCivID[sideID] = civID; 
                         GetSideInfo(sideID)->GetMembers().GetSink()(); m_mapSideInfo.GetSink()(); }*/
     void            SetSideName(SideID sideID, const char* szName)
-                    { assert(sideID != SIDE_TEAMLOBBY); strcpy(m_pfmMissionDef->rgszName[sideID], szName); 
+                    { if (!IsTeamNumber(sideID)) return; Strncpy(m_pfmMissionDef->rgszName[sideID], szName, c_cbSideName - 1);
                         m_mapSideInfo.GetSink()(); }
     void            SetSideSquadID(SideID sideID, SquadID squadID)
-                    { assert(sideID != SIDE_TEAMLOBBY); squadIDs[sideID] = squadID; m_mapSideInfo.GetSink()(); }
+                    { if (!IsTeamNumber(sideID)) return; squadIDs[sideID] = squadID; m_mapSideInfo.GetSink()(); }
 
     SideInfo*       GetSideInfo(SideID sideID);
     List*           GetSideList();
@@ -669,6 +787,15 @@ struct LANServerInfo : public IObject
     short nMaxPlayers;
 };
 
+// Set only by the game's -localtest option (src/WinTrek/localtest.cpp), which logs these steps. Null otherwise.
+extern void (*g_pfnLocalTestStep)(const char* szStep);
+
+// What OnLogonGameServerFailed gives for problems that the client notices or the lobby reports. Any other text it gives
+// comes from a game server. The newer home screen recognises these, to say more plainly what went wrong.
+extern const char* const c_szNoServerToCreateGame;  // FM_L_CREATE_MISSION_NACK
+extern const char* const c_szNoRoomOnServer;        // FM_L_JOIN_GAME_NACK: the server is full, or the game is gone
+extern const char* const c_szCantConnectToServer;   // no connection to the game server
+
 /////////////////////////////////////////////////////////////////////////////
 // BaseClient
 class BaseClient : 
@@ -685,13 +812,45 @@ public:
     };
     typedef int LockdownCriteria;
 
+    // The cash we brought home when we last docked, until we launch again. The amounts add up to the total.
+    struct BroughtHome {
+        Money   total = 0;
+        ShipID  sidBanked = NA;     // who has it now
+        int     rgcFrom[c_cCashSources] = {};
+        Money   rgAmountFrom[c_cCashSources] = {};
+    };
+
 private:
     PlayerInfo*             m_pPlayerInfo;
     IshipIGC*               m_ship;
+    BroughtHome             m_broughtHome;
     IclusterIGC*            m_viewCluster;
+
+    bool                    m_bLogsShipMessages = false;
+    void                    LogShipMessage(FEDMESSAGE* pfm);
+
+    IclusterIGC*            m_lookCluster = NULL;
+    IclusterIGC*            m_lookWanted = NULL;    // what we asked for last
+    unsigned char           m_lookRequest = 0;
+    DWORD                   m_lookNumber = 0;       // of the last S_LOOK_SHIPS that counted
+    std::set<ShipID>        m_lookShips;            // and the ships in it
+    std::map<int, ShipMark> m_shipMarks;
+    std::map<StationID, int> m_launchDoors;     // which door we leave each base by (SetLaunchDoor)
+    std::map<SectorID, std::pair<bool, bool>> m_teamRadar;  // whether our team has radar in a sector, and whether it was there
+    std::vector<LookHereMark> m_lookHereMarks;
+    HeardPodCalls           m_podCalls;             // of others who call for help from their pods
+    Time                    m_timePodCalls;         // the times in it count from here
+    // A bit longer than the server's, so that what we let through isn't too soon for it
+    AskLimit                m_limitAskProbe = AskLimit(c_cAskProbeMost, c_msAskProbeLimit + 500);
+    AskLimit                m_limitLookHere = AskLimit(c_cLookHereMost, c_msLookHereLimit + 500);
     bool                    m_bInGame;
     bool                    m_bWaitingForGameRestart;
+    bool                    m_bRestartLeftWaitingRoom;
     ZString                 m_strLockDownReason;
+    bool                    m_bRipcordCalledOff = false;    // we asked for the end of our ripcord
+    bool                    m_bRipcordEndUntold = false;    // the player hasn't been told yet how it ended. The server tells us twice
+    bool                    m_bRipcordStartUntold = false;  // the same for its start
+    SectorID                m_sidRipcordAsked = NA;         // the last sector asked for
     bool                    m_bLaunchAfterDisembark;
     ShipID                  m_sidBoardAfterDisembark;
     StationID               m_sidTeleportAfterDisembark;
@@ -785,6 +944,14 @@ public: //todo: make protected
     // client state information
     MissionInfo*        m_pMissionInfo;
     DWORD               m_dwCookieToJoin;
+    JoinRequests        m_joinRequests;
+
+    // for BeginConnectToServer: what the logon needs once the connection is there
+    ConnectInfo         m_ciConnecting;
+    DWORD               m_dwCookieConnecting = 0;
+    ZString             m_strPasswordConnecting;
+    void                LogOnToServer(ConnectInfo & ci, DWORD dwCookie, const char* szPassword);
+
     char                m_strPasswordToJoin[c_cbGamePassword];
     Mount               m_selectedWeapon;
     int                 m_oldStateM;
@@ -794,6 +961,7 @@ public: //todo: make protected
     //TRef<IsideIGC>      m_side;
     //ShipID              m_shipID;
     //StationID           m_stationID;
+    bool                m_bLobbyBusy; // see SetLobbyBusy
     bool                bInitTrekJoyStick; // moved from trekClient to here
 
     // cached time for all messages from a single FedMessaging::ReceiveMessages call
@@ -824,6 +992,8 @@ public: //todo: make protected
     // An array (0-9) of Loadout Lists, each containing one or more Hull Types
     static const int                MAX_CUSTOM_LOADOUTS = 10;
     CachedLoadoutList *             m_customLoadouts;
+    // The ship we have is one the game put together, and not exactly what we used last
+    bool                            m_bShipPickedByGame = false;
 
     IAutoDownload *                 m_pAutoDownload;
 
@@ -846,8 +1016,10 @@ public:
     virtual void FlushGameState();
     virtual void CreateMissionReq();
 	virtual void ServerListReq(); // KGJV #114
-	virtual void CreateMissionReq(const char *szServer, const char *szAddr, const char *szIGCStaticFile, const char *szGameName); // KGJV #114
+	virtual void CreateMissionReq(const char *szServer, const char *szAddr, const char *szIGCStaticFile, const char *szGameName, const char *szPassword = ""); // KGJV #114
     virtual void JoinMission(MissionInfo * pMission, const char* szMissionPassword);
+    // The game we asked to join, or the one the lobby is creating for us. NA until the lobby has answered a request to create one.
+    DWORD GetCookieToJoin() const { return m_dwCookieToJoin; }
 
     // AutoDownload functions
     virtual IAutoUpdateSink * OnBeginAutoUpdate(IAutoUpdateSink * pSink, bool bConnectToLobby) { return NULL; }  
@@ -871,6 +1043,16 @@ public:
     // messaging
     virtual HRESULT     ConnectToLobby(ConnectInfo * pci); // pci is NULL if relogging in
     virtual HRESULT     ConnectToServer(ConnectInfo & ci, DWORD dwCookie, Time now, const char* szPassword, bool bStandalonePrivate);
+
+    // The same without a wait. ReceiveMessages takes it further each frame, and calls OnConnectedToServer when it is over: m_fm is connected
+    // then, or it isn't and nothing is left.
+    HRESULT             BeginConnectToServer(ConnectInfo & ci, DWORD dwCookie, Time now, const char* szPassword, bool bStandalonePrivate);
+    virtual void        OnConnectedToServer() { }
+
+    // The player doesn't want the game any more that they are creating or joining, however far that has come. Takes well under a second, and
+    // another game can be joined right after.
+    void                CancelJoin();
+
     virtual HRESULT     ConnectToClub(ConnectInfo * pci);
     virtual void        FindStandaloneServersByName(const char* szName, TList<TRef<LANServerInfo> >& listResults);
     bool                LoggedOn()                  
@@ -922,10 +1104,17 @@ public:
     {
       m_fmClub.SendMessages(m_fmClub.GetServerConnection(), FM_GUARANTEED, FM_FLUSH);
     }
+    // While another thread runs ConnectToLobby, the main thread must not read from the lobby connection.
+    void                SetLobbyBusy(bool bBusy)
+    {
+      m_bLobbyBusy = bBusy;
+    }
     virtual HRESULT     ReceiveMessages(void);
     virtual HRESULT     OnSessionLost(const char *szReason, FedMessaging * pthis);
     virtual void        OnSessionFound(FedMessaging * pthis, FMSessionDesc * pSessionDesc);
     virtual HRESULT     HandleMsg(FEDMESSAGE* pfm, Time lastUpdate, Time now);
+    // Debug.ShipMessages: every message about ships goes in the log, see shipmessages.cpp
+    void                SetLogsShipMessages(bool bLogs) { m_bLogsShipMessages = bLogs; }
     bool                GetIsZoneClub()
     {
       return m_fZoneClub;
@@ -972,6 +1161,7 @@ public:
 
     inline bool         IsInGame(void) const    { return m_bInGame; };
     inline bool         IsWaitingForGameRestart(void) const { return m_bWaitingForGameRestart; };
+    inline bool         HasLeftWaitingRoom(void) const { return m_bRestartLeftWaitingRoom; }   // the last restart of this game, so the real match is next
     const ZString&      GetBriefingText(void) const { return m_strBriefingText; }
     inline bool         GenerateCivBriefing(void) const { return m_bGenerateCivBriefing; }
     inline IsideIGC*    GetSide(void) const     { return m_ship->GetSide(); }
@@ -988,6 +1178,8 @@ public:
 
     void                SetMoney(Money m);
     inline Money        GetMoney() const        { return m_pPlayerInfo ? m_pPlayerInfo->GetMoney() : 0; }
+    inline Money        GetBonusMoney() const   { return m_pPlayerInfo ? m_pPlayerInfo->GetBonusMoney() : 0; }
+    inline Money        GetShipMoney() const    { return GetMoney() + GetBonusMoney(); }    // what we can spend on our own ship
 
     inline ShipID       GetShipID() const       { return m_ship->GetObjectID(); }
 
@@ -1086,10 +1278,49 @@ public:
         }
     }
 
+    //Move another ship in or out of the sector this client is looking at, which is how the
+    //client caches ships it can no longer see. CshipIGC::SetCluster ends any ripcord as part
+    //of a cluster change, which is right for a ship that really moved but wrong here: nothing
+    //happened to the ship, only to our view of it. Dropping the rip made the command view
+    //draw a ripcording miner flying to its aleph as soon as the viewed sector changed.
+    //
+    //Only our own side's rips are kept. Those are the ones the server tells us the end of
+    //wherever we are (RIPCORD_ABORTED goes to the side group), so nothing is left stale.
+    void SetShipClusterKeepRipcord(IshipIGC* pship, IclusterIGC* pcluster)
+    {
+        ImodelIGC*  pmodelRipcord = (pship->GetSide() == GetSide()) ? pship->GetRipcordModel() : NULL;
+        int         stateRip      = pship->GetStateM() & droneRipMaskIGC;
+
+        pship->SetCluster(pcluster);
+
+        if (pmodelRipcord && (pship->GetRipcordModel() == NULL))
+        {
+            pship->SetRipcordModel(pmodelRipcord);
+            pship->SetStateBits(droneRipMaskIGC, stateRip);
+        }
+    }
+
     void RequestRipcord(IshipIGC*   pship, IclusterIGC*  pcluster)
+    {
+        RequestRipcord(pship, pcluster, NULL);
+    }
+
+    //pmodelGoal is what the pilot is heading for - their selection, or the order they are
+    //flying. Only this end knows it in every case: a waypoint is a buoy the client minted
+    //and the server was never handed, so the order change naming it landed there as NULL.
+    //Sending the point itself is what lets the rip aim at it.
+    void RequestRipcord(IshipIGC*   pship, IclusterIGC*  pcluster, ImodelIGC*  pmodelGoal)
     {
         if (pship == m_ship)
         {
+            const Vector*   ppositionGoal = GetRipcordGoalPosition(pship, pcluster, pmodelGoal);
+
+            m_bRipcordCalledOff = (pcluster == NULL);
+            m_bRipcordEndUntold = true;
+            m_bRipcordStartUntold = (pcluster != NULL);
+            if (pcluster)
+                m_sidRipcordAsked = pcluster->GetObjectID();
+
             if (m_fm.IsConnected())
             {
                 SetMessageType(BaseClient::c_mtGuaranteed);
@@ -1097,13 +1328,58 @@ public:
                     END_PFM_CREATE;
 
                 pfmRequest->sidRipcord = pcluster ? pcluster->GetObjectID() : NA;
+                pfmRequest->bHasGoal = (ppositionGoal != NULL);
+                pfmRequest->positionGoal = ppositionGoal ? *ppositionGoal : Vector::GetZero();
             }
             else
-                RipcordLocal(pship, pcluster);
+                RipcordLocal(pship, pcluster, ppositionGoal);
         }
     }
 
-    void RipcordLocal(IshipIGC*   pship, IclusterIGC*  pcluster)
+    //Why a ripcord isn't even asked for, in words, or NULL when it is. The server refuses the same things, without a word.
+    const char*     GetRipcordRefusalNow() const
+    {
+        RipcordFacts facts;
+        facts.bAboard   = m_ship->GetParentShip() != NULL;
+        facts.bGhost    = m_ship->IsGhost();
+        facts.bDocked   = m_ship->GetCluster() == NULL;
+        facts.bArtifact = m_ship->GetFlag() == SIDE_TEAMLOBBY;
+        facts.bFlag     = !facts.bArtifact && m_ship->GetFlag() != NA;
+
+        IhullTypeIGC*   pht = m_ship->GetBaseHullType();
+        facts.bShipCant = pht && pht->HasCapability(c_habmNoRipcord);
+        facts.bLifepod  = pht && pht->HasCapability(c_habmLifepod);
+        return GetRipcordRefusal(facts);
+    }
+
+    void            TellRipcordDenied();
+    void            TellRipcordEnd(ImodelIGC* pmodelTarget, bool bLeftSector = false);
+    bool            LeavesRipcordBehind(IclusterIGC* pclusterNew) const;
+    void            TellRipcordToUnknown();
+
+    //The point a rip into pcluster should aim at, or NULL when the pilot asked for the sector
+    //as a whole and the server should pick for them. A sector marker sits at the centre, which
+    //is nowhere anybody wants to arrive, so it counts as asking for the sector rather than for
+    //a point in it.
+    const Vector*   GetRipcordGoalPosition(IshipIGC*     pship,
+                                           IclusterIGC*  pcluster,
+                                           ImodelIGC*    pmodelGoal)
+    {
+        if ((pmodelGoal == NULL) || (pcluster == NULL))
+            return NULL;
+
+        if (GetCluster(pship, pmodelGoal) != pcluster)
+            return NULL;
+
+        if ((pmodelGoal->GetObjectType() == OT_buoy) &&
+            (((IbuoyIGC*)pmodelGoal)->GetBuoyType() == c_buoyCluster))
+            return NULL;
+
+        return &(pmodelGoal->GetPosition());
+    }
+
+    void RipcordLocal(IshipIGC*   pship, IclusterIGC*  pcluster,
+                      const Vector*  ppositionGoal = NULL)
     {
         if (pcluster == nullptr)
             debugf("RipcordLocal destination cluster id: NULL\n");
@@ -1123,7 +1399,10 @@ public:
                 pship->SetStateBits(droneRipMaskIGC, 0);
 
                 if (player)
+                {
                     PlayNotificationSound(salRipcordAbortedSound, pship);
+                    TellRipcordEnd(pmodelRipcordOld);
+                }
 
                 // clear the ripcord effect
                 pship->GetThingSite()->SetTimeUntilRipcord(-1.0f);
@@ -1132,7 +1411,7 @@ public:
         else if (pmodelRipcordOld == NULL ||
                 pmodelRipcordOld->GetCluster() != pcluster)
         {
-            ImodelIGC*      pmodelRipcordDest = pship->FindRipcordModel(pcluster);
+            ImodelIGC*      pmodelRipcordDest = pship->FindRipcordModel(pcluster, ppositionGoal);
             if (pmodelRipcordDest != NULL)
             {
 
@@ -1173,6 +1452,7 @@ public:
             else if (player)
             {
                 PlayNotificationSound(salNoRipcordSound, m_ship); //RIPCORD_DENIED
+                TellRipcordDenied();
                 pship->SetRipcordModel(NULL);
             }
         }
@@ -1180,6 +1460,80 @@ public:
 
     IclusterIGC* GetViewCluster() const         { return m_viewCluster; }
     
+    // Looking at any sector, docked or in flight: sectorlook.cpp. That sector is alive beside our own one, with the ships in it that our
+    // team sees. In flight, GetCluster and GetViewCluster don't change. In a base, it becomes the view cluster as well.
+    void         LookAtSector(IclusterIGC* pcluster);   // NULL ends it
+    IclusterIGC* GetLookCluster() const         { return m_lookCluster; }   // NULL until the server has answered
+    IclusterIGC* GetLookWanted() const          { return m_lookCluster == m_lookWanted ? NULL : m_lookWanted; }
+    bool         HasRadar(IclusterIGC* pcluster) const;     // our team has a ship, probe or base there
+    bool         WasVisited(IclusterIGC* pcluster) const;   // or had one
+
+    // Marks of the ships that slipped out of our team's sight there, the ones to show now
+    void         GetShownMarks(IclusterIGC* pcluster, Time now, std::vector<ShipMark>& marks) const;
+    static float GetMarkAge(const ShipMark& mark, Time now);    // seconds
+
+    // What our team hears from us. They return false if it's too soon after the last time
+    bool         AskForProbe(IclusterIGC* pcluster);
+    bool         LookHere(IclusterIGC* pcluster, const Vector& position);
+    void         GetLookHereMarks(IclusterIGC* pcluster, Time now, std::vector<LookHereMark>& marks) const;
+
+    // Whether we look at that sector without being in it
+    bool         IsOnlyLookedAt(IclusterIGC* pcluster) const
+    {
+        return pcluster && pcluster == m_lookCluster && !(m_ship && m_ship->GetCluster() == pcluster);
+    }
+
+    // Whether we look at that sector or are about to. Then its ships stay when we leave it: by warp, to a base or because we were shot down.
+    // The next S_LOOK_SHIPS takes away those that our team doesn't see.
+    bool         IsSectorToLookAt(IclusterIGC* pcluster) const
+    {
+        return pcluster && (pcluster == m_lookCluster || pcluster == m_lookWanted);
+    }
+
+    // For ShipStays, when the view of a sector ends, or a look at one
+    ShipStaysFacts GetShipStaysFacts(IshipIGC* pship) const
+    {
+        IclusterIGC* pcluster = pship->GetCluster();
+        ShipStaysFacts facts;
+        facts.bOurs        = m_ship && (pship == m_ship || pship == m_ship->GetSourceShip());
+        facts.bWhereWeFly  = pcluster && m_ship && pcluster == m_ship->GetCluster();
+        facts.bWhereWeLook = IsSectorToLookAt(pcluster);
+        return facts;
+    }
+
+    // Whether the server showed us this ship there. Then our team sees it
+    bool         IsShownByLook(IshipIGC* pship, IclusterIGC* pcluster) const
+    {
+        return IsOnlyLookedAt(pcluster) && m_lookShips.find(pship->GetObjectID()) != m_lookShips.end();
+    }
+
+    // What the server sends about it
+    // Calls for help from pods (podcalls.cpp). CallPodHelp returns false if it can't be sent. The server decides who hears it.
+    bool         CallPodHelp();
+    bool         GetPodCall(unsigned int& serial, ShipID& shipID, float& secondsLeft); // the oldest one that still counts
+    void         EndPodCall(unsigned int serial)    { m_podCalls.End(serial); }
+    void         PutPodCallLast(unsigned int serial) { m_podCalls.PutLast(serial); }
+    void         ForgetPodCalls(ShipID shipID);     // their pod is gone or a new one, or we left the sector ourselves
+    void         OnPodHelpMsg(FEDMESSAGE* pfm, Time now);
+
+    void         OnLookSectorMsg(FEDMESSAGE* pfm);
+    void         OnLookShipsMsg(FEDMESSAGE* pfm);
+    void         OnShipMarkMsg(FEDMESSAGE* pfm);
+    void         OnTeamRadarMsg(FEDMESSAGE* pfm);
+    void         OnLookHereMsg(FEDMESSAGE* pfm, Time now);
+
+    // The sector in memory beside our own. Its ships leave it with the look
+    virtual void SetLookCluster(IclusterIGC* pcluster);
+    virtual void OnLookShown() {}       // its ships are there for the first time
+
+    // In a base, the sector that we look at is the view cluster. While the place where we were shot down still shows, that waits until the
+    // game calls this again.
+    void         ShowLookInBase();
+    virtual bool ShowsOurLoss() const { return false; }
+    void         EndLook();
+    void         TakeShipsAway(IclusterIGC* pcluster);
+    void         ForgetSectorLooks();   // our match or our team is over
+
     virtual void SetViewCluster(IclusterIGC* pcluster, const Vector*  pposition = NULL);
     virtual void RequestViewCluster(IclusterIGC* pcluster, ImodelIGC* pmodelTarget = NULL) { SetViewCluster(pcluster); }
 
@@ -1187,6 +1541,9 @@ public:
     //virtual void            ResetClusterScanners(IsideIGC*  pside);
 
     virtual void            BuyLoadout(IshipIGC* pshipLoadout, bool bLaunch);
+    int                     GetLaunchDoor(IstationIGC* pstation);   // the one we chose at this base, for this match, or c_nextDoor
+    void                    SetLaunchDoor(IstationIGC* pstation, int door);
+    float                   GetSecondsToLaunch();                   // how long the count in the hangar still runs, 0 when Launch is open
     virtual IshipIGC*       CreateEmptyShip(ShipID sid = -2);
     virtual IshipIGC*       CopyCurrentShip(void);
 
@@ -1426,6 +1783,36 @@ public:
     {
         assert(num >= 0 && num < MAX_CUSTOM_LOADOUTS);
         return SaveLoadout(pship, m_customLoadouts[num]);
+    }
+
+    // The player buys or launches this ship on a loadout screen, so it is the one to start in from now on, also after the game
+    // was closed. bChosen is false if they changed nothing there. Then a ship that the game picked doesn't count.
+    void    RememberShip(IshipIGC* pship, bool bChosen)
+    {
+        if (pship->GetBaseHullType() == NULL || (!bChosen && m_bShipPickedByGame))
+            return;
+
+        m_bShipPickedByGame = false;
+        SaveCustomLoadout(pship, 0);
+        if (m_fm.IsConnected() && !SaveCustomLoadoutFile()) // training has no game to name the file after
+            debugf("The last used ship couldn't be saved\n");
+    }
+
+    // Whether the ship is this loadout, with every part of it and nothing else
+    static bool IsSameLoadout(IshipIGC* pship, CachedLoadoutLink* pcll)
+    {
+        if (pcll == NULL || pcll->data().pht != pship->GetBaseHullType() || pcll->data().cpl.n() != pship->GetParts()->n())
+            return false;
+
+        for (PartLinkIGC* ppl = pship->GetParts()->first(); (ppl != NULL); ppl = ppl->next())
+        {
+            CachedPartLink* pcpl = pcll->data().cpl.first();
+            while (pcpl && (pcpl->data().ppt != ppl->data()->GetPartType() || pcpl->data().mount != ppl->data()->GetMountID()))
+                pcpl = pcpl->next();
+            if (pcpl == NULL)
+                return false;
+        }
+        return true;
     }
 
     CachedLoadoutLink*  SaveLoadout(IshipIGC* pship)
@@ -1813,7 +2200,8 @@ public:
         if (pcl == NULL)
             pcl = loadoutList.first() ? &(loadoutList.first()->data()) : NULL; //AaronMoore 1/10
 
-        if (pcl && pcl->pht && pstation->CanBuy(pcl->pht) && (pcl->pht->GetPrice() <= budget))
+        IhullTypeIGC*   phtUsed = pcl ? (IhullTypeIGC*)(pcl->pht) : NULL;
+        if (CanStartInShip(phtUsed != NULL, phtUsed && pstation->CanBuy(phtUsed), phtUsed ? phtUsed->GetPrice() : 0, budget))
         {
             IhullTypeIGC*   pht = (IhullTypeIGC*)(pstation->GetSuccessor(pcl->pht));
 
@@ -1849,25 +2237,23 @@ public:
         }
         else
         {
-            //No saved hull or one we can't buy ... get a reasonable default
-            HullTypeLinkIGC*   phtl = m_pCoreIGC->GetHullTypes()->first();
-            while (true)
+            //No saved hull or one we can't buy ... get a reasonable default. If there is none either, pship stays as it is, and a new
+            //one has no hull then.
+            HullTypeLinkIGC*   phtl = FindFirstShip(m_pCoreIGC->GetHullTypes()->first(), [&](IhullTypeIGC* pht)
             {
-                assert (phtl != NULL);
-                IhullTypeIGC*   pht = phtl->data();
-                if ((pht->GetGroupID() >= 0) && pstation->CanBuy(pht) && (pht->GetPrice() <= budget))
-                {
-                    pht = (IhullTypeIGC*)(pstation->GetSuccessor(pht));
+                return (pht->GetGroupID() >= 0) && pstation->CanBuy(pht) && (pht->GetPrice() <= budget);
+            });
+            if (phtl)
+            {
+                IhullTypeIGC*   pht = (IhullTypeIGC*)(pstation->GetSuccessor(phtl->data()));
 
-                    budget -= pht->GetPrice();
-                    assert (budget >= 0);
+                budget -= pht->GetPrice();
+                assert (budget >= 0);
 
-                    BuyDefaultLoadout(pship, pstation, pht, &budget);
-                    break;
-                }
-
-                phtl = phtl->next();
+                BuyDefaultLoadout(pship, pstation, pht, &budget);
             }
+            else
+                debugf("No ship at %s fits a budget of %d\n", pstation->GetName(), (int)budget);
         }
 
         return budget;
@@ -1878,6 +2264,18 @@ public:
         IshipIGC*   pship = CreateEmptyShip(-3);
         assert (pship);
         RestoreLoadout(m_ship, pship, pstation, m_ship->GetValue() + GetMoney());
+        if (pship->GetBaseHullType() == NULL)
+        {
+            //Nothing to buy here, so we keep what we have
+            pship->Terminate();
+            pship->Release();
+            return;
+        }
+
+        //After losing a ship, the game may have picked another one than we had
+        IhullTypeIGC*   phtOld = m_ship->GetBaseHullType();
+        if ((phtOld == NULL || phtOld->HasCapability(c_habmLifepod)) && !IsSameLoadout(pship, m_loadouts.first()))
+            m_bShipPickedByGame = true;
 
         //NYI disable loadout till we get an ack
         BuyLoadout(pship, false);
@@ -1890,8 +2288,16 @@ public:
         IshipIGC*   pship = CreateEmptyShip(-3);
         assert (pship);
         ReplaceLoadout(pship, pstation, (CachedLoadout*)NULL, GetMoney(), m_customLoadouts[0]); //AaronMoore 1/10 //Imago #146
+        m_bShipPickedByGame = !IsSameLoadout(pship, m_customLoadouts[0].first());
 
-        BuyLoadout(pship, bLaunch);
+        if (pship->GetBaseHullType())
+            BuyLoadout(pship, bLaunch);
+        else
+        {
+            //Nothing to buy here. We are in a pod, as the server has it, until we pick a ship or go to another base
+            m_ship->SetBaseHullType(m_ship->GetSide()->GetCivilization()->GetLifepod());
+            PostText(false, "There's no ship for you at %s right now.", pstation->GetName());
+        }
 
         pship->Terminate();
         pship->Release();
@@ -1935,6 +2341,10 @@ public:
         }
         else
         {
+            // what is still here can be from a game with another core, whose ships and parts this one doesn't have
+            for (int i = 0; i < MAX_CUSTOM_LOADOUTS; i++)
+                m_customLoadouts[i].purge();
+
             result = false;
         }
 
@@ -2098,6 +2508,8 @@ public:
 
                     }
                 }
+                else // the core no longer has this ship, so skip its parts
+                    readCount += numParts * (int)(sizeof(partID) + sizeof(partMount));
     
             }
 
@@ -2368,6 +2780,34 @@ public:
         ppart->Terminate();
     }
 
+    // Asks the server to throw out the piece of cash in a slot. The answer is a CASH_HOLD.
+    void            DropCash(int slot)
+    {
+        assert (m_ship->GetCash(slot) > 0);
+        if (m_fm.IsConnected())
+        {
+            SetMessageType(BaseClient::c_mtGuaranteed);
+            BEGIN_PFM_CREATE(m_fm, pdata, C, DROP_CASH)
+            END_PFM_CREATE
+
+            pdata->slot = (char)slot;
+            pdata->amount = m_ship->GetCash(slot);
+        }
+    }
+
+    // Tells the server whether the cash we bring home goes to our commander.
+    void            SendLootSetting(bool bContribute)
+    {
+        if (m_fm.IsConnected())
+        {
+            SetMessageType(BaseClient::c_mtGuaranteed);
+            BEGIN_PFM_CREATE(m_fm, pdata, C, LOOT_SETTING)
+            END_PFM_CREATE
+
+            pdata->bContribute = bContribute;
+        }
+    }
+
     virtual void    SwapPart(IpartIGC*  ppart, Mount mountNew)
     {
         assert (ppart);
@@ -2409,6 +2849,9 @@ public:
     virtual void ForwardLeaderBoardMessage(FEDMESSAGE* pLeaderBoardMessage) {} // forward message to leader board screen
 
     virtual void OnReload(IpartIGC* ppart, bool bConsumed) {};
+    virtual void OnCashChanged(CashEvent event, Money amount) {};   // the cash aboard our ship
+
+    const BroughtHome& GetBroughtHome() const { return m_broughtHome; }
     virtual void OnQuitSide();
     virtual void OnJoinSide();
     virtual void OnEnterGame();
@@ -2417,6 +2860,7 @@ public:
     virtual void AddPlayerToSide(PlayerInfo* pPlayerInfo, SideID sideID);
     virtual void RemovePlayerFromMission(PlayerInfo* pPlayerInfo, QuitSideReason reason, const char* szMessageParam = NULL);
     virtual void RemovePlayerFromSide(PlayerInfo* pPlayerInfo, QuitSideReason reason, const char* szMessageParam = NULL);
+    void UpdateOwner(); // marks the owner of a waiting-room game, see MissionInfo::IsOwnedByPlayer
 
     void         SetZoneClubID(int nMemberID) { m_nMemberID = nMemberID; }
     int          GetZoneClubID() { return m_nMemberID; }

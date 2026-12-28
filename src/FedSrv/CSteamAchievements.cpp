@@ -20,6 +20,14 @@ CSteamAchievements::CSteamAchievements(CSteamID &steamID) :
 
 void CSteamAchievements::InitiateStatsRequest()
 {
+	// A player without a Steam ID, as on a private test server, has no stats. Steam would only answer "invalid
+	// parameter", so record that answer without asking.
+	if (m_steamID.ConvertToUint64() == 0)
+	{
+		m_gotRequestStatsResponse = true;
+		return;
+	}
+
 	// Do not block here. We are going to assume that because the login process takes some time, this call result
 	// should be triggered long before anyone actually tries to hit it. Because this object will be hooked onto
 	// the player object, it will be available anywhere we want to hit stats. 
@@ -495,6 +503,8 @@ static DWORD WINAPI UpdateLeaderboardThread(LPVOID pThreadParameter)
 
 void CSteamAchievements::UpdateLeaderboard(PlayerScoreObject*  ppso)
 {
+	if (g.szLeaderboardUpdateUrl[0] == '\0')
+		return; // this server has no leaderboard
 
 
 	char steamID[100];

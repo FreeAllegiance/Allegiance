@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Microsoft's WARP (its software graphics card) and DXC (its shader compiler), from the NuGet packages pinned in packages.config
+     beside this file. Render12.vcxproj compiles shaders with DXC. A program that uses the library gets WARP in a WARP folder below
+     its own, where Microsoft says to put it. Neither is shipped with the game. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <WarpPackage>$(MSBuildThisFileDirectory)packages\Microsoft.Direct3D.WARP.1.0.23\build\native\bin\</WarpPackage>
+    <WarpDll Condition="'$(Platform)' == 'Win32'">$(WarpPackage)win32\d3d10warp.dll</WarpDll>
+    <WarpDll Condition="'$(Platform)' == 'x64'">$(WarpPackage)x64\d3d10warp.dll</WarpDll>
+    <DxcExe>$(MSBuildThisFileDirectory)packages\Microsoft.Direct3D.DXC.1.10.2611.19\build\native\bin\x64\dxc.exe</DxcExe>
+  </PropertyGroup>
+  <Target Name="CheckRender12Packages" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(WarpDll)') Or !Exists('$(DxcExe)')" Text="The WARP or DXC package is missing. Build with /restore /p:RestorePackagesConfig=true, or restore NuGet packages in Visual Studio." />
+  </Target>
+  <Target Name="CopyWarp" AfterTargets="Link" Condition="'$(ConfigurationType)' == 'Application'">
+    <Copy SourceFiles="$(WarpDll)" DestinationFolder="$(OutDir)WARP" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

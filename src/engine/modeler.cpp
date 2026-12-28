@@ -1,11 +1,12 @@
 #include "model.h"
 
 #include <base.h>
+#include <loadtimer.h>
 #include <quaternion.h>
 #include <tmap.h>
 
 #include "controls.h"
-#include "D3DDevice9.h"
+#include "GameScreen.h"
 #include "enginep.h"
 #include "geometry.h"
 #include "frameimage.h"
@@ -13,7 +14,9 @@
 #include "imagetransform.h"
 #include "keyframe.h"
 #include "material.h"
+#include "MeshLimits.h"
 #include "paneimage.h"
+#include "PictureLoader.h"
 #include "value.h"
 #include "valuetransform.h"
 
@@ -637,23 +640,21 @@ public:
         ZString  str    = GetString((IObject*)stack.Pop());
         bool     b      = GetBoolean((IObject*)stack.Pop());
 
+        LoadTimer timer(&g_loadTimes.secondsPictures);
+        ++g_loadTimes.cPictures;
         TRef<ZFile> zf = m_pmodeler->GetFile(str,"",true);
 		ZFile * pFile = (ZFile*) zf;
 		
-		D3DXIMAGE_INFO fileInfo;
-		if( D3DXGetImageInfoFromFileInMemory(	pFile->GetPointer(),
-												pFile->GetLength(),
-												&fileInfo ) == D3D_OK )
+		PictureInfo fileInfo;
+		if( SUCCEEDED( ReadPictureInfo( pFile->GetPointer(), pFile->GetLength(), fileInfo ) ) )
 		{
-            ZAssert( fileInfo.ResourceType == D3DRTYPE_TEXTURE );
-			
 			// We can resize non-UI textures.
-			WinPoint targetSize( fileInfo.Width, fileInfo.Height );
+			WinPoint targetSize( fileInfo.width, fileInfo.height );
 			bool bColourKey = m_pmodeler->GetColorKeyHint();
 
 			if( m_pmodeler->GetUIImageUsageHint() == false )
 			{
-				DWORD dwMaxTextureSize = CD3DDevice9::Get()->GetMaxTextureSize();
+				DWORD dwMaxTextureSize = GetGameScreen().largestTexture;
                 ZAssert( dwMaxTextureSize >= 256 );
 				while(	( targetSize.x > (LONG)dwMaxTextureSize ) ||
 						( targetSize.y > (LONG)dwMaxTextureSize ) )
@@ -664,8 +665,7 @@ public:
 			}
 			// For D3D9, we only allow black colour keys.
 			TRef<Surface> psurface =
-				m_pengine->CreateSurfaceD3DX(
-					&fileInfo,
+				m_pengine->CreateSurfaceFromFile(
 					&targetSize,
 					zf,
 					bColourKey,
@@ -725,11 +725,14 @@ public:
 
 		bool bColorKey = m_pmodeler->GetColorKeyHint() || pbsi->m_bColorKey;
 
+		LoadTimer timer(&g_loadTimes.secondsPictures);
+		++g_loadTimes.cPictures;
+
         TRef<Surface> psurface = m_pengine->CreateSurface(	pbsi->m_size,
 															ppf,
 															pbsi->m_pitch,
 															pdata,
-															nullptr,
+															psite->GetMemoryObject(),
 															bColorKey,
 															Color( 0, 0, 0 ),
 															psite->GetCurrentFile(),
@@ -2552,6 +2555,7 @@ public:
         TRef<ZFile> pfile = GetFile(pathStr, "x", bError);
 
         if (pfile) {
+            MeshModelScope scope(pathStr, true);
             return ::ImportXFile(this, pfile, pnumberFrame, bAnimation);
         }
 
@@ -2599,11 +2603,17 @@ public:
 			return pns;
 
 
-		TRef<ZFile> pfile = GetFile(str, "mdl", bError);
+		TRef<ZFile> pfile;
+		{
+			LoadTimer timer(&g_loadTimes.secondsFiles);
+			++g_loadTimes.cFiles;
+			pfile = GetFile(str, "mdl", bError);
+		}
 
 
 		if (pfile != NULL)
 		{
+			MeshModelScope scope(str, true);
 			bool bOriginalValue = SetSystemMemoryHint(bSystemMem);
 			if (*(DWORD*)pfile->GetPointer(false, false) == MDLMagic) {
 				if (g_bMDLLog) {

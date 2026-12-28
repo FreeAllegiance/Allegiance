@@ -5,6 +5,7 @@
 #include <base.h>
 #include <tmap.h>
 
+#include "MeshLimits.h"
 #include "surface.h"
 
 //////////////////////////////////////////////////////////////////////////////
@@ -174,6 +175,7 @@ ZString GetString(const VertexL& v)
 
 class MeshGeo : public Geo {
 public:
+    // NULL if the two together have more corners than an index can name
     virtual TRef<MeshGeo> Combine(MeshGeo* pmesh) = 0;
 };
 
@@ -186,6 +188,8 @@ class TMeshGeo : public MeshGeo {
 	CVBIBManager::SVBIBHandle m_hIB;
 	DWORD m_dwFVF;
 	D3DFORMAT m_d3dIndexFormat;
+	ZString m_strModel = MeshModelScope::GetModelName();	// for messages
+	bool m_bStored;		// false: refused, so it isn't drawn (the log says why)
 
 public:
 	// D3DVertex
@@ -194,13 +198,13 @@ public:
         m_vertices(vcount, pvertices, pobjectMemory != NULL),
         m_indices(icount, pindices, pobjectMemory != NULL)
     {
-		CVBIBManager::Get()->AddVerticesToBuffer(
+		m_bStored = CVBIBManager::Get()->AddVerticesToBuffer(
 					&m_hVB,
 					(BYTE*) pvertices,
 					vcount,
 					sizeof( D3DVertex ),
 					dwFVF );
-		CVBIBManager::Get()->AddIndicesToBuffer(
+		m_bStored = m_bStored && CVBIBManager::Get()->AddIndicesToBuffer(
 					&m_hIB,
 					(BYTE*) pindices,
 					icount,
@@ -213,13 +217,13 @@ public:
         m_vertices(vertices),
         m_indices(indices)
     {
-		CVBIBManager::Get()->AddVerticesToBuffer(
+		m_bStored = CVBIBManager::Get()->AddVerticesToBuffer(
 					&m_hVB,
 					(BYTE*) &m_vertices.GetFront(),
 					m_vertices.GetCount(),
 					sizeof( D3DVertex ),
 					dwFVF );
-		CVBIBManager::Get()->AddIndicesToBuffer(
+		m_bStored = m_bStored && CVBIBManager::Get()->AddIndicesToBuffer(
 					&m_hIB,
 					(BYTE*) &m_indices.GetFront(),
 					m_indices.GetCount(),
@@ -234,13 +238,13 @@ public:
         m_vertices(vcount, pvertices, pobjectMemory != NULL),
         m_indices(icount, pindices, pobjectMemory != NULL)
     {
-		CVBIBManager::Get()->AddLegacyVerticesToBuffer(
+		m_bStored = CVBIBManager::Get()->AddLegacyVerticesToBuffer(
 					&m_hVB,
 					(BYTE*) pvertices,
 					vcount,
 					sizeof( Vertex ),
 					dwFVF );
-		CVBIBManager::Get()->AddIndicesToBuffer(
+		m_bStored = m_bStored && CVBIBManager::Get()->AddIndicesToBuffer(
 					&m_hIB,
 					(BYTE*) pindices,
 					icount,
@@ -253,13 +257,13 @@ public:
         m_vertices(vertices),
         m_indices(indices)
     {
-		CVBIBManager::Get()->AddLegacyVerticesToBuffer(
+		m_bStored = CVBIBManager::Get()->AddLegacyVerticesToBuffer(
 					&m_hVB,
 					(BYTE*) &m_vertices.GetFront(),
 					m_vertices.GetCount(),
 					sizeof( Vertex ),
 					dwFVF );
-		CVBIBManager::Get()->AddIndicesToBuffer(
+		m_bStored = m_bStored && CVBIBManager::Get()->AddIndicesToBuffer(
 					&m_hIB,
 					(BYTE*) &m_indices.GetFront(),
 					m_indices.GetCount(),
@@ -274,13 +278,13 @@ public:
         m_vertices(vcount, pvertices, pobjectMemory != NULL),
         m_indices(icount, pindices, pobjectMemory != NULL)
     {
-		CVBIBManager::Get()->AddLegacyLitVerticesToBuffer(	
+		m_bStored = CVBIBManager::Get()->AddLegacyLitVerticesToBuffer(	
 					&m_hVB,
 					(BYTE*) pvertices,
 					vcount,
 					sizeof( VertexL ),
 					dwFVF );
-		CVBIBManager::Get()->AddIndicesToBuffer(
+		m_bStored = m_bStored && CVBIBManager::Get()->AddIndicesToBuffer(
 					&m_hIB,
 					(BYTE*) pindices,
 					icount,
@@ -293,13 +297,13 @@ public:
         m_vertices(vertices),
         m_indices(indices)
     {
-		CVBIBManager::Get()->AddLegacyLitVerticesToBuffer(
+		m_bStored = CVBIBManager::Get()->AddLegacyLitVerticesToBuffer(
 					&m_hVB,
 					(BYTE*) &m_vertices.GetFront(),
 					m_vertices.GetCount(),
 					sizeof( VertexL ),
 					dwFVF );
-		CVBIBManager::Get()->AddIndicesToBuffer(	
+		m_bStored = m_bStored && CVBIBManager::Get()->AddIndicesToBuffer(	
 					&m_hIB,
 					(BYTE*) &m_indices.GetFront(),
 					m_indices.GetCount(),
@@ -311,7 +315,8 @@ public:
     void Render(Context* pcontext)
     {
 //        pcontext->DrawTriangles(m_vertices, m_indices);
-		pcontext->DrawTriangles( &m_hVB, &m_hIB ); //NEW RENDER PATH
+		if (m_bStored && m_hVB.dwNumElements != 0)
+			pcontext->DrawTriangles( &m_hVB, &m_hIB ); //NEW RENDER PATH
     }
 
     void CallGroupGeoCallback(const Matrix& mat, GroupGeoCallback* pcallback)
@@ -328,47 +333,22 @@ public:
     {
         TMeshGeo* pmesh; CastTo(pmesh, pmeshArg);
 
-        TVector<VertexType> vertices(pmesh->m_vertices);
-        TVector<MeshIndex>       indices(pmesh->m_indices);
-
-        int countSource = m_vertices.GetCount();
-        int indexSource;
-        TVector<MeshIndex> indexMap(countSource, countSource);
-
         //
-        // Combine any common vertices
+        // Combine any common vertices, and map the indices to the new vertex list
         //
 
-        for(indexSource = 0; indexSource < countSource; indexSource++) {
-            int count = vertices.GetCount();
-            int index = 0;
-            while (true) {
-                if (m_vertices[indexSource] == vertices[index]) {
-                    indexMap.Set(indexSource, index);
-                    break;
-                }
-                index++;
-                if (index == count) {
-                    indexMap.Set(indexSource, count);
-                    vertices.PushEnd(m_vertices[indexSource]);
-                    break;
-                }
-            }
-        }
+        TVector<VertexType> vertices;
+        TVector<MeshIndex>  indices;
 
-        //
-        // Map the indices to the new vertex list
-        //
-
-        countSource = m_indices.GetCount();
-        for(indexSource = 0; indexSource < countSource; indexSource++) {
-            indices.PushEnd(indexMap[m_indices[indexSource]]);
+        if (!MergeMeshes(pmesh->m_vertices, pmesh->m_indices, m_vertices, m_indices, vertices, indices)) {
+            return NULL;
         }
 
         //
         // Create the new Geo
         //
 
+        MeshModelScope scope(m_strModel.IsEmpty() ? pmesh->m_strModel : m_strModel, false);
         return new TMeshGeo(vertices, indices, pmesh->m_dwFVF );
     }
 
@@ -397,6 +377,7 @@ public:
             );
         }
 
+        MeshModelScope scope(m_strModel, false);
         return new TMeshGeo(vertices, m_indices, m_dwFVF);
     }
 
@@ -491,6 +472,7 @@ TRef<Geo> Geo::CreateMesh(
     IObject* pobjectMemory
 )
 {
+    MeshModelScope::CountMesh(vcount, icount);
     return new TMeshGeo<Vertex>(pvertices, vcount, pindices, icount, D3DFVF_VERTEX, pobjectMemory);
 }
 
@@ -502,21 +484,25 @@ TRef<Geo> Geo::CreateMesh(
     IObject* pobjectMemory
 )
 {
+    MeshModelScope::CountMesh(vcount, icount);
     return new TMeshGeo<D3DVertex>(pvertices, vcount, pindices, icount, D3DFVF_VERTEX, pobjectMemory);
 }
 
 TRef<Geo> Geo::CreateMesh(const TVector<Vertex>& vertices, const TVector<MeshIndex>& indices)
 {
+    MeshModelScope::CountMesh(vertices.GetCount(), indices.GetCount());
     return new TMeshGeo<Vertex>(vertices, indices, D3DFVF_VERTEX);
 }
 
 TRef<Geo> Geo::CreateMesh(const TVector<VertexL>& vertices, const TVector<MeshIndex>& indices)
 {
+    MeshModelScope::CountMesh(vertices.GetCount(), indices.GetCount());
     return new TMeshGeo<VertexL>(vertices, indices, D3DFVF_LVERTEX);
 }
 
 TRef<Geo> Geo::CreateMesh(const TVector<D3DVertex>& vertices, const TVector<MeshIndex>& indices)
 {
+    MeshModelScope::CountMesh(vertices.GetCount(), indices.GetCount());
     return new TMeshGeo<D3DVertex>(vertices, indices, D3DFVF_VERTEX);
 }
 
@@ -1356,27 +1342,36 @@ public:
         // Combine meshes
         //
 
-        TRef<MeshGeo> pmeshGeo;
+        std::vector<TRef<MeshGeo> > meshes;
 
         pgeo = Geo::Cast(plist->GetFirst());
         while (pgeo) {
             TRef<MeshGeo> pmeshGeoChild = pgeo->GetMeshGeo();
 
             if (pmeshGeoChild != NULL) {
-                if (pmeshGeo != NULL) {
-                    bAnyFold = true;
-                    pmeshGeo = pmeshGeo->Combine(pmeshGeoChild);
-                } else {
-                    pmeshGeo = pmeshGeoChild;
-                }
+                meshes.push_back(pmeshGeoChild);
                 pgeo = Geo::Cast(plist->RemoveCurrent());
             } else {
                 pgeo = Geo::Cast(plist->GetNext());
             }
         }
 
-        if (pmeshGeo) {
-            plist->PushFront(pmeshGeo);
+        //
+        // Usually this leaves one mesh. Meshes too big to combine stay apart, in their order.
+        //
+
+        const std::vector<TRef<MeshGeo> > merged =
+            MergeMeshList(
+                meshes,
+                [](const TRef<MeshGeo>& pmesh, const TRef<MeshGeo>& pmeshNext) { return pmesh->Combine(pmeshNext); }
+            );
+
+        if (merged.size() != meshes.size()) {
+            bAnyFold = true;
+        }
+
+        for (size_t index = merged.size(); index > 0; index--) {
+            plist->PushFront(merged[index - 1]);
         }
 
         //

@@ -55,6 +55,10 @@ public:
 
 #define CmdViewMaxIconScreenSize  7.0f
 
+#include <memory>
+
+#include "sectorsight.h"
+
 class CommandGeo : public Geo
 {
 private:
@@ -63,17 +67,36 @@ private:
     TRef<IclusterIGC> m_pcluster;
     float             m_zGrid;
     float             m_radius;
+    int               m_cSegments;
+    std::shared_ptr<void>       m_pgridModern;      // made when it first shows
+    SectorLight                 m_light;            // where our radar is
+    TRef<Camera>                m_pcamera;          // of the picture that this is in. NULL: the window's
+    std::vector<SceneMark>      m_sceneMarks;
 
     
     //TRef<Surface>  m_top; //GetModeler()->LoadImage("toparrowbmp", true)->GetSurface();
 
+    bool IsOutOfRadar(ImodelIGC* pmodel) const;
     void DrawShips(Context* pcontext);
+    void DrawSelectedPaths(Context* pcontext);
     void DrawTop(Context* pcontext);
+
+    // The Modern style: the same things, in the colors of the new screens and as wide as their lines
+    float GetLineScale() const;
+    float GetCameraDistance(const Vector& position) const;
+    void DrawModernGrid(Context* pcontext);
+    void DrawModernDropLines(Context* pcontext);
+    void DrawModernPath(Context* pcontext, const Vector& start, const Vector& end, const Color& color);
 
 public:
     CommandGeo(float radius, float zGrid, int nSegments); //Surface* top
     void Render(Context* pcontext);
     void SetCluster(IclusterIGC* pcluster);
+    void SetCamera(Camera* pcamera) { m_pcamera = pcamera; }
+
+    // From a thing to the ground: bUp if the thing is above it
+    static Color GetDropLineColor(bool bUp);
+    static float GetDropLineWidth();
 
     //
     // Value members

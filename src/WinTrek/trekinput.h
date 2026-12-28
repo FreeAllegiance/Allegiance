@@ -15,8 +15,10 @@ public:
 class TrekInput : public IObject {
 public:
     virtual bool         LoadMap(const ZString& str)                                               = 0;
+    virtual void         SetLesson(bool bLesson)                                                   = 0; // every frame: whether a lesson goes on
 	virtual void		 ClearButtonStates()													   = 0; // yp - Your_Persona allow for clearButtonStates.(buttons get stuck patch) aug-03-2006
     virtual void         SetFocus(bool bFocus)                                                     = 0;
+    virtual void         SetHoldAlt(bool bHeld)                                                    = 0; // left Alt frees the pointer now, so the other keys work as without it
     virtual void         PlayFFEffect(ForceEffectID effectID, LONG lDirection = 0)                 = 0;
     virtual float        GetAxis(int index)                                                        = 0;
     virtual bool         IsAxisValid(int index)                                                    = 0;
@@ -33,6 +35,7 @@ public:
     virtual void                SetMouseTrekKey(TrekKey tk, Boolean* pboolDown)					   = 0;
 
     // Imago 8/14/09 mouse mappings for use outside virtual joystick
+    virtual TrekKey      OnRightClick()                                                            = 0;
     virtual TrekKey      OnWheelClick()                                                            = 0;
     virtual TrekKey      OnWheelDown()                                                             = 0;
     virtual TrekKey      OnWheelUp()                                                               = 0;

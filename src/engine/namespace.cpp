@@ -2,6 +2,9 @@
 
 #include <base.h>
 
+#include <string>
+#include <unordered_map>
+
 class NameSpaceInfo : public INameSpaceInfo {
 private:
     INameSpace* m_pns;
@@ -83,6 +86,9 @@ private:
     ZString             m_strName;
     INameSpaceList      m_listParents;
     SymbolList          m_listSymbols;
+    // The same symbols by name, the first one if a name is there twice. Reading a file looks up every name in it, and some
+    // files have thousands.
+    std::unordered_map<std::string, IObject*> m_symbols;
     TypeList            m_listTypes;
 
     //////////////////////////////////////////////////////////////////////////////
@@ -127,6 +133,7 @@ public:
         ZAssert(FindMemberLocal(strName) == NULL);
 
         m_listSymbols.PushEnd(SymbolData(strName, pobject));
+        m_symbols.emplace(std::string(strName, strName.GetLength()), pobject);
 
         //
         // !!! this is a total hack, only do this on Debug builds since it
@@ -145,19 +152,9 @@ public:
 
     IObject* FindMemberLocal(const ZString& str)
     {
-        SymbolList::Iterator iter(m_listSymbols);
+        auto iter = m_symbols.find(std::string(str, str.GetLength()));
 
-        while (!iter.End()) {
-            const SymbolData& data = iter.Value();
-
-            if (data.m_strName == str) {
-                return data.m_pobject;
-            }
-
-            iter.Next();
-        }
-
-        return NULL;
+        return iter == m_symbols.end() ? NULL : iter->second;
     }
 
     IObject* FindMemberAndNameSpace(const ZString& str, INameSpace*& pns)

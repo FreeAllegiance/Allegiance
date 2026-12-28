@@ -31,7 +31,9 @@ BufferPositionTracker::BufferPositionTracker(ISoundPCMData* pdata, bool bLooping
     m_dwPosition(0), 
     m_bLooping(bLooping), 
     m_bEnding(false), 
-    m_bASR(false)
+    m_bASR(false),
+    m_dwLoopStart(0),
+    m_dwLoopLength(0)
 {
 };
 
@@ -43,6 +45,7 @@ BufferPositionTracker::BufferPositionTracker(ISoundPCMData* pdata,
     m_dwLength(pdata->GetSize()), 
     m_dwPositionMask(~(pdata->GetBytesPerSample() - 1)),
     m_dwPosition(0), 
+    m_bLooping(false),
     m_bASR(true), 
     m_bEnding(false), 
     m_dwLoopStart(dwLoopStart), 
@@ -58,8 +61,9 @@ void BufferPositionTracker::Stop(bool bForceNow)
 {
     if (!m_bASR || bForceNow)
     {
-        // stop it now.  
-        m_dwPosition = m_dwLoopLength;
+        // stop it now: the end of the sound is what IsStopped() looks for. Anywhere else, a loop that is stopped before its buffer
+        // plays starts afterwards, and nothing stops it again.
+        m_dwPosition = m_dwLength;
     }
 
     m_bEnding = true;

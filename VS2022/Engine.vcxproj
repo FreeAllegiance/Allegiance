@@ -59,14 +59,12 @@
     <IntDir Condition="'$(Configuration)|$(Platform)'=='FZDebug|Win32'">..\objs$(PlatformToolset)\$(Configuration)\$(ProjectName)\</IntDir>
     <OutDir Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'">..\objs$(PlatformToolset)\$(Configuration)\$(ProjectName)\</OutDir>
     <IntDir Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'">..\objs$(PlatformToolset)\$(Configuration)\$(ProjectName)\</IntDir>
-    <IncludePath Condition="'$(Configuration)|$(Platform)'=='FZDebug|Win32'">$(IncludePath);$(DXSDK_DIR)\Include;</IncludePath>
     <LibraryPath Condition="'$(Configuration)|$(Platform)'=='FZDebug|Win32'">$(VCInstallDir)lib;$(VCInstallDir)atlmfc\lib;$(WindowsSdkDir)lib;$(FrameworkSDKDir)\lib</LibraryPath>
-    <IncludePath Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'">$(IncludePath);$(DXSDK_DIR)\Include;</IncludePath>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='FZDebug|Win32'">
     <ClCompile>
       <Optimization>Disabled</Optimization>
-      <AdditionalIncludeDirectories>..\src\Lib\AllegianceSecurity;..\src\Lib\Steam;..\src\Inc;..\src\_Utility;..\src\ZLib;..\src\Guids;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\src\Lib\AllegianceSecurity;$(SteamKitDir);..\src\Inc;..\src\_Utility;..\src\ZLib;..\src\Guids;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>NOMINMAX;D3D_DEBUG_INFO;_AFXDLL;WIN32;_WINDOWS;STRICT;DIRECTINPUT_VERSION=0x0800;_DEBUG;DEBUG;__MODULE__#"Engine";EnablePerformanceCounters;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ExceptionHandling>Async</ExceptionHandling>
       <BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks>
@@ -86,12 +84,12 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'">
     <ClCompile>
-      <Optimization>Disabled</Optimization>
-      <FavorSizeOrSpeed>Neither</FavorSizeOrSpeed>
-      <AdditionalIncludeDirectories>..\src\Lib\AllegianceSecurity;..\src\Lib\Steam;..\src\Inc;..\src\_Utility;..\src\ZLib;..\src\Guids;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <Optimization>MaxSpeed</Optimization>
+      <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
+      <AdditionalIncludeDirectories>..\src\Lib\AllegianceSecurity;$(SteamKitDir);..\src\Inc;..\src\_Utility;..\src\ZLib;..\src\Guids;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>NOMINMAX;STEAMSECURE;_AFXDLL;WIN32;_WINDOWS;STRICT;DIRECTINPUT_VERSION=0x0800;DEBUG;SRVLOG;__MODULE__#"Engine";EnablePerformanceCounters;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ExceptionHandling>Async</ExceptionHandling>
-      <BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks>
+      <BasicRuntimeChecks>Default</BasicRuntimeChecks>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
@@ -104,21 +102,27 @@
       <WarningLevel>Level3</WarningLevel>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <EnableEnhancedInstructionSet>NotSet</EnableEnhancedInstructionSet>
-      <InlineFunctionExpansion>Disabled</InlineFunctionExpansion>
-      <IntrinsicFunctions>false</IntrinsicFunctions>
+      <InlineFunctionExpansion>AnySuitable</InlineFunctionExpansion>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
       <OmitFramePointers>false</OmitFramePointers>
       <WholeProgramOptimization>false</WholeProgramOptimization>
       <ErrorReporting>None</ErrorReporting>
       <LanguageStandard>stdcpp14</LanguageStandard>
+      <BufferSecurityCheck>true</BufferSecurityCheck>
+      <StringPooling>false</StringPooling>
     </ClCompile>
     <Lib>
       <LinkTimeCodeGeneration>false</LinkTimeCodeGeneration>
     </Lib>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="..\src\engine\BackendDX9.cpp" />
+    <ClCompile Include="..\src\engine\BackendDX9Screen.cpp" />
+    <ClCompile Include="..\src\engine\BackendFake.cpp" />
     <ClCompile Include="..\src\engine\bounds.cpp" />
     <ClCompile Include="..\src\engine\bspgeo.cpp" />
     <ClCompile Include="..\src\engine\button.cpp" />
+    <ClCompile Include="..\src\engine\CardTimer.cpp" />
     <ClCompile Include="..\src\engine\camera.cpp" />
     <ClCompile Include="..\src\engine\caption.cpp" />
     <ClCompile Include="..\src\engine\Configuration.cpp" />
@@ -127,31 +131,40 @@
     <ClCompile Include="..\src\engine\D3DDevice9.cpp" />
     <ClCompile Include="..\src\engine\dderror.cpp" />
     <ClCompile Include="..\src\engine\device3d.cpp" />
+    <ClCompile Include="..\src\engine\DrawBatch.cpp" />
+    <ClCompile Include="..\src\engine\DeviceLogReport.cpp" />
     <ClCompile Include="..\src\engine\DeviceModesDX9.cpp" />
     <ClCompile Include="..\src\engine\dinput.cpp" />
     <ClCompile Include="..\src\engine\engine.cpp" />
     <ClCompile Include="..\src\engine\engineapp.cpp" />
     <ClCompile Include="..\src\engine\enginewindow.cpp" />
+    <ClCompile Include="..\src\engine\GameScreen.cpp" />
     <ClCompile Include="..\src\engine\font.cpp" />
     <ClCompile Include="..\src\engine\frameimage.cpp" />
+    <ClCompile Include="..\src\engine\FrameTimes.cpp" />
     <ClCompile Include="..\src\engine\geometry.cpp" />
     <ClCompile Include="..\src\engine\HashTable.cpp" />
     <ClCompile Include="..\src\engine\image.cpp" />
     <ClCompile Include="..\src\engine\ImageTransfer.cpp" />
     <ClCompile Include="..\src\engine\imagetransform.cpp" />
     <ClCompile Include="..\src\engine\keyframe.cpp" />
+    <ClCompile Include="..\src\engine\FrameCapture.cpp" />
     <ClCompile Include="..\src\engine\LogFile.cpp" />
+    <ClCompile Include="..\src\engine\LoggingDevice9.cpp" />
     <ClCompile Include="..\src\engine\material.cpp" />
     <ClCompile Include="..\src\engine\mdl.cpp" />
     <ClCompile Include="..\src\engine\mdlbin.cpp" />
     <ClCompile Include="..\src\engine\menu.cpp" />
+    <ClCompile Include="..\src\engine\MeshLimits.cpp" />
     <ClCompile Include="..\src\engine\modeler.cpp" />
     <ClCompile Include="..\src\engine\namespace.cpp" />
     <ClCompile Include="..\src\engine\pane.cpp" />
     <ClCompile Include="..\src\engine\paneimage.cpp" />
+    <ClCompile Include="..\src\engine\PictureLoader.cpp" />
     <ClCompile Include="..\src\engine\pixelformat.cpp" />
     <ClCompile Include="..\src\engine\popup.cpp" />
     <ClCompile Include="..\src\engine\RasterD3D9.cpp" />
+    <ClCompile Include="..\src\engine\shrinkbatch.cpp" />
     <ClCompile Include="..\src\engine\surface.cpp" />
     <ClCompile Include="..\src\engine\toppane.cpp" />
     <ClCompile Include="..\src\engine\transform.cpp" />
@@ -166,9 +179,14 @@
     <ClCompile Include="..\src\engine\xfile.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="..\src\engine\BackendDX9.h" />
+    <ClInclude Include="..\src\engine\GameScreen.h" />
+    <ClInclude Include="..\src\engine\BackendFake.h" />
+    <ClInclude Include="..\src\engine\RenderBackend.h" />
     <ClInclude Include="..\src\engine\bounds.h" />
     <ClInclude Include="..\src\engine\bspgeo.h" />
     <ClInclude Include="..\src\engine\button.h" />
+    <ClInclude Include="..\src\engine\CardTimer.h" />
     <ClInclude Include="..\src\engine\camera.h" />
     <ClInclude Include="..\src\engine\caption.h" />
     <ClInclude Include="..\src\engine\Configuration.h" />
@@ -179,11 +197,13 @@
     <ClInclude Include="..\src\engine\DeviceModesDX9.h" />
     <ClInclude Include="..\src\engine\engine.h" />
     <ClInclude Include="..\src\engine\engineapp.h" />
+    <ClInclude Include="..\src\engine\DrawBatch.h" />
     <ClInclude Include="..\src\engine\enginep.h" />
     <ClInclude Include="..\src\engine\EngineSettings.h" />
     <ClInclude Include="..\src\engine\enginewindow.h" />
     <ClInclude Include="..\src\engine\font.h" />
     <ClInclude Include="..\src\engine\frameimage.h" />
+    <ClInclude Include="..\src\engine\FrameTimes.h" />
     <ClInclude Include="..\src\engine\geometry.h" />
     <ClInclude Include="..\src\engine\HashTable.h" />
     <ClInclude Include="..\src\engine\image.h" />
@@ -191,16 +211,24 @@
     <ClInclude Include="..\src\engine\imagetransform.h" />
     <ClInclude Include="..\src\engine\inputengine.h" />
     <ClInclude Include="..\src\engine\keyframe.h" />
+    <ClInclude Include="..\src\engine\DeviceLogReport.h" />
+    <ClInclude Include="..\src\engine\doubleclick.h" />
+    <ClInclude Include="..\src\engine\FrameCapture.h" />
     <ClInclude Include="..\src\engine\LogFile.h" />
+    <ClInclude Include="..\src\engine\LoggingDevice9.h" />
     <ClInclude Include="..\src\engine\material.h" />
     <ClInclude Include="..\src\engine\mdl.h" />
     <ClInclude Include="..\src\engine\menu.h" />
+    <ClInclude Include="..\src\engine\MeshLimits.h" />
     <ClInclude Include="..\src\engine\model.h" />
     <ClInclude Include="..\src\engine\namespace.h" />
     <ClInclude Include="..\src\engine\pane.h" />
     <ClInclude Include="..\src\engine\paneimage.h" />
+    <ClInclude Include="..\src\engine\PictureLoader.h" />
+    <ClInclude Include="..\src\engine\PictureTexture.h" />
     <ClInclude Include="..\src\engine\pixelformat.h" />
     <ClInclude Include="..\src\engine\popup.h" />
+    <ClInclude Include="..\src\engine\shrinkbatch.h" />
     <ClInclude Include="..\src\engine\surface.h" />
     <ClInclude Include="..\src\engine\toppane.h" />
     <ClInclude Include="..\src\engine\transform.h" />
@@ -214,6 +242,7 @@
     <ClInclude Include="..\src\engine\VRAMManager.h" />
     <ClInclude Include="..\src\engine\xfile.h" />
   </ItemGroup>
+  <Import Project="DirectXTex.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

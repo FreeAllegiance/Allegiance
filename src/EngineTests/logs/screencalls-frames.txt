@@ -1,0 +1,686 @@
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- frames
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+list 1 of settings:
+device1.SetRenderState(ZENABLE, 0x1) -> S_OK
+device1.SetRenderState(FILLMODE, 0x3) -> S_OK
+device1.SetRenderState(SHADEMODE, 0x2) -> S_OK
+device1.SetRenderState(ZWRITEENABLE, 0x1) -> S_OK
+device1.SetRenderState(ALPHATESTENABLE, 0x0) -> S_OK
+device1.SetRenderState(LASTPIXEL, 0x1) -> S_OK
+device1.SetRenderState(SRCBLEND, 0x2) -> S_OK
+device1.SetRenderState(DESTBLEND, 0x1) -> S_OK
+device1.SetRenderState(CULLMODE, 0x3) -> S_OK
+device1.SetRenderState(ZFUNC, 0x4) -> S_OK
+device1.SetRenderState(ALPHAREF, 0x0) -> S_OK
+device1.SetRenderState(ALPHAFUNC, 0x8) -> S_OK
+device1.SetRenderState(DITHERENABLE, 0x0) -> S_OK
+device1.SetRenderState(ALPHABLENDENABLE, 0x0) -> S_OK
+device1.SetRenderState(FOGENABLE, 0x0) -> S_OK
+device1.SetRenderState(SPECULARENABLE, 0x0) -> S_OK
+device1.SetRenderState(FOGCOLOR, 0x0) -> S_OK
+device1.SetRenderState(FOGTABLEMODE, 0x0) -> S_OK
+device1.SetRenderState(FOGSTART, 0x0) -> S_OK
+device1.SetRenderState(FOGEND, 0x3f800000) -> S_OK
+device1.SetRenderState(FOGDENSITY, 0x3f800000) -> S_OK
+device1.SetRenderState(RANGEFOGENABLE, 0x0) -> S_OK
+device1.SetRenderState(STENCILENABLE, 0x0) -> S_OK
+device1.SetRenderState(STENCILFAIL, 0x1) -> S_OK
+device1.SetRenderState(STENCILZFAIL, 0x1) -> S_OK
+device1.SetRenderState(STENCILPASS, 0x1) -> S_OK
+device1.SetRenderState(STENCILFUNC, 0x8) -> S_OK
+device1.SetRenderState(STENCILREF, 0x0) -> S_OK
+device1.SetRenderState(STENCILMASK, 0xffffffff) -> S_OK
+device1.SetRenderState(STENCILWRITEMASK, 0xffffffff) -> S_OK
+device1.SetRenderState(TEXTUREFACTOR, 0xffffffff) -> S_OK
+device1.SetRenderState(WRAP0, 0x0) -> S_OK
+device1.SetRenderState(WRAP1, 0x0) -> S_OK
+device1.SetRenderState(WRAP2, 0x0) -> S_OK
+device1.SetRenderState(WRAP3, 0x0) -> S_OK
+device1.SetRenderState(WRAP4, 0x0) -> S_OK
+device1.SetRenderState(WRAP5, 0x0) -> S_OK
+device1.SetRenderState(WRAP6, 0x0) -> S_OK
+device1.SetRenderState(WRAP7, 0x0) -> S_OK
+device1.SetRenderState(CLIPPING, 0x1) -> S_OK
+device1.SetRenderState(LIGHTING, 0x1) -> S_OK
+device1.SetRenderState(AMBIENT, 0x0) -> S_OK
+device1.SetRenderState(FOGVERTEXMODE, 0x0) -> S_OK
+device1.SetRenderState(COLORVERTEX, 0x1) -> S_OK
+device1.SetRenderState(LOCALVIEWER, 0x1) -> S_OK
+device1.SetRenderState(NORMALIZENORMALS, 0x0) -> S_OK
+device1.SetRenderState(DIFFUSEMATERIALSOURCE, 0x1) -> S_OK
+device1.SetRenderState(SPECULARMATERIALSOURCE, 0x2) -> S_OK
+device1.SetRenderState(AMBIENTMATERIALSOURCE, 0x0) -> S_OK
+device1.SetRenderState(EMISSIVEMATERIALSOURCE, 0x0) -> S_OK
+device1.SetRenderState(VERTEXBLEND, 0x0) -> S_OK
+device1.SetRenderState(CLIPPLANEENABLE, 0x0) -> S_OK
+device1.SetRenderState(POINTSIZE, 0x3f800000) -> S_OK
+device1.SetRenderState(POINTSIZE_MIN, 0x3f800000) -> S_OK
+device1.SetRenderState(POINTSPRITEENABLE, 0x0) -> S_OK
+device1.SetRenderState(POINTSCALEENABLE, 0x0) -> S_OK
+device1.SetRenderState(POINTSCALE_A, 0x3f800000) -> S_OK
+device1.SetRenderState(POINTSCALE_B, 0x0) -> S_OK
+device1.SetRenderState(POINTSCALE_C, 0x0) -> S_OK
+device1.SetRenderState(MULTISAMPLEANTIALIAS, 0x1) -> S_OK
+device1.SetRenderState(MULTISAMPLEMASK, 0xffffffff) -> S_OK
+device1.SetRenderState(PATCHEDGESTYLE, 0x0) -> S_OK
+device1.SetRenderState(DEBUGMONITORTOKEN, 0x0) -> S_OK
+device1.SetRenderState(POINTSIZE_MAX, 0x42800000) -> S_OK
+device1.SetRenderState(INDEXEDVERTEXBLENDENABLE, 0x0) -> S_OK
+device1.SetRenderState(COLORWRITEENABLE, 0xf) -> S_OK
+device1.SetRenderState(TWEENFACTOR, 0x0) -> S_OK
+device1.SetRenderState(BLENDOP, 0x1) -> S_OK
+device1.SetRenderState(POSITIONDEGREE, 0x3) -> S_OK
+device1.SetRenderState(NORMALDEGREE, 0x1) -> S_OK
+device1.SetRenderState(SCISSORTESTENABLE, 0x0) -> S_OK
+device1.SetRenderState(SLOPESCALEDEPTHBIAS, 0x0) -> S_OK
+device1.SetRenderState(ANTIALIASEDLINEENABLE, 0x0) -> S_OK
+device1.SetRenderState(MINTESSELLATIONLEVEL, 0x3f800000) -> S_OK
+device1.SetRenderState(MAXTESSELLATIONLEVEL, 0x3f800000) -> S_OK
+device1.SetRenderState(ADAPTIVETESS_X, 0x0) -> S_OK
+device1.SetRenderState(ADAPTIVETESS_Y, 0x0) -> S_OK
+device1.SetRenderState(ADAPTIVETESS_Z, 0x3f800000) -> S_OK
+device1.SetRenderState(ADAPTIVETESS_W, 0x0) -> S_OK
+device1.SetRenderState(ENABLEADAPTIVETESSELLATION, 0x0) -> S_OK
+device1.SetRenderState(TWOSIDEDSTENCILMODE, 0x0) -> S_OK
+device1.SetRenderState(CCW_STENCILFAIL, 0x1) -> S_OK
+device1.SetRenderState(CCW_STENCILZFAIL, 0x1) -> S_OK
+device1.SetRenderState(CCW_STENCILPASS, 0x1) -> S_OK
+device1.SetRenderState(CCW_STENCILFUNC, 0x8) -> S_OK
+device1.SetRenderState(COLORWRITEENABLE1, 0xf) -> S_OK
+device1.SetRenderState(COLORWRITEENABLE2, 0xf) -> S_OK
+device1.SetRenderState(COLORWRITEENABLE3, 0xf) -> S_OK
+device1.SetRenderState(BLENDFACTOR, 0xffffffff) -> S_OK
+device1.SetRenderState(SRGBWRITEENABLE, 0x0) -> S_OK
+device1.SetRenderState(DEPTHBIAS, 0x0) -> S_OK
+device1.SetRenderState(WRAP8, 0x0) -> S_OK
+device1.SetRenderState(WRAP9, 0x0) -> S_OK
+device1.SetRenderState(WRAP10, 0x0) -> S_OK
+device1.SetRenderState(WRAP11, 0x0) -> S_OK
+device1.SetRenderState(WRAP12, 0x0) -> S_OK
+device1.SetRenderState(WRAP13, 0x0) -> S_OK
+device1.SetRenderState(WRAP14, 0x0) -> S_OK
+device1.SetRenderState(WRAP15, 0x0) -> S_OK
+device1.SetRenderState(SEPARATEALPHABLENDENABLE, 0x0) -> S_OK
+device1.SetRenderState(SRCBLENDALPHA, 0x2) -> S_OK
+device1.SetRenderState(DESTBLENDALPHA, 0x1) -> S_OK
+device1.SetRenderState(BLENDOPALPHA, 0x1) -> S_OK
+device1.SetTextureStageState(0, COLOROP, 0x4) -> S_OK
+device1.SetTextureStageState(0, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(0, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(0, ALPHAOP, 0x2) -> S_OK
+device1.SetTextureStageState(0, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(0, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(0, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(0, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(0, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(0, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(0, TEXCOORDINDEX, 0x0) -> S_OK
+device1.SetTextureStageState(0, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(0, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(0, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(0, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(0, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(0, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(0, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(1, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(1, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(1, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(1, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(1, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(1, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(1, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(1, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(1, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(1, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(1, TEXCOORDINDEX, 0x1) -> S_OK
+device1.SetTextureStageState(1, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(1, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(1, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(1, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(1, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(1, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(1, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(2, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(2, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(2, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(2, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(2, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(2, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(2, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(2, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(2, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(2, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(2, TEXCOORDINDEX, 0x2) -> S_OK
+device1.SetTextureStageState(2, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(2, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(2, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(2, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(2, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(2, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(2, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(3, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(3, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(3, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(3, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(3, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(3, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(3, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(3, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(3, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(3, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(3, TEXCOORDINDEX, 0x3) -> S_OK
+device1.SetTextureStageState(3, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(3, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(3, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(3, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(3, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(3, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(3, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(4, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(4, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(4, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(4, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(4, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(4, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(4, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(4, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(4, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(4, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(4, TEXCOORDINDEX, 0x4) -> S_OK
+device1.SetTextureStageState(4, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(4, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(4, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(4, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(4, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(4, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(4, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(5, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(5, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(5, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(5, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(5, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(5, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(5, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(5, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(5, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(5, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(5, TEXCOORDINDEX, 0x5) -> S_OK
+device1.SetTextureStageState(5, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(5, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(5, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(5, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(5, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(5, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(5, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(6, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(6, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(6, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(6, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(6, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(6, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(6, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(6, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(6, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(6, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(6, TEXCOORDINDEX, 0x6) -> S_OK
+device1.SetTextureStageState(6, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(6, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(6, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(6, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(6, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(6, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(6, CONSTANT, 0x1) -> S_OK
+device1.SetTextureStageState(7, COLOROP, 0x1) -> S_OK
+device1.SetTextureStageState(7, COLORARG1, 0x2) -> S_OK
+device1.SetTextureStageState(7, COLORARG2, 0x1) -> S_OK
+device1.SetTextureStageState(7, ALPHAOP, 0x1) -> S_OK
+device1.SetTextureStageState(7, ALPHAARG1, 0x2) -> S_OK
+device1.SetTextureStageState(7, ALPHAARG2, 0x1) -> S_OK
+device1.SetTextureStageState(7, BUMPENVMAT00, 0x0) -> S_OK
+device1.SetTextureStageState(7, BUMPENVMAT01, 0x0) -> S_OK
+device1.SetTextureStageState(7, BUMPENVMAT10, 0x0) -> S_OK
+device1.SetTextureStageState(7, BUMPENVMAT11, 0x0) -> S_OK
+device1.SetTextureStageState(7, TEXCOORDINDEX, 0x7) -> S_OK
+device1.SetTextureStageState(7, BUMPENVLSCALE, 0x0) -> S_OK
+device1.SetTextureStageState(7, BUMPENVLOFFSET, 0x0) -> S_OK
+device1.SetTextureStageState(7, TEXTURETRANSFORMFLAGS, 0x0) -> S_OK
+device1.SetTextureStageState(7, COLORARG0, 0x1) -> S_OK
+device1.SetTextureStageState(7, ALPHAARG0, 0x1) -> S_OK
+device1.SetTextureStageState(7, RESULTARG, 0x1) -> S_OK
+device1.SetTextureStageState(7, CONSTANT, 0x1) -> S_OK
+device1.SetSamplerState(0, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(0, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(0, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(0, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(0, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(0, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(0, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(0, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(0, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(0, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(0, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(0, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(0, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(1, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(1, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(1, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(1, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(1, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(1, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(1, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(1, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(1, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(1, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(1, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(1, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(1, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(2, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(2, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(2, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(2, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(2, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(2, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(2, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(2, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(2, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(2, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(2, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(2, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(2, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(3, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(3, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(3, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(3, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(3, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(3, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(3, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(3, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(3, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(3, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(3, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(3, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(3, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(4, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(4, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(4, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(4, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(4, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(4, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(4, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(4, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(4, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(4, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(4, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(4, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(4, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(5, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(5, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(5, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(5, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(5, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(5, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(5, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(5, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(5, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(5, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(5, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(5, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(5, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(6, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(6, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(6, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(6, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(6, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(6, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(6, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(6, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(6, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(6, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(6, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(6, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(6, DMAPOFFSET, 0x0) -> S_OK
+device1.SetSamplerState(7, ADDRESSU, 0x1) -> S_OK
+device1.SetSamplerState(7, ADDRESSV, 0x1) -> S_OK
+device1.SetSamplerState(7, ADDRESSW, 0x1) -> S_OK
+device1.SetSamplerState(7, BORDERCOLOR, 0x0) -> S_OK
+device1.SetSamplerState(7, MAGFILTER, 0x1) -> S_OK
+device1.SetSamplerState(7, MINFILTER, 0x1) -> S_OK
+device1.SetSamplerState(7, MIPFILTER, 0x0) -> S_OK
+device1.SetSamplerState(7, MIPMAPLODBIAS, 0x0) -> S_OK
+device1.SetSamplerState(7, MAXMIPLEVEL, 0x0) -> S_OK
+device1.SetSamplerState(7, MAXANISOTROPY, 0x1) -> S_OK
+device1.SetSamplerState(7, SRGBTEXTURE, 0x0) -> S_OK
+device1.SetSamplerState(7, ELEMENTINDEX, 0x0) -> S_OK
+device1.SetSamplerState(7, DMAPOFFSET, 0x0) -> S_OK
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- to 800x600
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.BeginScene() -> S_OK
+device1.GetAvailableTextureMem()
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+vertices2.Lock(offset=0, size=80, flags=0x1000) -> S_OK
+vertices2.Unlock(80 bytes #c08555f0eac08bca) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.SetFVF(0x44) -> S_OK
+states ead3669a78170a00 = ZENABLE=0x1 FILLMODE=0x3 SHADEMODE=0x2 ZWRITEENABLE=0x1 ALPHATESTENABLE=0x0 LASTPIXEL=0x1 SRCBLEND=0x2 DESTBLEND=0x1 CULLMODE=0x3 ZFUNC=0x4 ALPHAFUNC=0x8 DITHERENABLE=0x0 ALPHABLENDENABLE=0x0 FOGENABLE=0x0 SPECULARENABLE=0x0 FOGTABLEMODE=0x0 RANGEFOGENABLE=0x0 STENCILENABLE=0x0 STENCILFAIL=0x1 STENCILZFAIL=0x1 STENCILPASS=0x1 STENCILFUNC=0x8 STENCILMASK=0xffffffff STENCILWRITEMASK=0xffffffff WRAP0=0x0 WRAP1=0x0 WRAP2=0x0 WRAP3=0x0 WRAP4=0x0 WRAP5=0x0 WRAP6=0x0 WRAP7=0x0 CLIPPING=0x1 LIGHTING=0x1 FOGVERTEXMODE=0x0 COLORVERTEX=0x1 LOCALVIEWER=0x1 NORMALIZENORMALS=0x0 DIFFUSEMATERIALSOURCE=0x1 SPECULARMATERIALSOURCE=0x2 AMBIENTMATERIALSOURCE=0x0 EMISSIVEMATERIALSOURCE=0x0 VERTEXBLEND=0x0 CLIPPLANEENABLE=0x0 POINTSPRITEENABLE=0x0 POINTSCALEENABLE=0x0 MULTISAMPLEANTIALIAS=0x1 MULTISAMPLEMASK=0xffffffff PATCHEDGESTYLE=0x0 DEBUGMONITORTOKEN=0x0 INDEXEDVERTEXBLENDENABLE=0x0 COLORWRITEENABLE=0xf BLENDOP=0x1 POSITIONDEGREE=0x3 NORMALDEGREE=0x1 SCISSORTESTENABLE=0x0 SLOPESCALEDEPTHBIAS=0x0 ANTIALIASEDLINEENABLE=0x0 MINTESSELLATIONLEVEL=0x3f800000 MAXTESSELLATIONLEVEL=0x3f800000 ADAPTIVETESS_X=0x0 ADAPTIVETESS_Y=0x0 ADAPTIVETESS_Z=0x3f800000 ADAPTIVETESS_W=0x0 ENABLEADAPTIVETESSELLATION=0x0 TWOSIDEDSTENCILMODE=0x0 CCW_STENCILFAIL=0x1 CCW_STENCILZFAIL=0x1 CCW_STENCILPASS=0x1 CCW_STENCILFUNC=0x8 COLORWRITEENABLE1=0xf COLORWRITEENABLE2=0xf COLORWRITEENABLE3=0xf SRGBWRITEENABLE=0x0 DEPTHBIAS=0x0 WRAP8=0x0 WRAP9=0x0 WRAP10=0x0 WRAP11=0x0 WRAP12=0x0 WRAP13=0x0 WRAP14=0x0 WRAP15=0x0 SEPARATEALPHABLENDENABLE=0x0 SRCBLENDALPHA=0x2 DESTBLENDALPHA=0x1 BLENDOPALPHA=0x1 stage0.COLOROP=0x4 stage0.COLORARG1=0x2 stage0.COLORARG2=0x1 stage0.ALPHAOP=0x2 stage0.ALPHAARG1=0x2 stage0.ALPHAARG2=0x1 stage0.TEXCOORDINDEX=0x0 stage0.TEXTURETRANSFORMFLAGS=0x0 stage0.COLORARG0=0x1 stage0.ALPHAARG0=0x1 stage0.RESULTARG=0x1 stage1.COLOROP=0x1 stage1.COLORARG1=0x2 stage1.COLORARG2=0x1 stage1.ALPHAOP=0x1 stage1.ALPHAARG1=0x2 stage1.ALPHAARG2=0x1 stage1.TEXCOORDINDEX=0x1 stage1.TEXTURETRANSFORMFLAGS=0x0 stage1.COLORARG0=0x1 stage1.ALPHAARG0=0x1 stage1.RESULTARG=0x1 stage2.COLOROP=0x1 stage2.COLORARG1=0x2 stage2.COLORARG2=0x1 stage2.ALPHAOP=0x1 stage2.ALPHAARG1=0x2 stage2.ALPHAARG2=0x1 stage2.TEXCOORDINDEX=0x2 stage2.TEXTURETRANSFORMFLAGS=0x0 stage2.COLORARG0=0x1 stage2.ALPHAARG0=0x1 stage2.RESULTARG=0x1 stage3.COLOROP=0x1 stage3.COLORARG1=0x2 stage3.COLORARG2=0x1 stage3.ALPHAOP=0x1 stage3.ALPHAARG1=0x2 stage3.ALPHAARG2=0x1 stage3.TEXCOORDINDEX=0x3 stage3.TEXTURETRANSFORMFLAGS=0x0 stage3.COLORARG0=0x1 stage3.ALPHAARG0=0x1 stage3.RESULTARG=0x1 stage4.COLOROP=0x1 stage4.COLORARG1=0x2 stage4.COLORARG2=0x1 stage4.ALPHAOP=0x1 stage4.ALPHAARG1=0x2 stage4.ALPHAARG2=0x1 stage4.TEXCOORDINDEX=0x4 stage4.TEXTURETRANSFORMFLAGS=0x0 stage4.COLORARG0=0x1 stage4.ALPHAARG0=0x1 stage4.RESULTARG=0x1 stage5.COLOROP=0x1 stage5.COLORARG1=0x2 stage5.COLORARG2=0x1 stage5.ALPHAOP=0x1 stage5.ALPHAARG1=0x2 stage5.ALPHAARG2=0x1 stage5.TEXCOORDINDEX=0x5 stage5.TEXTURETRANSFORMFLAGS=0x0 stage5.COLORARG0=0x1 stage5.ALPHAARG0=0x1 stage5.RESULTARG=0x1 stage6.COLOROP=0x1 stage6.COLORARG1=0x2 stage6.COLORARG2=0x1 stage6.ALPHAOP=0x1 stage6.ALPHAARG1=0x2 stage6.ALPHAARG2=0x1 stage6.TEXCOORDINDEX=0x6 stage6.TEXTURETRANSFORMFLAGS=0x0 stage6.COLORARG0=0x1 stage6.ALPHAARG0=0x1 stage6.RESULTARG=0x1 stage7.COLOROP=0x1 stage7.COLORARG1=0x2 stage7.COLORARG2=0x1 stage7.ALPHAOP=0x1 stage7.ALPHAARG1=0x2 stage7.ALPHAARG2=0x1 stage7.TEXCOORDINDEX=0x7 stage7.TEXTURETRANSFORMFLAGS=0x0 stage7.COLORARG0=0x1 stage7.ALPHAARG0=0x1 stage7.RESULTARG=0x1 vertices=0x44
+samplers 25e5867d632615b1 = sampler0.ADDRESSU=0x1 sampler0.ADDRESSV=0x1 sampler0.ADDRESSW=0x1 sampler0.BORDERCOLOR=0x0 sampler0.MAGFILTER=0x1 sampler0.MINFILTER=0x1 sampler0.MIPFILTER=0x0 sampler0.MIPMAPLODBIAS=0x0 sampler0.MAXMIPLEVEL=0x0 sampler0.MAXANISOTROPY=0x1 sampler0.SRGBTEXTURE=0x0 sampler0.ELEMENTINDEX=0x0 sampler0.DMAPOFFSET=0x0 sampler1.ADDRESSU=0x1 sampler1.ADDRESSV=0x1 sampler1.ADDRESSW=0x1 sampler1.BORDERCOLOR=0x0 sampler1.MAGFILTER=0x1 sampler1.MINFILTER=0x1 sampler1.MIPFILTER=0x0 sampler1.MIPMAPLODBIAS=0x0 sampler1.MAXMIPLEVEL=0x0 sampler1.MAXANISOTROPY=0x1 sampler1.SRGBTEXTURE=0x0 sampler1.ELEMENTINDEX=0x0 sampler1.DMAPOFFSET=0x0 sampler2.ADDRESSU=0x1 sampler2.ADDRESSV=0x1 sampler2.ADDRESSW=0x1 sampler2.BORDERCOLOR=0x0 sampler2.MAGFILTER=0x1 sampler2.MINFILTER=0x1 sampler2.MIPFILTER=0x0 sampler2.MIPMAPLODBIAS=0x0 sampler2.MAXMIPLEVEL=0x0 sampler2.MAXANISOTROPY=0x1 sampler2.SRGBTEXTURE=0x0 sampler2.ELEMENTINDEX=0x0 sampler2.DMAPOFFSET=0x0 sampler3.ADDRESSU=0x1 sampler3.ADDRESSV=0x1 sampler3.ADDRESSW=0x1 sampler3.BORDERCOLOR=0x0 sampler3.MAGFILTER=0x1 sampler3.MINFILTER=0x1 sampler3.MIPFILTER=0x0 sampler3.MIPMAPLODBIAS=0x0 sampler3.MAXMIPLEVEL=0x0 sampler3.MAXANISOTROPY=0x1 sampler3.SRGBTEXTURE=0x0 sampler3.ELEMENTINDEX=0x0 sampler3.DMAPOFFSET=0x0 sampler4.ADDRESSU=0x1 sampler4.ADDRESSV=0x1 sampler4.ADDRESSW=0x1 sampler4.BORDERCOLOR=0x0 sampler4.MAGFILTER=0x1 sampler4.MINFILTER=0x1 sampler4.MIPFILTER=0x0 sampler4.MIPMAPLODBIAS=0x0 sampler4.MAXMIPLEVEL=0x0 sampler4.MAXANISOTROPY=0x1 sampler4.SRGBTEXTURE=0x0 sampler4.ELEMENTINDEX=0x0 sampler4.DMAPOFFSET=0x0 sampler5.ADDRESSU=0x1 sampler5.ADDRESSV=0x1 sampler5.ADDRESSW=0x1 sampler5.BORDERCOLOR=0x0 sampler5.MAGFILTER=0x1 sampler5.MINFILTER=0x1 sampler5.MIPFILTER=0x0 sampler5.MIPMAPLODBIAS=0x0 sampler5.MAXMIPLEVEL=0x0 sampler5.MAXANISOTROPY=0x1 sampler5.SRGBTEXTURE=0x0 sampler5.ELEMENTINDEX=0x0 sampler5.DMAPOFFSET=0x0 sampler6.ADDRESSU=0x1 sampler6.ADDRESSV=0x1 sampler6.ADDRESSW=0x1 sampler6.BORDERCOLOR=0x0 sampler6.MAGFILTER=0x1 sampler6.MINFILTER=0x1 sampler6.MIPFILTER=0x0 sampler6.MIPMAPLODBIAS=0x0 sampler6.MAXMIPLEVEL=0x0 sampler6.MAXANISOTROPY=0x1 sampler6.SRGBTEXTURE=0x0 sampler6.ELEMENTINDEX=0x0 sampler6.DMAPOFFSET=0x0 sampler7.ADDRESSU=0x1 sampler7.ADDRESSV=0x1 sampler7.ADDRESSW=0x1 sampler7.BORDERCOLOR=0x0 sampler7.MAGFILTER=0x1 sampler7.MINFILTER=0x1 sampler7.MIPFILTER=0x0 sampler7.MIPMAPLODBIAS=0x0 sampler7.MAXMIPLEVEL=0x0 sampler7.MAXANISOTROPY=0x1 sampler7.SRGBTEXTURE=0x0 sampler7.ELEMENTINDEX=0x0 sampler7.DMAPOFFSET=0x0
+combination 1 = shape=triangle states=ead3669a78170a00 samplers=25e5867d632615b1 stride=20 target=X8R8G8B8 depth=D24X8 smoothing=0 pictures=none lights=0
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=0) -> S_OK
+constants 44439f35eba92a82 = ALPHAREF=0x0 FOGCOLOR=0x0 FOGSTART=0x0 FOGEND=0x3f800000 FOGDENSITY=0x3f800000 STENCILREF=0x0 TEXTUREFACTOR=0xffffffff AMBIENT=0x0 POINTSIZE=0x3f800000 POINTSIZE_MIN=0x3f800000 POINTSCALE_A=0x3f800000 POINTSCALE_B=0x0 POINTSCALE_C=0x0 POINTSIZE_MAX=0x42800000 TWEENFACTOR=0x0 BLENDFACTOR=0xffffffff stage0.BUMPENVMAT00=0x0 stage0.BUMPENVMAT01=0x0 stage0.BUMPENVMAT10=0x0 stage0.BUMPENVMAT11=0x0 stage0.BUMPENVLSCALE=0x0 stage0.BUMPENVLOFFSET=0x0 stage0.CONSTANT=0x1 stage1.BUMPENVMAT00=0x0 stage1.BUMPENVMAT01=0x0 stage1.BUMPENVMAT10=0x0 stage1.BUMPENVMAT11=0x0 stage1.BUMPENVLSCALE=0x0 stage1.BUMPENVLOFFSET=0x0 stage1.CONSTANT=0x1 stage2.BUMPENVMAT00=0x0 stage2.BUMPENVMAT01=0x0 stage2.BUMPENVMAT10=0x0 stage2.BUMPENVMAT11=0x0 stage2.BUMPENVLSCALE=0x0 stage2.BUMPENVLOFFSET=0x0 stage2.CONSTANT=0x1 stage3.BUMPENVMAT00=0x0 stage3.BUMPENVMAT01=0x0 stage3.BUMPENVMAT10=0x0 stage3.BUMPENVMAT11=0x0 stage3.BUMPENVLSCALE=0x0 stage3.BUMPENVLOFFSET=0x0 stage3.CONSTANT=0x1 stage4.BUMPENVMAT00=0x0 stage4.BUMPENVMAT01=0x0 stage4.BUMPENVMAT10=0x0 stage4.BUMPENVMAT11=0x0 stage4.BUMPENVLSCALE=0x0 stage4.BUMPENVLOFFSET=0x0 stage4.CONSTANT=0x1 stage5.BUMPENVMAT00=0x0 stage5.BUMPENVMAT01=0x0 stage5.BUMPENVMAT10=0x0 stage5.BUMPENVMAT11=0x0 stage5.BUMPENVLSCALE=0x0 stage5.BUMPENVLOFFSET=0x0 stage5.CONSTANT=0x1 stage6.BUMPENVMAT00=0x0 stage6.BUMPENVMAT01=0x0 stage6.BUMPENVMAT10=0x0 stage6.BUMPENVMAT11=0x0 stage6.BUMPENVLSCALE=0x0 stage6.BUMPENVLOFFSET=0x0 stage6.CONSTANT=0x1 stage7.BUMPENVMAT00=0x0 stage7.BUMPENVMAT01=0x0 stage7.BUMPENVMAT10=0x0 stage7.BUMPENVMAT11=0x0 stage7.BUMPENVLSCALE=0x0 stage7.BUMPENVLOFFSET=0x0 stage7.CONSTANT=0x1
+  with states=ead3669a78170a00 samplers=25e5867d632615b1 constants=44439f35eba92a82 target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride20#c08555f0eac08bca from=vertices2+0
+device1.EndScene() -> S_OK
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 3, every call
+device1.BeginScene() -> S_OK
+device1.GetAvailableTextureMem()
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+vertices2.Lock(offset=80, size=80, flags=0x1000) -> S_OK
+vertices2.Unlock(80 bytes #c08555f0eac08bca) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=4) -> S_OK
+  with states=ead3669a78170a00 samplers=25e5867d632615b1 constants=44439f35eba92a82 target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride20#c08555f0eac08bca from=vertices2+80
+device1.EndScene() -> S_OK
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 4, every call
+device1.BeginScene() -> S_OK
+device1.GetAvailableTextureMem()
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+vertices2.Lock(offset=160, size=80, flags=0x1000) -> S_OK
+vertices2.Unlock(80 bytes #c08555f0eac08bca) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=8) -> S_OK
+  with states=ead3669a78170a00 samplers=25e5867d632615b1 constants=44439f35eba92a82 target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride20#c08555f0eac08bca from=vertices2+160
+device1.EndScene() -> S_OK
+device1.Present(all, all, window=none, region=none) -> S_OK
+-- fails: BeginScene
+frame 5, every call
+device1.BeginScene() -> D3DERR_DEVICELOST
+device1.GetAvailableTextureMem()
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.EndScene() -> S_OK
+device1.Present(all, all, window=none, region=none) -> S_OK
+-- result -2005530520
+-- result 0
+-- result 0
+-- result 0
+-- fails: Clear
+frame 6, every call
+device1.BeginScene() -> S_OK
+device1.GetAvailableTextureMem()
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> D3DERR_DEVICELOST
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.EndScene() -> S_OK
+device1.Present(all, all, window=none, region=none) -> S_OK
+-- result 0
+-- result -2005530520
+-- result 0
+-- result 0
+-- fails: EndScene
+frame 7, every call
+device1.BeginScene() -> S_OK
+device1.GetAvailableTextureMem()
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.EndScene() -> D3DERR_DEVICELOST
+device1.Present(all, all, window=none, region=none) -> S_OK
+-- result 0
+-- result 0
+-- result -2005530520
+-- result 0
+frame 8, every call
+device1.EndScene() -> S_OK
+-- fails: Present
+device1.BeginScene() -> S_OK
+device1.GetAvailableTextureMem()
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.EndScene() -> S_OK
+device1.Present(all, all, window=none, region=none) -> D3DERR_DEVICELOST
+-- result 0
+-- result 0
+-- result 0
+-- result -2005530520
+frame 9, every call
+device1.TestCooperativeLevel() -> S_OK
+device1.TestCooperativeLevel() -> D3DERR_DEVICELOST
+device1.TestCooperativeLevel() -> D3DERR_DEVICENOTRESET
+device1.TestCooperativeLevel() -> D3DERR_DRIVERINTERNALERROR
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 0
+d3d.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- the end with everything in use
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=0/0, swap=2, its window=0x4711, windowed=1, depth=1/77, its flags=0x3, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=0/0, swap=2, windowed=1, depth=D24X8, flags=0x3, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- to 800x600
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 0, smoothed: no, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: no/no, name: Made-up card [Pure HWVP, No AA]
+device1.CreateTexture(64x32, levels=1, usage=0x0, A8R8G8B8, MANAGED, made texture1) -> S_OK
+texture1.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 64x32) -> S_OK
+device1.CreateTexture(200x100, levels=1, usage=0x1, A8R8G8B8, DEFAULT, made texture2) -> S_OK
+device1.CreateVertexBuffer(2097152 bytes, usage=0x8, vertices=0x112, MANAGED, made vertices6) -> S_OK
+vertices6.Lock(offset=0, size=128, flags=0x0) -> S_OK
+vertices6.Unlock(128 bytes #ed9b341a7c24439c) -> S_OK
+device1.CreateIndexBuffer(131072 bytes, usage=0x8, INDEX16, MANAGED, made indices1) -> S_OK
+indices1.Lock(offset=0, size=12, flags=0x0) -> S_OK
+indices1.Unlock(12 bytes #a0cf2c09e129daf7) -> S_OK
+device1.BeginScene() -> S_OK
+device1.GetAvailableTextureMem()
+device1.SetTexture(0, texture1) -> S_OK
+vertices2.Lock(offset=0, size=80, flags=0x1000) -> S_OK
+vertices2.Unlock(80 bytes #c08555f0eac08bca) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.SetFVF(0x44) -> S_OK
+states ead3669a78170a00 = ZENABLE=0x1 FILLMODE=0x3 SHADEMODE=0x2 ZWRITEENABLE=0x1 ALPHATESTENABLE=0x0 LASTPIXEL=0x1 SRCBLEND=0x2 DESTBLEND=0x1 CULLMODE=0x3 ZFUNC=0x4 ALPHAFUNC=0x8 DITHERENABLE=0x0 ALPHABLENDENABLE=0x0 FOGENABLE=0x0 SPECULARENABLE=0x0 FOGTABLEMODE=0x0 RANGEFOGENABLE=0x0 STENCILENABLE=0x0 STENCILFAIL=0x1 STENCILZFAIL=0x1 STENCILPASS=0x1 STENCILFUNC=0x8 STENCILMASK=0xffffffff STENCILWRITEMASK=0xffffffff WRAP0=0x0 WRAP1=0x0 WRAP2=0x0 WRAP3=0x0 WRAP4=0x0 WRAP5=0x0 WRAP6=0x0 WRAP7=0x0 CLIPPING=0x1 LIGHTING=0x1 FOGVERTEXMODE=0x0 COLORVERTEX=0x1 LOCALVIEWER=0x1 NORMALIZENORMALS=0x0 DIFFUSEMATERIALSOURCE=0x1 SPECULARMATERIALSOURCE=0x2 AMBIENTMATERIALSOURCE=0x0 EMISSIVEMATERIALSOURCE=0x0 VERTEXBLEND=0x0 CLIPPLANEENABLE=0x0 POINTSPRITEENABLE=0x0 POINTSCALEENABLE=0x0 MULTISAMPLEANTIALIAS=0x1 MULTISAMPLEMASK=0xffffffff PATCHEDGESTYLE=0x0 DEBUGMONITORTOKEN=0x0 INDEXEDVERTEXBLENDENABLE=0x0 COLORWRITEENABLE=0xf BLENDOP=0x1 POSITIONDEGREE=0x3 NORMALDEGREE=0x1 SCISSORTESTENABLE=0x0 SLOPESCALEDEPTHBIAS=0x0 ANTIALIASEDLINEENABLE=0x0 MINTESSELLATIONLEVEL=0x3f800000 MAXTESSELLATIONLEVEL=0x3f800000 ADAPTIVETESS_X=0x0 ADAPTIVETESS_Y=0x0 ADAPTIVETESS_Z=0x3f800000 ADAPTIVETESS_W=0x0 ENABLEADAPTIVETESSELLATION=0x0 TWOSIDEDSTENCILMODE=0x0 CCW_STENCILFAIL=0x1 CCW_STENCILZFAIL=0x1 CCW_STENCILPASS=0x1 CCW_STENCILFUNC=0x8 COLORWRITEENABLE1=0xf COLORWRITEENABLE2=0xf COLORWRITEENABLE3=0xf SRGBWRITEENABLE=0x0 DEPTHBIAS=0x0 WRAP8=0x0 WRAP9=0x0 WRAP10=0x0 WRAP11=0x0 WRAP12=0x0 WRAP13=0x0 WRAP14=0x0 WRAP15=0x0 SEPARATEALPHABLENDENABLE=0x0 SRCBLENDALPHA=0x2 DESTBLENDALPHA=0x1 BLENDOPALPHA=0x1 stage0.COLOROP=0x4 stage0.COLORARG1=0x2 stage0.COLORARG2=0x1 stage0.ALPHAOP=0x2 stage0.ALPHAARG1=0x2 stage0.ALPHAARG2=0x1 stage0.TEXCOORDINDEX=0x0 stage0.TEXTURETRANSFORMFLAGS=0x0 stage0.COLORARG0=0x1 stage0.ALPHAARG0=0x1 stage0.RESULTARG=0x1 stage1.COLOROP=0x1 stage1.COLORARG1=0x2 stage1.COLORARG2=0x1 stage1.ALPHAOP=0x1 stage1.ALPHAARG1=0x2 stage1.ALPHAARG2=0x1 stage1.TEXCOORDINDEX=0x1 stage1.TEXTURETRANSFORMFLAGS=0x0 stage1.COLORARG0=0x1 stage1.ALPHAARG0=0x1 stage1.RESULTARG=0x1 stage2.COLOROP=0x1 stage2.COLORARG1=0x2 stage2.COLORARG2=0x1 stage2.ALPHAOP=0x1 stage2.ALPHAARG1=0x2 stage2.ALPHAARG2=0x1 stage2.TEXCOORDINDEX=0x2 stage2.TEXTURETRANSFORMFLAGS=0x0 stage2.COLORARG0=0x1 stage2.ALPHAARG0=0x1 stage2.RESULTARG=0x1 stage3.COLOROP=0x1 stage3.COLORARG1=0x2 stage3.COLORARG2=0x1 stage3.ALPHAOP=0x1 stage3.ALPHAARG1=0x2 stage3.ALPHAARG2=0x1 stage3.TEXCOORDINDEX=0x3 stage3.TEXTURETRANSFORMFLAGS=0x0 stage3.COLORARG0=0x1 stage3.ALPHAARG0=0x1 stage3.RESULTARG=0x1 stage4.COLOROP=0x1 stage4.COLORARG1=0x2 stage4.COLORARG2=0x1 stage4.ALPHAOP=0x1 stage4.ALPHAARG1=0x2 stage4.ALPHAARG2=0x1 stage4.TEXCOORDINDEX=0x4 stage4.TEXTURETRANSFORMFLAGS=0x0 stage4.COLORARG0=0x1 stage4.ALPHAARG0=0x1 stage4.RESULTARG=0x1 stage5.COLOROP=0x1 stage5.COLORARG1=0x2 stage5.COLORARG2=0x1 stage5.ALPHAOP=0x1 stage5.ALPHAARG1=0x2 stage5.ALPHAARG2=0x1 stage5.TEXCOORDINDEX=0x5 stage5.TEXTURETRANSFORMFLAGS=0x0 stage5.COLORARG0=0x1 stage5.ALPHAARG0=0x1 stage5.RESULTARG=0x1 stage6.COLOROP=0x1 stage6.COLORARG1=0x2 stage6.COLORARG2=0x1 stage6.ALPHAOP=0x1 stage6.ALPHAARG1=0x2 stage6.ALPHAARG2=0x1 stage6.TEXCOORDINDEX=0x6 stage6.TEXTURETRANSFORMFLAGS=0x0 stage6.COLORARG0=0x1 stage6.ALPHAARG0=0x1 stage6.RESULTARG=0x1 stage7.COLOROP=0x1 stage7.COLORARG1=0x2 stage7.COLORARG2=0x1 stage7.ALPHAOP=0x1 stage7.ALPHAARG1=0x2 stage7.ALPHAARG2=0x1 stage7.TEXCOORDINDEX=0x7 stage7.TEXTURETRANSFORMFLAGS=0x0 stage7.COLORARG0=0x1 stage7.ALPHAARG0=0x1 stage7.RESULTARG=0x1 vertices=0x44
+samplers 25e5867d632615b1 = sampler0.ADDRESSU=0x1 sampler0.ADDRESSV=0x1 sampler0.ADDRESSW=0x1 sampler0.BORDERCOLOR=0x0 sampler0.MAGFILTER=0x1 sampler0.MINFILTER=0x1 sampler0.MIPFILTER=0x0 sampler0.MIPMAPLODBIAS=0x0 sampler0.MAXMIPLEVEL=0x0 sampler0.MAXANISOTROPY=0x1 sampler0.SRGBTEXTURE=0x0 sampler0.ELEMENTINDEX=0x0 sampler0.DMAPOFFSET=0x0 sampler1.ADDRESSU=0x1 sampler1.ADDRESSV=0x1 sampler1.ADDRESSW=0x1 sampler1.BORDERCOLOR=0x0 sampler1.MAGFILTER=0x1 sampler1.MINFILTER=0x1 sampler1.MIPFILTER=0x0 sampler1.MIPMAPLODBIAS=0x0 sampler1.MAXMIPLEVEL=0x0 sampler1.MAXANISOTROPY=0x1 sampler1.SRGBTEXTURE=0x0 sampler1.ELEMENTINDEX=0x0 sampler1.DMAPOFFSET=0x0 sampler2.ADDRESSU=0x1 sampler2.ADDRESSV=0x1 sampler2.ADDRESSW=0x1 sampler2.BORDERCOLOR=0x0 sampler2.MAGFILTER=0x1 sampler2.MINFILTER=0x1 sampler2.MIPFILTER=0x0 sampler2.MIPMAPLODBIAS=0x0 sampler2.MAXMIPLEVEL=0x0 sampler2.MAXANISOTROPY=0x1 sampler2.SRGBTEXTURE=0x0 sampler2.ELEMENTINDEX=0x0 sampler2.DMAPOFFSET=0x0 sampler3.ADDRESSU=0x1 sampler3.ADDRESSV=0x1 sampler3.ADDRESSW=0x1 sampler3.BORDERCOLOR=0x0 sampler3.MAGFILTER=0x1 sampler3.MINFILTER=0x1 sampler3.MIPFILTER=0x0 sampler3.MIPMAPLODBIAS=0x0 sampler3.MAXMIPLEVEL=0x0 sampler3.MAXANISOTROPY=0x1 sampler3.SRGBTEXTURE=0x0 sampler3.ELEMENTINDEX=0x0 sampler3.DMAPOFFSET=0x0 sampler4.ADDRESSU=0x1 sampler4.ADDRESSV=0x1 sampler4.ADDRESSW=0x1 sampler4.BORDERCOLOR=0x0 sampler4.MAGFILTER=0x1 sampler4.MINFILTER=0x1 sampler4.MIPFILTER=0x0 sampler4.MIPMAPLODBIAS=0x0 sampler4.MAXMIPLEVEL=0x0 sampler4.MAXANISOTROPY=0x1 sampler4.SRGBTEXTURE=0x0 sampler4.ELEMENTINDEX=0x0 sampler4.DMAPOFFSET=0x0 sampler5.ADDRESSU=0x1 sampler5.ADDRESSV=0x1 sampler5.ADDRESSW=0x1 sampler5.BORDERCOLOR=0x0 sampler5.MAGFILTER=0x1 sampler5.MINFILTER=0x1 sampler5.MIPFILTER=0x0 sampler5.MIPMAPLODBIAS=0x0 sampler5.MAXMIPLEVEL=0x0 sampler5.MAXANISOTROPY=0x1 sampler5.SRGBTEXTURE=0x0 sampler5.ELEMENTINDEX=0x0 sampler5.DMAPOFFSET=0x0 sampler6.ADDRESSU=0x1 sampler6.ADDRESSV=0x1 sampler6.ADDRESSW=0x1 sampler6.BORDERCOLOR=0x0 sampler6.MAGFILTER=0x1 sampler6.MINFILTER=0x1 sampler6.MIPFILTER=0x0 sampler6.MIPMAPLODBIAS=0x0 sampler6.MAXMIPLEVEL=0x0 sampler6.MAXANISOTROPY=0x1 sampler6.SRGBTEXTURE=0x0 sampler6.ELEMENTINDEX=0x0 sampler6.DMAPOFFSET=0x0 sampler7.ADDRESSU=0x1 sampler7.ADDRESSV=0x1 sampler7.ADDRESSW=0x1 sampler7.BORDERCOLOR=0x0 sampler7.MAGFILTER=0x1 sampler7.MINFILTER=0x1 sampler7.MIPFILTER=0x0 sampler7.MIPMAPLODBIAS=0x0 sampler7.MAXMIPLEVEL=0x0 sampler7.MAXANISOTROPY=0x1 sampler7.SRGBTEXTURE=0x0 sampler7.ELEMENTINDEX=0x0 sampler7.DMAPOFFSET=0x0
+combination 1 = shape=triangle states=ead3669a78170a00 samplers=25e5867d632615b1 stride=20 target=X8R8G8B8 depth=D24X8 smoothing=0 pictures=0 lights=0
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=0) -> S_OK
+constants 44439f35eba92a82 = ALPHAREF=0x0 FOGCOLOR=0x0 FOGSTART=0x0 FOGEND=0x3f800000 FOGDENSITY=0x3f800000 STENCILREF=0x0 TEXTUREFACTOR=0xffffffff AMBIENT=0x0 POINTSIZE=0x3f800000 POINTSIZE_MIN=0x3f800000 POINTSCALE_A=0x3f800000 POINTSCALE_B=0x0 POINTSCALE_C=0x0 POINTSIZE_MAX=0x42800000 TWEENFACTOR=0x0 BLENDFACTOR=0xffffffff stage0.BUMPENVMAT00=0x0 stage0.BUMPENVMAT01=0x0 stage0.BUMPENVMAT10=0x0 stage0.BUMPENVMAT11=0x0 stage0.BUMPENVLSCALE=0x0 stage0.BUMPENVLOFFSET=0x0 stage0.CONSTANT=0x1 stage1.BUMPENVMAT00=0x0 stage1.BUMPENVMAT01=0x0 stage1.BUMPENVMAT10=0x0 stage1.BUMPENVMAT11=0x0 stage1.BUMPENVLSCALE=0x0 stage1.BUMPENVLOFFSET=0x0 stage1.CONSTANT=0x1 stage2.BUMPENVMAT00=0x0 stage2.BUMPENVMAT01=0x0 stage2.BUMPENVMAT10=0x0 stage2.BUMPENVMAT11=0x0 stage2.BUMPENVLSCALE=0x0 stage2.BUMPENVLOFFSET=0x0 stage2.CONSTANT=0x1 stage3.BUMPENVMAT00=0x0 stage3.BUMPENVMAT01=0x0 stage3.BUMPENVMAT10=0x0 stage3.BUMPENVMAT11=0x0 stage3.BUMPENVLSCALE=0x0 stage3.BUMPENVLOFFSET=0x0 stage3.CONSTANT=0x1 stage4.BUMPENVMAT00=0x0 stage4.BUMPENVMAT01=0x0 stage4.BUMPENVMAT10=0x0 stage4.BUMPENVMAT11=0x0 stage4.BUMPENVLSCALE=0x0 stage4.BUMPENVLOFFSET=0x0 stage4.CONSTANT=0x1 stage5.BUMPENVMAT00=0x0 stage5.BUMPENVMAT01=0x0 stage5.BUMPENVMAT10=0x0 stage5.BUMPENVMAT11=0x0 stage5.BUMPENVLSCALE=0x0 stage5.BUMPENVLOFFSET=0x0 stage5.CONSTANT=0x1 stage6.BUMPENVMAT00=0x0 stage6.BUMPENVMAT01=0x0 stage6.BUMPENVMAT10=0x0 stage6.BUMPENVMAT11=0x0 stage6.BUMPENVLSCALE=0x0 stage6.BUMPENVLOFFSET=0x0 stage6.CONSTANT=0x1 stage7.BUMPENVMAT00=0x0 stage7.BUMPENVMAT01=0x0 stage7.BUMPENVMAT10=0x0 stage7.BUMPENVMAT11=0x0 stage7.BUMPENVLSCALE=0x0 stage7.BUMPENVLOFFSET=0x0 stage7.CONSTANT=0x1
+  with states=ead3669a78170a00 samplers=25e5867d632615b1 constants=44439f35eba92a82 target0=backbuffer0[X8R8G8B8,800x600,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600) stage0=texture1[A8R8G8B8,64x32,levels1,#f72641480c536123] world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride20#c08555f0eac08bca from=vertices2+0
+device1.SetStreamSource(0, vertices6, offset=0, stride=32) -> S_OK
+device1.SetIndices(indices1) -> S_OK
+device1.GetRenderTarget(0) -> S_OK
+texture2.GetSurfaceLevel(level=0) -> S_OK
+device1.SetRenderTarget(0, texture2.level0[A8R8G8B8,200x100,smoothing0]) -> S_OK
+texture2.level0.Release() -> 1
+device1.SetViewport((0,0,200,100,0,1)) -> S_OK
+device1.Clear((0,0,200,100), flags=0x1, 0x00000000, z=1, stencil=0) -> S_OK
+  with target0=texture2.level0[A8R8G8B8,200x100,smoothing0] depth=autodepth[D24X8,800x600,smoothing0] viewport=(0,0,200,100,0,1) scissor=off(0,0,200,100)
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+vertices6.Release() -> 0
+indices1.Release() -> 0
+device1.SetRenderTarget(0, backbuffer0[X8R8G8B8,800x600,smoothing0]) -> S_OK
+backbuffer0.GetDesc(X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 800x600) -> S_OK
+device1.SetViewport((0,0,800,600,0,1)) -> S_OK
+backbuffer0.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.Release() -> 2
+d3d.Release() -> 0
+-- textures released later
+texture1.Release() -> 0
+texture2.Release() -> 0
+# end
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+-- ---- the end with everything in use, 4x
+Direct3DCreate9(32)
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+d3d.CreateDevice(0, type=1, window=0x4711, flags=0x50, 800x600, format=22, back buffers=1, smoothing=4/0, swap=1, its window=0x4711, windowed=1, depth=1/77, its flags=0x0, rate=0, interval=0x80000000) -> S_OK
+frame 0, every call
+device1 = 800x600 X8R8G8B8, back buffers=1, smoothing=4/0, swap=1, windowed=1, depth=D24X8, flags=0x0, rate=0, interval=0x80000000
+device1.GetDeviceCaps() -> S_OK
+d3d.GetAdapterIdentifier(0, 0x0) -> S_OK
+device1.GetDepthStencilSurface() -> S_OK
+device1.CreateDepthStencilSurface(1024x768, D24X8, smoothing=0/0, discard=1, made depth1) -> S_OK
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing4] depth=autodepth[D24X8,800x600,smoothing4] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+frame 1, every call
+device1.Clear(all, flags=0x3, 0xff000000, z=1, stencil=0) -> S_OK
+  with target0=backbuffer0[X8R8G8B8,800x600,smoothing4] depth=autodepth[D24X8,800x600,smoothing4] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600)
+device1.Present(all, all, window=none, region=none) -> S_OK
+d3d.CheckDeviceFormat(0, type=1, screen=22, usage=0x0, resource=3, format=25) -> S_OK
+frame 2, every call
+the 351 settings of list 1 again
+device1.GetAvailableTextureMem()
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 4, smoothed: yes, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: yes/yes, name: Made-up card [Pure HWVP, No AA]
+device1.CreateVertexBuffer(98304 bytes, usage=0x208, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x208, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x208, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x208, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+-- to 800x600
+-- result 0, hardware vertices: yes, windowed: yes, in a frame: no, size 800x600, its mode: window 800x600 format 22 smoothing 4, smoothed: yes, VSync: no, small versions: no/no, 16-bit textures: yes, largest texture 0/256, depth buffers: yes/yes, name: Made-up card [Pure HWVP, No AA]
+device1.CreateTexture(64x32, levels=1, usage=0x0, A8R8G8B8, MANAGED, made texture1) -> S_OK
+texture1.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 64x32) -> S_OK
+device1.CreateTexture(200x100, levels=1, usage=0x1, A8R8G8B8, DEFAULT, made texture2) -> S_OK
+device1.CreateVertexBuffer(2097152 bytes, usage=0x8, vertices=0x112, MANAGED, made vertices6) -> S_OK
+vertices6.Lock(offset=0, size=128, flags=0x0) -> S_OK
+vertices6.Unlock(128 bytes #ed9b341a7c24439c) -> S_OK
+device1.CreateIndexBuffer(131072 bytes, usage=0x8, INDEX16, MANAGED, made indices1) -> S_OK
+indices1.Lock(offset=0, size=12, flags=0x0) -> S_OK
+indices1.Unlock(12 bytes #a0cf2c09e129daf7) -> S_OK
+device1.BeginScene() -> S_OK
+device1.GetAvailableTextureMem()
+device1.SetTexture(0, texture1) -> S_OK
+vertices2.Lock(offset=0, size=80, flags=0x1000) -> S_OK
+vertices2.Unlock(80 bytes #c08555f0eac08bca) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.SetFVF(0x44) -> S_OK
+states ead3669a78170a00 = ZENABLE=0x1 FILLMODE=0x3 SHADEMODE=0x2 ZWRITEENABLE=0x1 ALPHATESTENABLE=0x0 LASTPIXEL=0x1 SRCBLEND=0x2 DESTBLEND=0x1 CULLMODE=0x3 ZFUNC=0x4 ALPHAFUNC=0x8 DITHERENABLE=0x0 ALPHABLENDENABLE=0x0 FOGENABLE=0x0 SPECULARENABLE=0x0 FOGTABLEMODE=0x0 RANGEFOGENABLE=0x0 STENCILENABLE=0x0 STENCILFAIL=0x1 STENCILZFAIL=0x1 STENCILPASS=0x1 STENCILFUNC=0x8 STENCILMASK=0xffffffff STENCILWRITEMASK=0xffffffff WRAP0=0x0 WRAP1=0x0 WRAP2=0x0 WRAP3=0x0 WRAP4=0x0 WRAP5=0x0 WRAP6=0x0 WRAP7=0x0 CLIPPING=0x1 LIGHTING=0x1 FOGVERTEXMODE=0x0 COLORVERTEX=0x1 LOCALVIEWER=0x1 NORMALIZENORMALS=0x0 DIFFUSEMATERIALSOURCE=0x1 SPECULARMATERIALSOURCE=0x2 AMBIENTMATERIALSOURCE=0x0 EMISSIVEMATERIALSOURCE=0x0 VERTEXBLEND=0x0 CLIPPLANEENABLE=0x0 POINTSPRITEENABLE=0x0 POINTSCALEENABLE=0x0 MULTISAMPLEANTIALIAS=0x1 MULTISAMPLEMASK=0xffffffff PATCHEDGESTYLE=0x0 DEBUGMONITORTOKEN=0x0 INDEXEDVERTEXBLENDENABLE=0x0 COLORWRITEENABLE=0xf BLENDOP=0x1 POSITIONDEGREE=0x3 NORMALDEGREE=0x1 SCISSORTESTENABLE=0x0 SLOPESCALEDEPTHBIAS=0x0 ANTIALIASEDLINEENABLE=0x0 MINTESSELLATIONLEVEL=0x3f800000 MAXTESSELLATIONLEVEL=0x3f800000 ADAPTIVETESS_X=0x0 ADAPTIVETESS_Y=0x0 ADAPTIVETESS_Z=0x3f800000 ADAPTIVETESS_W=0x0 ENABLEADAPTIVETESSELLATION=0x0 TWOSIDEDSTENCILMODE=0x0 CCW_STENCILFAIL=0x1 CCW_STENCILZFAIL=0x1 CCW_STENCILPASS=0x1 CCW_STENCILFUNC=0x8 COLORWRITEENABLE1=0xf COLORWRITEENABLE2=0xf COLORWRITEENABLE3=0xf SRGBWRITEENABLE=0x0 DEPTHBIAS=0x0 WRAP8=0x0 WRAP9=0x0 WRAP10=0x0 WRAP11=0x0 WRAP12=0x0 WRAP13=0x0 WRAP14=0x0 WRAP15=0x0 SEPARATEALPHABLENDENABLE=0x0 SRCBLENDALPHA=0x2 DESTBLENDALPHA=0x1 BLENDOPALPHA=0x1 stage0.COLOROP=0x4 stage0.COLORARG1=0x2 stage0.COLORARG2=0x1 stage0.ALPHAOP=0x2 stage0.ALPHAARG1=0x2 stage0.ALPHAARG2=0x1 stage0.TEXCOORDINDEX=0x0 stage0.TEXTURETRANSFORMFLAGS=0x0 stage0.COLORARG0=0x1 stage0.ALPHAARG0=0x1 stage0.RESULTARG=0x1 stage1.COLOROP=0x1 stage1.COLORARG1=0x2 stage1.COLORARG2=0x1 stage1.ALPHAOP=0x1 stage1.ALPHAARG1=0x2 stage1.ALPHAARG2=0x1 stage1.TEXCOORDINDEX=0x1 stage1.TEXTURETRANSFORMFLAGS=0x0 stage1.COLORARG0=0x1 stage1.ALPHAARG0=0x1 stage1.RESULTARG=0x1 stage2.COLOROP=0x1 stage2.COLORARG1=0x2 stage2.COLORARG2=0x1 stage2.ALPHAOP=0x1 stage2.ALPHAARG1=0x2 stage2.ALPHAARG2=0x1 stage2.TEXCOORDINDEX=0x2 stage2.TEXTURETRANSFORMFLAGS=0x0 stage2.COLORARG0=0x1 stage2.ALPHAARG0=0x1 stage2.RESULTARG=0x1 stage3.COLOROP=0x1 stage3.COLORARG1=0x2 stage3.COLORARG2=0x1 stage3.ALPHAOP=0x1 stage3.ALPHAARG1=0x2 stage3.ALPHAARG2=0x1 stage3.TEXCOORDINDEX=0x3 stage3.TEXTURETRANSFORMFLAGS=0x0 stage3.COLORARG0=0x1 stage3.ALPHAARG0=0x1 stage3.RESULTARG=0x1 stage4.COLOROP=0x1 stage4.COLORARG1=0x2 stage4.COLORARG2=0x1 stage4.ALPHAOP=0x1 stage4.ALPHAARG1=0x2 stage4.ALPHAARG2=0x1 stage4.TEXCOORDINDEX=0x4 stage4.TEXTURETRANSFORMFLAGS=0x0 stage4.COLORARG0=0x1 stage4.ALPHAARG0=0x1 stage4.RESULTARG=0x1 stage5.COLOROP=0x1 stage5.COLORARG1=0x2 stage5.COLORARG2=0x1 stage5.ALPHAOP=0x1 stage5.ALPHAARG1=0x2 stage5.ALPHAARG2=0x1 stage5.TEXCOORDINDEX=0x5 stage5.TEXTURETRANSFORMFLAGS=0x0 stage5.COLORARG0=0x1 stage5.ALPHAARG0=0x1 stage5.RESULTARG=0x1 stage6.COLOROP=0x1 stage6.COLORARG1=0x2 stage6.COLORARG2=0x1 stage6.ALPHAOP=0x1 stage6.ALPHAARG1=0x2 stage6.ALPHAARG2=0x1 stage6.TEXCOORDINDEX=0x6 stage6.TEXTURETRANSFORMFLAGS=0x0 stage6.COLORARG0=0x1 stage6.ALPHAARG0=0x1 stage6.RESULTARG=0x1 stage7.COLOROP=0x1 stage7.COLORARG1=0x2 stage7.COLORARG2=0x1 stage7.ALPHAOP=0x1 stage7.ALPHAARG1=0x2 stage7.ALPHAARG2=0x1 stage7.TEXCOORDINDEX=0x7 stage7.TEXTURETRANSFORMFLAGS=0x0 stage7.COLORARG0=0x1 stage7.ALPHAARG0=0x1 stage7.RESULTARG=0x1 vertices=0x44
+samplers 25e5867d632615b1 = sampler0.ADDRESSU=0x1 sampler0.ADDRESSV=0x1 sampler0.ADDRESSW=0x1 sampler0.BORDERCOLOR=0x0 sampler0.MAGFILTER=0x1 sampler0.MINFILTER=0x1 sampler0.MIPFILTER=0x0 sampler0.MIPMAPLODBIAS=0x0 sampler0.MAXMIPLEVEL=0x0 sampler0.MAXANISOTROPY=0x1 sampler0.SRGBTEXTURE=0x0 sampler0.ELEMENTINDEX=0x0 sampler0.DMAPOFFSET=0x0 sampler1.ADDRESSU=0x1 sampler1.ADDRESSV=0x1 sampler1.ADDRESSW=0x1 sampler1.BORDERCOLOR=0x0 sampler1.MAGFILTER=0x1 sampler1.MINFILTER=0x1 sampler1.MIPFILTER=0x0 sampler1.MIPMAPLODBIAS=0x0 sampler1.MAXMIPLEVEL=0x0 sampler1.MAXANISOTROPY=0x1 sampler1.SRGBTEXTURE=0x0 sampler1.ELEMENTINDEX=0x0 sampler1.DMAPOFFSET=0x0 sampler2.ADDRESSU=0x1 sampler2.ADDRESSV=0x1 sampler2.ADDRESSW=0x1 sampler2.BORDERCOLOR=0x0 sampler2.MAGFILTER=0x1 sampler2.MINFILTER=0x1 sampler2.MIPFILTER=0x0 sampler2.MIPMAPLODBIAS=0x0 sampler2.MAXMIPLEVEL=0x0 sampler2.MAXANISOTROPY=0x1 sampler2.SRGBTEXTURE=0x0 sampler2.ELEMENTINDEX=0x0 sampler2.DMAPOFFSET=0x0 sampler3.ADDRESSU=0x1 sampler3.ADDRESSV=0x1 sampler3.ADDRESSW=0x1 sampler3.BORDERCOLOR=0x0 sampler3.MAGFILTER=0x1 sampler3.MINFILTER=0x1 sampler3.MIPFILTER=0x0 sampler3.MIPMAPLODBIAS=0x0 sampler3.MAXMIPLEVEL=0x0 sampler3.MAXANISOTROPY=0x1 sampler3.SRGBTEXTURE=0x0 sampler3.ELEMENTINDEX=0x0 sampler3.DMAPOFFSET=0x0 sampler4.ADDRESSU=0x1 sampler4.ADDRESSV=0x1 sampler4.ADDRESSW=0x1 sampler4.BORDERCOLOR=0x0 sampler4.MAGFILTER=0x1 sampler4.MINFILTER=0x1 sampler4.MIPFILTER=0x0 sampler4.MIPMAPLODBIAS=0x0 sampler4.MAXMIPLEVEL=0x0 sampler4.MAXANISOTROPY=0x1 sampler4.SRGBTEXTURE=0x0 sampler4.ELEMENTINDEX=0x0 sampler4.DMAPOFFSET=0x0 sampler5.ADDRESSU=0x1 sampler5.ADDRESSV=0x1 sampler5.ADDRESSW=0x1 sampler5.BORDERCOLOR=0x0 sampler5.MAGFILTER=0x1 sampler5.MINFILTER=0x1 sampler5.MIPFILTER=0x0 sampler5.MIPMAPLODBIAS=0x0 sampler5.MAXMIPLEVEL=0x0 sampler5.MAXANISOTROPY=0x1 sampler5.SRGBTEXTURE=0x0 sampler5.ELEMENTINDEX=0x0 sampler5.DMAPOFFSET=0x0 sampler6.ADDRESSU=0x1 sampler6.ADDRESSV=0x1 sampler6.ADDRESSW=0x1 sampler6.BORDERCOLOR=0x0 sampler6.MAGFILTER=0x1 sampler6.MINFILTER=0x1 sampler6.MIPFILTER=0x0 sampler6.MIPMAPLODBIAS=0x0 sampler6.MAXMIPLEVEL=0x0 sampler6.MAXANISOTROPY=0x1 sampler6.SRGBTEXTURE=0x0 sampler6.ELEMENTINDEX=0x0 sampler6.DMAPOFFSET=0x0 sampler7.ADDRESSU=0x1 sampler7.ADDRESSV=0x1 sampler7.ADDRESSW=0x1 sampler7.BORDERCOLOR=0x0 sampler7.MAGFILTER=0x1 sampler7.MINFILTER=0x1 sampler7.MIPFILTER=0x0 sampler7.MIPMAPLODBIAS=0x0 sampler7.MAXMIPLEVEL=0x0 sampler7.MAXANISOTROPY=0x1 sampler7.SRGBTEXTURE=0x0 sampler7.ELEMENTINDEX=0x0 sampler7.DMAPOFFSET=0x0
+combination 1 = shape=triangle states=ead3669a78170a00 samplers=25e5867d632615b1 stride=20 target=X8R8G8B8 depth=D24X8 smoothing=4 pictures=0 lights=0
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=0) -> S_OK
+constants 44439f35eba92a82 = ALPHAREF=0x0 FOGCOLOR=0x0 FOGSTART=0x0 FOGEND=0x3f800000 FOGDENSITY=0x3f800000 STENCILREF=0x0 TEXTUREFACTOR=0xffffffff AMBIENT=0x0 POINTSIZE=0x3f800000 POINTSIZE_MIN=0x3f800000 POINTSCALE_A=0x3f800000 POINTSCALE_B=0x0 POINTSCALE_C=0x0 POINTSIZE_MAX=0x42800000 TWEENFACTOR=0x0 BLENDFACTOR=0xffffffff stage0.BUMPENVMAT00=0x0 stage0.BUMPENVMAT01=0x0 stage0.BUMPENVMAT10=0x0 stage0.BUMPENVMAT11=0x0 stage0.BUMPENVLSCALE=0x0 stage0.BUMPENVLOFFSET=0x0 stage0.CONSTANT=0x1 stage1.BUMPENVMAT00=0x0 stage1.BUMPENVMAT01=0x0 stage1.BUMPENVMAT10=0x0 stage1.BUMPENVMAT11=0x0 stage1.BUMPENVLSCALE=0x0 stage1.BUMPENVLOFFSET=0x0 stage1.CONSTANT=0x1 stage2.BUMPENVMAT00=0x0 stage2.BUMPENVMAT01=0x0 stage2.BUMPENVMAT10=0x0 stage2.BUMPENVMAT11=0x0 stage2.BUMPENVLSCALE=0x0 stage2.BUMPENVLOFFSET=0x0 stage2.CONSTANT=0x1 stage3.BUMPENVMAT00=0x0 stage3.BUMPENVMAT01=0x0 stage3.BUMPENVMAT10=0x0 stage3.BUMPENVMAT11=0x0 stage3.BUMPENVLSCALE=0x0 stage3.BUMPENVLOFFSET=0x0 stage3.CONSTANT=0x1 stage4.BUMPENVMAT00=0x0 stage4.BUMPENVMAT01=0x0 stage4.BUMPENVMAT10=0x0 stage4.BUMPENVMAT11=0x0 stage4.BUMPENVLSCALE=0x0 stage4.BUMPENVLOFFSET=0x0 stage4.CONSTANT=0x1 stage5.BUMPENVMAT00=0x0 stage5.BUMPENVMAT01=0x0 stage5.BUMPENVMAT10=0x0 stage5.BUMPENVMAT11=0x0 stage5.BUMPENVLSCALE=0x0 stage5.BUMPENVLOFFSET=0x0 stage5.CONSTANT=0x1 stage6.BUMPENVMAT00=0x0 stage6.BUMPENVMAT01=0x0 stage6.BUMPENVMAT10=0x0 stage6.BUMPENVMAT11=0x0 stage6.BUMPENVLSCALE=0x0 stage6.BUMPENVLOFFSET=0x0 stage6.CONSTANT=0x1 stage7.BUMPENVMAT00=0x0 stage7.BUMPENVMAT01=0x0 stage7.BUMPENVMAT10=0x0 stage7.BUMPENVMAT11=0x0 stage7.BUMPENVLSCALE=0x0 stage7.BUMPENVLOFFSET=0x0 stage7.CONSTANT=0x1
+  with states=ead3669a78170a00 samplers=25e5867d632615b1 constants=44439f35eba92a82 target0=backbuffer0[X8R8G8B8,800x600,smoothing4] depth=autodepth[D24X8,800x600,smoothing4] viewport=(0,0,800,600,0,1) scissor=off(0,0,800,600) stage0=texture1[A8R8G8B8,64x32,levels1,#f72641480c536123] world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride20#c08555f0eac08bca from=vertices2+0
+device1.SetStreamSource(0, vertices6, offset=0, stride=32) -> S_OK
+device1.SetIndices(indices1) -> S_OK
+device1.GetRenderTarget(0) -> S_OK
+device1.SetDepthStencilSurface(depth1[D24X8,1024x768,smoothing0]) -> S_OK
+texture2.GetSurfaceLevel(level=0) -> S_OK
+device1.SetRenderTarget(0, texture2.level0[A8R8G8B8,200x100,smoothing0]) -> S_OK
+texture2.level0.Release() -> 1
+device1.SetViewport((0,0,200,100,0,1)) -> S_OK
+device1.Clear((0,0,200,100), flags=0x1, 0x00000000, z=1, stencil=0) -> S_OK
+  with target0=texture2.level0[A8R8G8B8,200x100,smoothing0] depth=depth1[D24X8,1024x768,smoothing0] viewport=(0,0,200,100,0,1) scissor=off(0,0,200,100)
+-- end
+device1.SetFVF(0x0) -> S_OK
+device1.SetIndices(none) -> S_OK
+device1.SetStreamSource(0, none, offset=0, stride=0) -> S_OK
+device1.SetPixelShader(none) -> S_OK
+device1.SetVertexDeclaration(none) -> S_OK
+device1.SetVertexShader(none) -> S_OK
+device1.EvictManagedResources() -> S_OK
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+vertices6.Release() -> 0
+indices1.Release() -> 0
+device1.SetRenderTarget(0, backbuffer0[X8R8G8B8,800x600,smoothing4]) -> S_OK
+backbuffer0.GetDesc(X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=4/0, 800x600) -> S_OK
+device1.SetViewport((0,0,800,600,0,1)) -> S_OK
+backbuffer0.Release() -> 0
+device1.SetDepthStencilSurface(autodepth[D24X8,800x600,smoothing4]) -> S_OK
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+autodepth.Release() -> 0
+depth1.Release() -> 0
+device1.Release() -> 2
+d3d.Release() -> 0
+-- textures released later
+texture1.Release() -> 0
+texture2.Release() -> 0
+# end

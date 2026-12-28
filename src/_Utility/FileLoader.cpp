@@ -8,6 +8,7 @@
 #endif
 
 void ExitWithError(const char* message) {
+    debugf("The program ends, as artwork is missing: %s\n", message);
     PostMessageA(GetActiveWindow(), WM_SYSCOMMAND, SC_MINIMIZE, 0);
 
     MessageBoxA(GetDesktopWindow(), message, "Allegiance: Fatal modeler error", MB_ICONERROR);
@@ -36,14 +37,21 @@ public:
         return false;
     }
 
-    ZString GetFilePath(const ZString& path) {
-        TRef<ZFile> file;
-
-        for (auto entry : m_vPaths) {
-            file = new ZFile(entry + "/" + path, OF_READ | OF_SHARE_DENY_WRITE);
+    ZString FindFilePath(const ZString& path) {
+        for (const auto& entry : m_vPaths) {
+            ZString strFull = entry + "/" + path;
+            TRef<ZFile> file = new ZFile(strFull, OF_READ | OF_SHARE_DENY_WRITE);
             if (file->IsValid()) {
-                return entry + "/" + path;
+                return strFull;
             }
+        }
+        return "";
+    }
+
+    ZString GetFilePath(const ZString& path) {
+        ZString strFull = FindFilePath(path);
+        if (!strFull.IsEmpty()) {
+            return strFull;
         }
 
         ExitWithError("Artwork file could not be opened: " + path + ".");
@@ -103,6 +111,15 @@ public:
         }
 
         return m_loaderInner->HasFile(path);
+    }
+
+    ZString FindFilePath(const ZString& path) {
+        if (m_fileHashTable.DoesFileHaveHash(path)) {
+            TRef<ZFile> file = Verify(path);
+            return m_pathSecure + "/" + path;
+        }
+
+        return m_loaderInner->FindFilePath(path);
     }
 
     ZString GetFilePath(const ZString& path) {

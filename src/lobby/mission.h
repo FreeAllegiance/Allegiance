@@ -31,9 +31,10 @@ public:
     return fValid;
   }
 
+  // The number that servers and players use for this game: random, and only good for looking it up in s_missions
   DWORD GetCookie()
   {
-    return (DWORD) this;
+    return m_dwCookie;
   }
   FMD_LS_LOBBYMISSIONINFO * GetMissionInfo()
   {
@@ -56,29 +57,22 @@ public:
 
   void RemovePlayer();
 
-  CFLClient * GetCreator()
-  {
-    return m_pClientCreator;
-  }
+  CFMConnection * GetCreator(); // NULL if there is none, or they have left
 
   void NotifyCreator();
 
-  static CFLMission * FromCookie(DWORD dwCookie)
-  {
-    CFLMission * pMission = (CFLMission*) dwCookie;
-    if (pMission->IsValidThisPtr())
-      return pMission;
-    else
-      return NULL;
-  }
+  static CFLMission * FromCookie(DWORD dwCookie); // NULL if there is no such game (any more)
+  static CFLMission * FromCookie(DWORD dwCookie, const CFLServer * pServer); // and NULL if it's another server's
 
-    
   
 private:
   static const DWORD c_dwID;
+  static std::map<DWORD, CFLMission*> s_missions; // every game, by its cookie
+  static DWORD NewCookie();
+  const DWORD               m_dwCookie;
   FMD_LS_LOBBYMISSIONINFO * m_plmi;
   CFLServer *               m_pServer;
-  CFLClient *               m_pClientCreator; // to notify them when the game is ready to go
+  DWORD                     m_idCreator; // their connection, to notify them when the game is ready to go. 0 if there is none
   bool                      m_fNotifiedCreator;
   DWORD                     m_dwID;
   int                       m_cPlayers;

@@ -13,6 +13,9 @@
 
 #include "allegdb.h"
 
+// Stands for no password on the way to the lobby and back, which needs a text there. JoinMission takes it away again
+const char* const c_szNoPassword = "PORKPORKPORK1234";
+
 // Stuff we need to logon
 BEGIN_QUERY(CQLogonStats, true, 
   TEXT("{call GetLogonStats(?, ?, ?)}"))
@@ -54,7 +57,8 @@ BEGIN_QUERY(CQLogonStats, true,
   // BT - STEAM
   int8	steamAuthTicket[1024];		// BT - STEAM
   uint32	steamAuthTicketLength;	// BT - STEAM
-  uint64	steamID;				// BT - STEAM
+  uint64	steamID = 0;			// BT - STEAM - stays 0 if nobody asked Steam
+  bool	fSteamSession = false;		// Steam has an open session for steamID, which GotLogonDetails has to end or keep with the connection
   char	szDrmHash[256];				// BT - STEAM - The DRM hash will only be sent when the allegiance client is an official Steam release build.
 
   BEGIN_COLUMN_MAP(CQLogonStatsData)

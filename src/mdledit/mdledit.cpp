@@ -19,6 +19,7 @@
 #include "main.h"
 #include "../Inc/regkey.h"
 
+#include "PictureLoader.h"
 #include "VideoSettingsDX9.h"
 
 //////////////////////////////////////////////////////////////////////////////
@@ -758,15 +759,12 @@ public:
 
 	ZFile * pFile = (ZFile*) zf;
 		
-		D3DXIMAGE_INFO fileInfo;
-		D3DXGetImageInfoFromFileInMemory(	pFile->GetPointer(),
-												pFile->GetLength(),
-												&fileInfo );
+		PictureInfo fileInfo;
+		ReadPictureInfo( pFile->GetPointer(), pFile->GetLength(), fileInfo );
 		
-		WinPoint targetSize( fileInfo.Width, fileInfo.Height );
+		WinPoint targetSize( fileInfo.width, fileInfo.height );
 		TRef<Surface> psurface =
-			m_pengine->CreateSurfaceD3DX(
-				&fileInfo,
+			m_pengine->CreateSurfaceFromFile(
 				&targetSize,
 				zf,
 				true,

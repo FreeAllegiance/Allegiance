@@ -28,6 +28,16 @@ class MessageBoxImpl :
     TRef<IEventSink>             m_peventSink;
     TRef<ITimerEventSource>      m_ptimerEventSource;
 
+    // the newer look
+    ITimerEventSource*           m_pwindowTimer;    // no reference: the window keeps some of its boxes
+    MessageBoxDrawer             m_fnDraw;          // null once it has been asked, or for the old panel
+    MessageBoxContent            m_content;
+    TRef<ButtonPane>             m_pbuttonCheck;
+    TRef<Image>                  m_pimageNew;       // null for the old panel
+    TRef<WrapImage>              m_pwrapImageNew;   // shows m_pimageNew, or nothing until the delay is over
+    int                          m_idChosen;        // the button that was clicked, until the next frame, or 0
+    TRef<IEventSink>             m_pchosenSink;
+
 public:
     MessageBoxImpl(
         ITimerEventSource* ptimerEventSource,
@@ -36,10 +46,17 @@ public:
         ButtonPane*        pbuttonIn,
         bool               fAddDefaultButton,
         ButtonPane*        pbuttonCancel,
-        float              paintDelay
+        float              paintDelay,
+        const MessageBoxDrawer& fnDraw
     ) :
-        m_pmodeler(pmodeler)
+        m_pmodeler(pmodeler),
+        m_pwindowTimer(ptimerEventSource),
+        m_fnDraw(fnDraw),
+        m_idChosen(0)
     {
+        m_content.strText = str;
+        m_content.bChecked = false;
+
         m_pwrapImage = new WrapImage(Image::GetEmpty()); //Fix memory leak -Imago 8/2/09
 
 		// Need a background with colour key.
@@ -131,6 +148,26 @@ public:
         if (m_peventSink != NULL) {
             m_ptimerEventSource->RemoveSink(m_peventSink);
         }
+        ForgetChoice();
+    }
+
+    // A click on a button of the newer look. Closing the box takes its script away, so that waits until the click has been dealt with.
+    void Choose(int id)
+    {
+        if (m_idChosen == 0) {
+            m_idChosen = id;
+            m_pchosenSink = IEventSink::CreateDelegate(this);
+            m_pwindowTimer->AddSink(m_pchosenSink, 0.0f);
+        }
+    }
+
+    void ForgetChoice()
+    {
+        m_idChosen = 0;
+        if (m_pchosenSink != NULL) {
+            m_pwindowTimer->RemoveSink(m_pchosenSink);
+            m_pchosenSink = NULL;
+        }
     }
 
     void Close(int id)
@@ -158,6 +195,10 @@ public:
             Close(IDOK);
         } else if (m_pbuttonCancel && pevent == m_pbuttonCancel->GetEventSource()) {
             Close(IDCANCEL);
+        } else if (m_idChosen != 0) {
+            const int id = m_idChosen;
+            ForgetChoice();
+            Close(id);
         } else {
             //
             // Timer
@@ -166,7 +207,11 @@ public:
             ZAssert(m_peventSink != NULL);
 
             m_peventSink = NULL;
-            m_pwrapImage->SetImage(IPopup::GetImage(m_pmodeler->GetEngine()));
+            if (m_pwrapImageNew) {
+                m_pwrapImageNew->SetImage(m_pimageNew);
+            } else {
+                m_pwrapImage->SetImage(IPopup::GetImage(m_pmodeler->GetEngine()));
+            }
         }
 
         return false;
@@ -216,9 +261,48 @@ public:
         return m_pwrapImage;
     }
 
+    // The container asks this first when the box opens. The newer look is made then and not before, so that it knows of the check box.
+    bool FillsWindow() override
+    {
+        if (m_fnDraw) {
+            MessageBoxDrawer fnDraw;
+            fnDraw.swap(m_fnDraw);
+
+            m_content.bOK = m_pbuttonOK != NULL;
+            m_content.bCancel = m_pbuttonCancel != NULL;
+            m_content.fnChoose = [this](int id) { Choose(id); };
+            m_content.fnCheck = [this](bool bChecked) { m_pbuttonCheck->SetChecked(bChecked); };
+            m_pimageNew = fnDraw(m_content);
+        }
+        return m_pimageNew != NULL;
+    }
+
+    TRef<Image> GetImage(Engine* pengine) override
+    {
+        if (!FillsWindow()) {
+            return IPopup::GetImage(pengine);
+        }
+        m_pwrapImageNew = new WrapImage(m_peventSink != NULL ? Image::GetEmpty() : (Image*)m_pimageNew);
+        return (Image*)m_pwrapImageNew;
+    }
+
+    // Closed, by a button or by the game
+    void OnClose() override
+    {
+        ForgetChoice();
+    }
+
     IntegerEventSourceImpl* GetEventSource()
     {
         return m_psource;
+    }
+
+    void AddCheckBox(ButtonPane* pbutton, const ZString& strLabel) override
+    {
+        m_pbuttonCheck = pbutton;
+        m_content.strCheckBox = strLabel;
+        m_content.bChecked = pbutton->GetChecked();
+        m_ppane->InsertAtBottom(pbutton);
     }
 };
 
@@ -229,7 +313,8 @@ TRef<IMessageBox> CreateMessageBox(
     ButtonPane*        pbuttonIn, 
     bool               fAddDefaultButton,
     ButtonPane*        pbuttonCancel,
-    float              paintDelay
+    float              paintDelay,
+    const MessageBoxDrawer& fnDraw
 ) {
-    return new MessageBoxImpl(ptimerEventSource, pmodeler, str, pbuttonIn, fAddDefaultButton, pbuttonCancel, paintDelay);
+    return new MessageBoxImpl(ptimerEventSource, pmodeler, str, pbuttonIn, fAddDefaultButton, pbuttonCancel, paintDelay, fnDraw);
 }

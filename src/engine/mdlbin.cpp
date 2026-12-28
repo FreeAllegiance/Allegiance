@@ -3,10 +3,12 @@
 #include "mdl.h"
 
 #include <base.h>
+#include <loadtimer.h>
 
 #include "enginep.h"
 #include "model.h"
 #include "namespace.h"
+#include "VRAMManager.h"
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -252,6 +254,7 @@ private:
         // Imports
         //
 
+        bool bAnimated = false;
         m_pobjectImports.SetCount(countImports);
         for(index = 0; index < countImports; index++) {
             DWORD indexLibrary = ReadDWORD();
@@ -264,6 +267,7 @@ private:
             ZAssert(pobject != NULL);
 
             m_pobjectImports.Set(index, pobject);
+            bAnimated = bAnimated || str == "FrameImage";
         }
 
         //
@@ -280,7 +284,10 @@ private:
         //
         // Definitions
         //
+        // A FrameImage reads the picture it is made from, which is in the same file, so that picture keeps a copy in memory.
+        //
 
+        CVRAMManager::CKeepCopies keepCopies(bAnimated);
         for(index = 0; index < countExports + countDefinitions; index++) {
             DWORD indexObject = ReadDWORD();
             m_pobjects.Set(indexObject, ReadObject());
@@ -313,7 +320,10 @@ public:
         m_strName(strName)
     {
         m_pfile = pfile;
-        m_pdata = pfile->GetPointer(false, false);
+        {
+            LoadTimer timer(&g_loadTimes.secondsFiles);
+            m_pdata = pfile->GetPointer(false, false);
+        }
         ReadFile();
         m_pdata = NULL;
         m_pfile = NULL;

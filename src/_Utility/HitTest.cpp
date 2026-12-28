@@ -10,6 +10,7 @@
 **  History:
 */
 #include "pch.h"
+#include <loadtimer.h>
 
 void    HitTest::SetBB(Time     start,
                        Time     stop,
@@ -664,6 +665,9 @@ MultiHullBase*  HitTest::Load(const char*    pszFileName)
     if (!bFound)
     {
         assert (pMultiHull == NULL);
+
+        LoadTimer timer(&g_loadTimes.secondsHulls);
+        ++g_loadTimes.cHulls;
 
         //First time we've seen this file ... read it in.
         char    artwork[MAX_PATH];

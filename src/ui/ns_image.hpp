@@ -3,7 +3,9 @@
 
 #include "ui.h"
 #include "items.hpp"
+#include "drawing.hpp"
 #include "D3DDevice9.h"
+#include "PictureLoader.h"
 
 TRef<ConstantImage> LoadImageFile(LuaScriptContext& context, std::string path) {
     std::string fullpath = context.FindPath(path);
@@ -20,20 +22,15 @@ TRef<ConstantImage> LoadImageFile(LuaScriptContext& context, std::string path) {
     TRef<ZFile> zf = new ZFile(pathString, OF_READ | OF_SHARE_DENY_WRITE);
     ZFile * pFile = (ZFile*)zf;
 
-    D3DXIMAGE_INFO fileInfo;
-    if (D3DXGetImageInfoFromFileInMemory(pFile->GetPointer(),
-        pFile->GetLength(),
-        &fileInfo) == D3D_OK)
+    PictureInfo fileInfo;
+    if (SUCCEEDED(ReadPictureInfo(pFile->GetPointer(), pFile->GetLength(), fileInfo)))
     {
-        _ASSERT(fileInfo.ResourceType == D3DRTYPE_TEXTURE);
-
         // We can resize non-UI textures.
-        WinPoint targetSize(fileInfo.Width, fileInfo.Height);
+        WinPoint targetSize(fileInfo.width, fileInfo.height);
 
         // For D3D9, we only allow black colour keys.
         TRef<Surface> psurface =
-            pEngine->CreateSurfaceD3DX(
-                &fileInfo,
+            pEngine->CreateSurfaceFromFile(
                 &targetSize,
                 zf,
                 false,
@@ -92,8 +89,23 @@ public:
         table["MouseEvent"] = [](const TRef<Image>& image) {
             return (TRef<Image>)new MouseEventImage(image);
         };
+        table["Undetectable"] = [](const TRef<Image>& image) {
+            // the mouse goes through it
+            return CreateUndetectableImage(image);
+        };
         table["File"] = [&context](std::string path) {
             return (TRef<ConstantImage>)LoadImageFile(context, path);
+        };
+        table["Drawing"] = [&context](const TRef<PointValue>& size, sol::object scale, const TRef<PointValue>& origin, sol::table shapes) {
+            return CreateDrawing(context.GetEngine(), size, wrapValue<float>(scale), origin, shapes);
+        };
+        table["RoundedBox"] = [&context](const TRef<PointValue>& size, sol::table options) {
+            sol::object radius = options["Radius"];
+            sol::object width = options["Width"];
+            return CreateRoundedBox(context.GetEngine(), size,
+                radius.valid() ? wrapValue<float>(radius) : (TRef<Number>)new Number(0.0f),
+                width.valid() ? wrapValue<float>(width) : (TRef<Number>)new Number(1.0f),
+                options);
         };
         table["Group"] = [](sol::object list) {
             if (list.is<TRef<ImageList>>()) {
@@ -174,6 +186,29 @@ public:
             }, list);
         };
 
+        table["StackHorizontal"] = [](sol::table list, sol::optional<sol::object> separation) {
+            TRef<GroupImage> pgroup = new GroupImage();
+
+            TRef<Number> pZero = new Number(0.0f);
+            TRef<Number> offset_x = pZero;
+
+            int count = list.size();
+            for (int i = 1; i <= count; ++i) {
+                TRef<Image> child = list.get<const TRef<Image>&>(i);
+                if (!child) {
+                    throw std::runtime_error("Element in group should not be null");
+                }
+                pgroup->AddImageToTop(ImageTransform::Translate(child, PointTransform::Create(offset_x, pZero)));
+
+                offset_x = NumberTransform::Add(offset_x, PointTransform::X(ImageTransform::Size(child)));
+                if (separation) {
+                    offset_x = NumberTransform::Add(offset_x, wrapValue<float>(separation.value()));
+                }
+            }
+
+            return (TRef<Image>)pgroup;
+        };
+
         table["Switch"] = [&context](sol::object value, sol::table table) {
             int count = table.size();
 
@@ -226,26 +261,33 @@ public:
             }
             throw std::runtime_error("Expected value argument of Image.Switch to be either a wrapped or unwrapped bool, int, or string");
         };
+        // All of the text that this script makes from here on gets a thin dark edge, so that it can be read without a ground behind it. The number is
+        // how dark, from 0 to 1, and it may change. With 0 nothing more is drawn. Dark letters never have one.
+        const auto pedge = std::make_shared<TRef<Number>>();
+        table["SetTextEdge"] = [pedge](sol::object darkness) {
+            *pedge = wrapValue<float>(darkness);
+        };
         table["String"] = sol::overload(
-            [](const TRef<FontValue>& font, const TRef<ColorValue>& color, sol::object width, sol::object string, sol::optional<Justification> justification_arg) {
-                return ImageTransform::String(font, color, wrapValue<float>(width), wrapString(string), justification_arg.value_or(JustifyLeft()), new Number(0.0f));
+            [pedge](const TRef<FontValue>& font, const TRef<ColorValue>& color, sol::object width, sol::object string, sol::optional<Justification> justification_arg) {
+                return ImageTransform::String(font, color, wrapValue<float>(width), wrapString(string), justification_arg.value_or(JustifyLeft()), new Number(0.0f), *pedge);
             },
-            [](const TRef<FontValue>& font, const TRef<ColorValue>& color, sol::object string) {
+            [pedge](const TRef<FontValue>& font, const TRef<ColorValue>& color, sol::object string) {
 
                 TRef<Number> width = new Number(10000); //something large as default
                 Justification justification = JustifyLeft();
                 TRef<Number> separation = new Number(0.0f);
 
-                return ImageTransform::String(font, color, width, wrapString(string), justification, separation);
+                return ImageTransform::String(font, color, width, wrapString(string), justification, separation, *pedge);
             },
-            [](const TRef<FontValue>& font, const TRef<ColorValue>& color, sol::object string, sol::table object) {
+            [pedge](const TRef<FontValue>& font, const TRef<ColorValue>& color, sol::object string, sol::table object) {
 
                 TRef<Number> width = new Number(10000); //something large as default
                 Justification justification = JustifyLeft();
                 TRef<Number> separation = new Number(0.0f);
+                bool bShorten = false;
 
                 if (object) {
-                    object.for_each([&width, &justification, &separation](sol::object key, sol::object value) {
+                    object.for_each([&width, &justification, &separation, &bShorten](sol::object key, sol::object value) {
                         std::string strKey = key.as<std::string>();
                         if (strKey == "Width") {
                             width = wrapValue<float>(value);
@@ -256,13 +298,21 @@ public:
                         else if (strKey == "Justification") {
                             justification = value.as<Justification>();
                         }
+                        else if (strKey == "Shorten") {
+                            // one line, ending in "..." if it is wider than Width
+                            bShorten = value.as<bool>();
+                        }
                         else {
                             throw std::runtime_error("Unknown key.");
                         }
                     });
                 }
 
-                return ImageTransform::String(font, color, width, wrapString(string), justification, separation);
+                TRef<StringValue> text = wrapString(string);
+                if (bShorten) {
+                    text = ImageTransform::Shorten(font, width, text);
+                }
+                return ImageTransform::String(font, color, width, text, justification, separation, *pedge);
             }
         );
         table["Translate"] = [](const TRef<Image>& pimage, const TRef<PointValue>& pPoint) {

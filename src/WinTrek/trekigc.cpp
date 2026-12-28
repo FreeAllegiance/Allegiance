@@ -12,12 +12,66 @@
 */
 
 #include "pch.h"
+#include <serverversion.h>
+#include "symbolpictures.h"
+#include "skyclouds.h"
+#include "skynight.h"
+#include "skyworlds.h"
+#include "GameScreen.h"
+#include <map>
+#include "teamcolor.h"
+#include "hangarbuttons.h"
+#include "homewindows.h"
 #include <stddef.h>
 #include "training.h"
+#include "localtest.h"
 #include "regkey.h"
 #include <zreg.h>
+#include <loadtimer.h>
 #include "badwords.h"
 #include "valuetransform.h"
+#include "shrinkbatch.h"
+#include <framesteps.h>
+
+static bool ModernSkyPictures()
+{
+    static const bool modern = UseSkyPictures(GetWindow()->IsModernHUD(),
+        GetConfiguration()->GetBoolValue("Graphics.ModernSkies", true));
+    return modern;
+}
+
+static TRef<Image> LoadSkyPicture(const std::string& file, int side)
+{
+    // Never destroyed: at the end of the program the engine that made the pictures is gone before this would be.
+    static std::map<std::string, TRef<Image>>& pictures = *new std::map<std::string, TRef<Image>>;
+    if (file.empty())
+        return nullptr;
+
+    auto found = pictures.find(file);
+    if (found != pictures.end())
+        return found->second;
+
+    const ZString path(file.c_str());
+    const DWORD attributes = GetFileAttributesA(GetModeler()->GetArtPath() + "/" + path);
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
+        return nullptr;
+
+    TRef<ZFile> pfile = GetModeler()->GetFile(path, "", false);
+    if (!pfile)
+        return nullptr;
+
+    const int limit = GetGameScreen().largestTexture;
+    while (side > limit && side > 1)
+        side /= 2;
+    WinPoint size(side, side);
+    TRef<Surface> surface = GetModeler()->GetEngine()->CreateSurfaceFromFile(&size, pfile, false, Color(0, 0, 0), path);
+    if (!surface)
+        return nullptr;
+
+    TRef<Image> image = new ConstantImage(surface, path);
+    pictures.emplace(file, image);
+    return image;
+}
 
 class ClusterSiteImpl : public ClusterSite
 {
@@ -242,7 +296,11 @@ class ClusterSiteImpl : public ClusterSite
 
         HRESULT AddPoster(const char* textureName, const Vector& vec, float radius)
         {
-            TRef<Image> pimage = GetWindow()->GetModeler()->LoadImage(textureName, true);
+            const Vector light = m_pcluster->GetLightDirection();
+            const int turn = SkyTurn({vec.X(), vec.Y(), vec.Z()}, {light.X(), light.Y(), light.Z()});
+            TRef<Image> pimage = LoadSkyPicture(SkyWorldFile(textureName, turn, ModernSkyPictures()), c_skyDisc);
+            if (!pimage)
+                pimage = GetWindow()->GetModeler()->LoadImage(textureName, true);
 
             if (pimage) {
                 m_pposterImage->AddPoster(pimage, vec, radius);
@@ -258,6 +316,16 @@ class ClusterSiteImpl : public ClusterSite
 
             if (pns) {
                 m_pgeoEnvironment = Geo::Cast(pns->FindMember("object"));
+                const bool modern = ModernSkyPictures();
+                const std::string night = NightSkyFile(pszName, m_pcluster->GetObjectID(), modern);
+                TRef<Image> image = LoadSkyPicture(night, c_skyCloud);
+                if (!image)
+                    image = LoadSkyPicture(SharpCloudFile(pszName, modern), c_skyCloud);
+                if (image && m_pgeoEnvironment) {
+                    TextureGeo* texture = m_pgeoEnvironment->GetTextureGeo();
+                    if (texture)
+                        m_pgeoEnvironment = new TextureGeo(texture->GetGeo(), image);
+                }
             }
         }
 
@@ -465,7 +533,7 @@ private:
     bool IsRelative()
     {
         return m_pmodel == trekClient.GetShip()
-            && GetWindow()->GetCameraMode() == TrekWindow::cmCockpit;
+            && TrekWindow::InternalCamera(GetWindow()->GetCameraMode());
     }
 
 public:
@@ -1413,6 +1481,23 @@ public:
     };
 };
 
+// The time for what a thing draws besides its model: smoke, fire and sparks, the light where it was hit, and its trail of light.
+class SmokeTime : public Number
+{
+    SmokeSteps m_steps;
+
+public:
+    SmokeTime(Number* ptime) :
+        Number(ptime)
+    {
+    }
+
+    void Evaluate()
+    {
+        GetValueInternal() = m_steps.GetTime(Number::Cast(GetChild(0))->GetValue());
+    }
+};
+
 class ThingSiteImpl : public ThingSitePrivate
 {
     public:
@@ -1830,7 +1915,7 @@ class ThingSiteImpl : public ThingSitePrivate
                 m_pthing =
                     ThingGeo::Create(
                         GetWindow()->GetModeler(),
-                        GetWindow()->GetTime()
+                        new SmokeTime(GetWindow()->GetTime())
                     );
                 m_pthingGeo = m_pthing->GetGeo();
 
@@ -1844,6 +1929,8 @@ class ThingSiteImpl : public ThingSitePrivate
                 {
                     pimageTexture = GetModeler()->LoadImage(textureName, false);
                 }
+                if (!textureName && m_pmodel && m_pmodel->GetObjectType() == OT_asteroid)
+                    pimageTexture = LoadSkyPicture(SkyRockFile(modelName, ModernSkyPictures()), c_skyRock);
 
                 TRef<INameSpace> pns = GetModeler()->GetNameSpace(modelName);
 
@@ -2034,7 +2121,7 @@ class ThingSiteImpl : public ThingSitePrivate
                                     pcs->SetClusterAssetMask(pcs->GetClusterAssetMask() | c_amEnemyTeleport);
 
                                     trekClient.PostText(true, START_COLOR_STRING "%s %s" END_COLOR_STRING " spotted in %s",
-                                                        (PCC) ConvertColorToString (pside->GetColor ()), pside->GetName(), GetModelName(pmodel), pcluster->GetName());
+                                                        (PCC) ConvertColorToString (GetTeamColor(pside)), pside->GetName(), GetModelName(pmodel), pcluster->GetName());
                                 }
                                 else
                                 {
@@ -2056,6 +2143,14 @@ class ThingSiteImpl : public ThingSitePrivate
 
         void UpdateSideVisibility(ImodelIGC* pmodel, IclusterIGC* pcluster)
         {
+            // In a sector that we only look at, the server shows no ship that our team doesn't see, so none of them ever blinks or hides
+            if (m_bIsShip && trekClient.IsShownByLook((IshipIGC*)pmodel, pcluster))
+            {
+                m_sideVisibility.fVisible(true);
+                m_sideVisibility.CurrentEyed(true);
+                return;
+            }
+
 			//Xynth #100 7/2010
 			bool currentEye = false;
             //We can only update it if we have one & if the client is actually on a side.
@@ -2594,71 +2689,95 @@ ImissionIGC*    WinTrekClient::ResetStaticData (void)
     return m_pCoreIGC;
 }
 
-IpartIGC*   WinTrekClient::GetCargoPart(void)
+bool WinTrekClient::ResetStaticData(const char* szIGCStaticFile, ImissionIGC** ppStaticIGC, Time tNow, bool bEncrypt)
 {
-    assert (mountSelected < 0 && mountSelected >= -c_maxCargo);
+    LoadTimer timerTotal;
+    double secondsFinish = 0.0;
+    bool bLoaded;
+    g_loadTimes = LoadTimes();
 
-    IpartIGC* ppart = GetShip()->GetMountedPart(NA, mountSelected);
-
-    // make sure it's the first item of a grouped set of items.  
-    if (mountSelected < -1) // first item in the list is always the first item of its type
     {
-        mountSelected++;
-        NextCargoPart();
-        ppart = GetShip()->GetSourceShip()->GetMountedPart(NA, mountSelected);
+        // Nothing draws until this returns, so the large pictures can wait for each other and be shrunk together.
+        ShrinkBatch batch;
+        bLoaded = BaseClient::ResetStaticData(szIGCStaticFile, ppStaticIGC, tNow, bEncrypt);
+        secondsFinish = timerTotal.GetSeconds();
+    }
+    secondsFinish = timerTotal.GetSeconds() - secondsFinish;
+
+    debugf("Core %s loaded in %.2f s: clearing the old game %.2f, models and pictures %.2f (opening %d files %.2f, "
+           "%d pictures %.2f), %d collision hulls %.2f, finishing pictures %.2f\n",
+           szIGCStaticFile, timerTotal.GetSeconds(), g_loadTimes.secondsFlush, g_loadTimes.secondsModels,
+           g_loadTimes.cFiles, g_loadTimes.secondsFiles, g_loadTimes.cPictures, g_loadTimes.secondsPictures,
+           g_loadTimes.cHulls, g_loadTimes.secondsHulls, secondsFinish);
+    return bLoaded;
+}
+
+bool    WinTrekClient::IsCargoItem(IshipIGC* pship, Mount mount)
+{
+    if (mount == c_mountNA)
+        return false;
+    if (pship->GetCash(CashSlotFromMount(mount)) > 0)
+        return true;        // cash doesn't stack
+    if (mount < c_mountNA)
+        return false;       // an empty cash-only slot
+
+    IpartIGC *ppart = pship->GetMountedPart(NA, mount);
+    IpartTypeIGC *ppartType = ppart ? ppart->GetPartType() : NULL;
+
+    // If this is ammo/missiles/etc or empty, is this the first instance of it?
+    ObjectType ot = ppart ? ppart->GetObjectType() : NA;
+    if (ppart == NULL || ot == OT_pack || ot == OT_magazine || ot == OT_dispenser)
+    {
+        for (Mount mountPrev = mount + 1; mountPrev < 0; ++mountPrev)
+        {
+            IpartIGC *ppartPrev = pship->GetMountedPart(NA, mountPrev);
+            IpartTypeIGC *ppartTypePrev = ppartPrev ? ppartPrev->GetPartType() : NULL;
+
+            if (ppartType == ppartTypePrev && pship->GetCash(CashSlotFromMount(mountPrev)) == 0)
+                return false;
+        }
     }
 
-    return ppart;
+    return true;
+}
+
+IpartIGC*   WinTrekClient::GetCargoPart(void)
+{
+    const Mount mount = GetSelectedCargoMount();
+    return mount < c_mountNA ? NULL : GetShip()->GetSourceShip()->GetMountedPart(NA, mount);
+}
+
+int     WinTrekClient::GetSelectedCash()
+{
+    const int slot = CashSlotFromMount(GetSelectedCargoMount());
+    return GetShip()->GetSourceShip()->GetCash(slot) > 0 ? slot : NA;
 }
 
 void    WinTrekClient::NextCargoPart(void)
 {
-    // select a real part or the first empty cargo slot
-    bool bFoundPart = false;
+    // select a real part, the first empty cargo slot or a piece of cash
     do
     {
-        --mountSelected;
-        if (mountSelected < -c_maxCargo)
+        if (--mountSelected < MountFromCashSlot(c_cCashOnlyMax - 1))
             mountSelected = -1;
-
-        IpartIGC *ppart = GetShip()->GetSourceShip()->GetMountedPart(NA, mountSelected);
-        IpartTypeIGC *ppartType = ppart ? ppart->GetPartType() : NULL;
-
-        bFoundPart = true;
-
-        // If this is ammo/missiles/etc, is this the first instance of this part?
-        ObjectType ot = ppart ? ppart->GetObjectType() : NA;
-        if (ppart == NULL || ot == OT_pack || ot == OT_magazine || ot == OT_dispenser)
-        {
-            for (Mount mountPrev = mountSelected + 1; mountPrev < 0; ++mountPrev)
-            {
-                IpartIGC *ppartPrev = GetShip()->GetSourceShip()->GetMountedPart(NA, mountPrev);
-                IpartTypeIGC *ppartTypePrev = ppartPrev ? ppartPrev->GetPartType() : NULL;
-
-                if (ppartType == ppartTypePrev)
-                {
-                    bFoundPart = false;
-                    break;
-                }
-            }
-        }
     }
-    while (!bFoundPart);
+    while (!IsCargoItem(GetShip()->GetSourceShip(), mountSelected));    // the first slot always is one
 }
 Mount     WinTrekClient::GetSelectedCargoMount() 
 { 
-    assert (mountSelected < 0 && mountSelected >= -c_maxCargo);
+    assert (mountSelected < 0 && mountSelected >= MountFromCashSlot(c_cCashOnlyMax - 1));
 
-    IpartIGC* ppart = GetShip()->GetSourceShip()->GetMountedPart(NA, mountSelected);
-
-    // make sure it's the first empty slot if it's a slot.  
-    if (mountSelected < -1 && !ppart)
-    {
-        mountSelected++;
+    // make sure it's the first item of a grouped set of items, and that there still is something in a cash-only slot
+    if (!IsCargoItem(GetShip()->GetSourceShip(), mountSelected))
         NextCargoPart();
-    }
 
     return mountSelected;
+}
+
+void      WinTrekClient::OnCashChanged(CashEvent event, Money amount)
+{
+    LocalTest::OnCash(event, amount);
+    GetCore()->GetIgcSite()->LoadoutChangeEvent(GetShip(), NULL, c_lcCargoSelectionChanged);
 }
 
 void      WinTrekClient::OnReload(IpartIGC* ppart, bool bConsumed)
@@ -2669,45 +2788,27 @@ void      WinTrekClient::OnReload(IpartIGC* ppart, bool bConsumed)
         GetCore()->GetIgcSite()->LoadoutChangeEvent(GetShip(), ppart, c_lcCargoSelectionChanged);
     }
 }
+bool      WinTrekClient::CanUseCargo(Mount mount, EquipmentType et, PartMask maxPartMask, IpartTypeIGC* pptNotThis)
+{
+    // a part that can trade places with the mounted one, or an empty slot for that
+    IshipIGC* pship = GetShip()->GetSourceShip();
+    if (mount < c_mountNA || pship->GetCash(CashSlotFromMount(mount)) > 0)
+        return false;
+    IpartIGC* ppart = pship->GetMountedPart(NA, mount);
+    return ppart
+        ? ppart->GetEquipmentType() == et && (ppart->GetPartType()->GetPartMask() & ~maxPartMask) == 0 && ppart->GetPartType() != pptNotThis
+        : pptNotThis != NULL;
+}
 bool      WinTrekClient::SelectCargoPartOfType(EquipmentType et, PartMask maxPartMask, IpartTypeIGC* pptNotThis)
 {
-    IpartIGC* ppartStart = GetCargoPart();
-        
-    if (ppartStart && (
-               (ppartStart->GetEquipmentType() != et) ||
-               ((ppartStart->GetPartType()->GetPartMask() & ~maxPartMask) != 0) ||
-               (ppartStart->GetPartType() == pptNotThis))
-        || (!ppartStart && !pptNotThis))
+    const Mount mountStart = GetSelectedCargoMount();
+    while (!CanUseCargo(mountSelected, et, maxPartMask, pptNotThis))
     {
-        IpartIGC* ppart;
-
-        do
-        {
-            NextCargoPart();                    
-            ppart = GetCargoPart();
-        }
-        while (ppart != ppartStart
-            &&  (
-                ppart && (
-                    ppart->GetEquipmentType() != et
-                    || ((ppart->GetPartType()->GetPartMask() & ~maxPartMask) != 0)
-                    || ppart->GetPartType() == pptNotThis)
-                || (!ppart && !pptNotThis)
-            )
-            );
-
-        if (ppart == ppartStart)
-        {
-            // no part in cargo found
-            return false;
-        }
-
-        return true;
+        NextCargoPart();
+        if (mountSelected == mountStart)
+            return false;   // no part in cargo found
     }
-    else
-    {
-        return true;
-    }
+    return true;
 }
 
 void WinTrekClient::LoadoutChangeEvent(IshipIGC* pship, IpartIGC* ppart, LoadoutChange lc)
@@ -2724,12 +2825,14 @@ void WinTrekClient::LoadoutChangeEvent(IshipIGC* pship, IpartIGC* ppart, Loadout
 
 IObject*    WinTrekClient::LoadRadarIcon(const char* szName)
 {
+    LoadTimer   timer(&g_loadTimes.secondsModels);
     Surface*    psurface;
 
     if (szName && (szName[0] != '\0'))
     {
         psurface = GetModeler()->LoadSurface(ZString(szName) + "bmp", true);
         assert (psurface);
+        RememberIconName(psurface, szName);
     }
     else
         psurface = NULL;
@@ -2741,7 +2844,7 @@ void WinTrekClient::ChangeCluster(IshipIGC*  pship, IclusterIGC* pclusterOld, Ic
 {
     if (pship == GetShip())
     {
-        if (pclusterOld && m_fm.IsConnected())
+        if (pclusterOld && m_fm.IsConnected() && pclusterOld != GetLookCluster())
             pclusterOld->SetActive(false);
 
         BaseClient::ChangeCluster(pship, pclusterOld, pclusterNew);
@@ -2779,9 +2882,12 @@ void WinTrekClient::ChangeCluster(IshipIGC*  pship, IclusterIGC* pclusterOld, Ic
             }
         }
 
-        // notify the UI of the change
-        GetWindow()->SetCluster(pclusterNew);
-        GetWindow()->PositionCommandView(NULL, 0.0f);
+        // notify the UI of the change. In F3 the sector that the player looks at stays on the screen, wherever the ship goes
+        if (!GetWindow()->IsLookOnScreen())
+        {
+            GetWindow()->SetCluster(pclusterNew);
+            GetWindow()->PositionCommandView(NULL, 0.0f);
+        }
         trekClient.GetClientEventSource()->OnClusterChanged(pclusterNew);
 
 		// pkk - fix for #9 - disable the afterburner on sector change
@@ -2837,7 +2943,8 @@ void WinTrekClient::ChangeStation(IshipIGC*  pship, IstationIGC* pstationOld, Is
                     if ((pstationNew->GetSide() != trekClient.GetSide()) && 
                         (trekClient.GetShip()->GetParentShip() == NULL) && 
                         (trekClient.GetShip()->GetChildShips()->n() != 0) &&
-                        (pstationNew->GetSide()->AlliedSides(pstationNew->GetSide(),trekClient.GetSide()))) {
+                        (pstationNew->GetSide()->AlliedSides(pstationNew->GetSide(),trekClient.GetSide())) &&
+                        HangarLaunchOpen(trekClient.GetSecondsToLaunch())) {
                         if (IsLockedDown())
                             EndLockDown(lockdownDonating | lockdownLoadout | lockdownTeleporting);
                         trekClient.BuyLoadout(trekClient.GetShip(), true);
@@ -2848,6 +2955,7 @@ void WinTrekClient::ChangeStation(IshipIGC*  pship, IstationIGC* pstationOld, Is
                     {
                         //if ((!Training::IsTraining ()) || (Training::GetTrainingMissionID () != Training::c_TM_5_Command_View))
                         {
+                            GetWindow()->TakeLookIntoBase(pstationNew->GetCluster());
                             GetWindow()->SetViewMode(trekClient.GetShip()->IsGhost() 
                                 ? TrekWindow::vmCommand : TrekWindow::vmHangar);
                             PlaySoundEffect(dockedSound);
@@ -2908,8 +3016,18 @@ void WinTrekClient::ChangeStation(IshipIGC*  pship, IstationIGC* pstationOld, Is
             GetWindow()->GetConsoleImage()->SetDisplayMDL(pszDisplayMDL);
             */
 
-            RequestViewCluster(NULL);
-            GetWindow()->OverrideCamera(trekClient.m_now, pstationOld, false);
+            if (GetWindow()->IsLookOnScreen() && pstationOld->GetSide() != GetSide())
+            {
+                // Rearmed at a base of an ally, and out again. No hangar was there in between, and F3 still shows the sector that the player
+                // looks at. In a base that was the view cluster too.
+                SetViewCluster(NULL);
+            }
+            else
+            {
+                LookAtSector(NULL);
+                RequestViewCluster(NULL);
+                GetWindow()->OverrideCamera(trekClient.m_now, pstationOld, false);
+            }
 
             //joyThrottle = true;
             //trekThrottle = -1.0f;
@@ -2922,6 +3040,8 @@ void WinTrekClient::ChangeStation(IshipIGC*  pship, IstationIGC* pstationOld, Is
 
 void WinTrekClient::OverrideCamera(ImodelIGC*  pmodel)
 {
+    if (GetWindow()->IsLookOnScreen())
+        return; // the player looks at another sector, so nothing shows the ship
     GetWindow()->OverrideCamera(trekClient.m_now, pmodel, false);
 }
 
@@ -2996,6 +3116,7 @@ void WinTrekClient::PostNotificationText(ImodelIGC* pmodel, bool bCritical, cons
         va_list vl;
         va_start(vl, pszText);
         _vsnprintf(bfr, size, pszText, vl);
+        bfr[size - 1] = 0; // it leaves out the ending when the text is too long
         va_end(vl);
 
         if (bCritical) 
@@ -3019,7 +3140,7 @@ void WinTrekClient::ActivateTeleportProbe(IprobeIGC* pprobe)
     {
         assert (pside);
         PostText(true, START_COLOR_STRING "%s %s" END_COLOR_STRING " active in %s",
-                 (PCC) ConvertColorToString (pside->GetColor ()), pside->GetName(), GetModelName(pprobe), pcluster->GetName());
+                 (PCC) ConvertColorToString (GetTeamColor(pside)), pside->GetName(), GetModelName(pprobe), pcluster->GetName());
     }
     else
     {
@@ -3050,7 +3171,7 @@ void WinTrekClient::DestroyTeleportProbe(IprobeIGC* pprobe)
         pcs->SetClusterAssetMask(am);
 
         PostText(false, START_COLOR_STRING "%s %s" END_COLOR_STRING " in %s was destroyed",
-                 (PCC) ConvertColorToString (pside->GetColor ()), pside->GetName(), GetModelName(pprobe), pcluster->GetName());
+                 (PCC) ConvertColorToString (GetTeamColor(pside)), pside->GetName(), GetModelName(pprobe), pcluster->GetName());
     }
     else
     {
@@ -3088,6 +3209,7 @@ void WinTrekClient::PostText(bool bCritical, const char* pszText, ...)
         va_list vl;
         va_start(vl, pszText);
         _vsnprintf(bfr, size, pszText, vl);
+        bfr[size - 1] = 0; // it leaves out the ending when the text is too long
         va_end(vl);
 
         PostPlainText(bCritical, bfr);
@@ -3096,7 +3218,24 @@ void WinTrekClient::PostText(bool bCritical, const char* pszText, ...)
 
 void WinTrekClient::EjectPlayer(ImodelIGC*  pcredit)
 {
+    if (GetWindow()->IsLookOnScreen())
+    {
+        // Destroyed while the player looks at another sector. That stays on the screen until we are in a base (TakeLookIntoBase)
+        GetWindow()->SetTarget(NULL, c_cidNone);
+        GetShip()->SetCluster(NULL);
+        return;
+    }
     GetWindow()->OverrideCamera(trekClient.m_now, pcredit, true);
+}
+
+ZString WinTrekClient::GetDefaultGameName()
+{
+    ZString strPilot(GetNameLogonZoneServer());
+    // without the rank or number that can follow it, such as "(2)"
+    int leftParen = strPilot.ReverseFind('(', 0);
+    if (leftParen > 1)
+        strPilot = strPilot.Left(leftParen);
+    return strPilot.IsEmpty() ? ZString("My game") : strPilot + "'s game";
 }
 
 ZString WinTrekClient::GetSavedCharacterName()
@@ -3166,6 +3305,10 @@ private:
     IAutoUpdateSink * m_pSink;
     bool              m_bConnectToLobby; // connect to lobby once completed
 
+    // for the new window, and null without it
+    ScriptText        m_pstrNewFile;
+    ScriptText        m_pstrNewTimeLeft;
+
 public:
 
     
@@ -3218,6 +3361,19 @@ public:
     Pane* GetPane()
     {
         return m_ppane;
+    }
+
+    // The same update in the look of the new screens, or null if its script failed. It opens in place of this window, which goes on
+    // getting the news of the update.
+    TRef<IPopup> CreateNewWindow(UiEngine& uiEngine)
+    {
+        ScriptValues values;
+        m_pstrNewFile = MakeText(values, "File");
+        m_pstrNewTimeLeft = MakeText(values, "Time left");
+        values["List"] = NumberExposer::Create(m_pModifiableNumberFileListPercent);
+        values["Check"] = NumberExposer::Create(m_pModifiableNumberVerifyPercent);
+        values["Download"] = NumberExposer::Create(m_pModifiableNumberDownloadPercent);
+        return CreateNewUpdatePopup(uiEngine, this, values, [this]() { OnButtonAbort(); });
     }
 
     bool OnButtonAbort()
@@ -3385,6 +3541,8 @@ public:
             sprintf(szBuffer, " (%i/%i)", m_cFilesCompleted, m_cTotalFiles);
                            
             m_pstrpaneCurrentFile->SetString(ZString(szCurrentFile) + ZString(szBuffer));
+            if (m_pstrNewFile)
+                SetText(m_pstrNewFile, GetUpdateFileText(szCurrentFile, m_cFilesCompleted, (int)m_cTotalFiles));
 
             m_szPrevCurrentFile = szCurrentFile;
         }
@@ -3392,6 +3550,8 @@ public:
         if (nEstimatedSecondsLeft != -1 && 
             m_pstrpaneApproxMinutes) // if they have an up-to-date art file
           m_pstrpaneApproxMinutes->SetString(ZString("Min Left ") + ZString((((int)nEstimatedSecondsLeft-1)/60)+1));
+        if (nEstimatedSecondsLeft != -1 && m_pstrNewTimeLeft)
+            SetText(m_pstrNewTimeLeft, GetUpdateTimeText((int)nEstimatedSecondsLeft));
 
         m_pModifiableNumberDownloadPercent->SetValue(float(cTotalBytes)/float(m_cGrandTotalBytes));
         m_pModifiableNumberDownloadPercent->Update();
@@ -3452,7 +3612,14 @@ IAutoUpdateSink * WinTrekClient::OnBeginAutoUpdate(IAutoUpdateSink * pSink, bool
 
     GetWindow()->RestoreCursor();
 
-    m_pAutoDownloadProgressDialogPopup = new AutoDownloadProgressDialogPopup(pSink, bConnectToLobby);
+    TRef<AutoDownloadProgressDialogPopup> pclassic = new AutoDownloadProgressDialogPopup(pSink, bConnectToLobby);
+    m_pAutoDownloadProgressDialogPopup = pclassic; // whatever opens below keeps it
+    if (UiEngine* puiEngine = GetWindow()->GetNewLook()) {
+        if (TRef<IPopup> ppopup = pclassic->CreateNewWindow(*puiEngine)) {
+            GetWindow()->GetPopupContainer()->OpenPopup(ppopup, false);
+            return m_pAutoDownloadProgressDialogPopup;
+        }
+    }
     Point point(150, 8); // match this with point in OnError()
     Rect rect(point, point);
     GetWindow()->GetPopupContainer()->OpenPopup(m_pAutoDownloadProgressDialogPopup, rect, false);
@@ -3470,9 +3637,7 @@ bool WinTrekClient::ShouldCheckFiles()
 
 void WinTrekClient::CreateMissionReq()
 {
-    GetWindow()->SetWaitCursor();
-    TRef<IMessageBox> pmsgBox = CreateMessageBox("Creating a game...", NULL, false);
-    GetWindow()->GetPopupContainer()->OpenPopup(pmsgBox, false);
+    GetWindow()->OpenJoiningBox("Creating a game...");
     BaseClient::CreateMissionReq();
 }
 // KGJV #114
@@ -3485,22 +3650,32 @@ void WinTrekClient::ServerListReq()
 	//}
 	BaseClient::ServerListReq();
 }
-void WinTrekClient::CreateMissionReq(const char *szServer,const char *szAddr, const char *szIGCStaticFile, const char *szGameName)
+void WinTrekClient::CreateMissionReq(const char *szServer,const char *szAddr, const char *szIGCStaticFile, const char *szGameName, const char *szPassword)
 {
-    GetWindow()->SetWaitCursor();
-    TRef<IMessageBox> pmsgBox = CreateMessageBox("Creating a game...", NULL, false);
-    GetWindow()->GetPopupContainer()->OpenPopup(pmsgBox, false);
-	BaseClient::CreateMissionReq(szServer,szAddr,szIGCStaticFile,szGameName);
+    GetWindow()->OpenJoiningBox("Creating a game...");
+	BaseClient::CreateMissionReq(szServer,szAddr,szIGCStaticFile,szGameName,szPassword);
 }
 
 void WinTrekClient::JoinMission(MissionInfo * pMission, const char* szMissionPassword)
 {
-    GetWindow()->SetWaitCursor();
-    TRef<IMessageBox> pmsgBox = CreateMessageBox("Joining the game...", NULL, false);
-    GetWindow()->GetPopupContainer()->OpenPopup(pmsgBox, false);
+    GetWindow()->OpenJoiningBox("Joining the game...");
     BaseClient::JoinMission(pMission, szMissionPassword);
 }
 
+
+// What to tell the player when a game server refuses them. Version refusals are recognised by the text that
+// src/FedSrv/FedSrv.CPP sends, because running servers will keep sending it. Any other reason is returned unchanged.
+const char* WinTrekClient::GetServerRefusalMessage(const char* szReason)
+{
+    if (szReason)
+    {
+        if (strstr(szReason, "is out-of-date"))
+            return "This server is running an older version. Please choose another game.";
+        if (strstr(szReason, "has a newer version than you"))
+            return "Your game is out of date. Restart Steam to update it, then try again.";
+    }
+    return szReason;
+}
 
 void WinTrekClient::OnLogonAck(bool fValidated, bool bRetry, LPCSTR szFailureReason)
 {
@@ -3522,7 +3697,7 @@ void WinTrekClient::OnLogonAck(bool fValidated, bool bRetry, LPCSTR szFailureRea
     else
     {
         Disconnect();
-        GetClientEventSource()->OnLogonGameServerFailed(bRetry, szFailureReason);
+        GetClientEventSource()->OnLogonGameServerFailed(bRetry, GetServerRefusalMessage(szFailureReason));
         g_bQuickstart = false;
     }
 }
@@ -3532,8 +3707,9 @@ void WinTrekClient::OnLogonLobbyAck(bool fValidated, bool bRetry, LPCSTR szFailu
     //
     // We've just logged onto lobby server.
     //
-    // close the "logging in" popup
-    if (GetWindow()->GetPopupContainer() && !GetWindow()->GetPopupContainer()->IsEmpty())
+    // close the "logging in" popup. The home screen signs in without one, so a popup there is something else.
+    if (GetWindow()->screen() != ScreenIDIntroScreen
+        && GetWindow()->GetPopupContainer() && !GetWindow()->GetPopupContainer()->IsEmpty())
         GetWindow()->GetPopupContainer()->ClosePopup(NULL);
     GetWindow()->RestoreCursor();
         
@@ -3582,6 +3758,14 @@ void WinTrekClient::Disconnect(void)
 
 HRESULT WinTrekClient::OnSessionLost(char* szReason, FedMessaging * pthis)
 {
+    // The newer home screen stays signed in to the lobby during a game. The game goes on without it, and the home
+    // screen signs in again afterwards.
+    if (pthis == &m_fmLobby && m_fm.IsConnected() && MyMission() && GetSideID() != NA)
+    {
+        debugf("Lost the lobby during a game: %s\n", szReason);
+        return BaseClient::OnSessionLost(szReason, pthis);
+    }
+
     m_strDisconnectReason = "";
 
     BaseClient::OnSessionLost(szReason, pthis);
@@ -3654,6 +3838,17 @@ HRESULT WinTrekClient::OnSessionLost(char* szReason, FedMessaging * pthis)
             );
 
         GetWindow()->GetPopupContainer()->OpenPopup(pmsgBox, false);
+    }
+    else if (pthis == &m_fmLobby && GetWindow()->screen() == ScreenIDIntroScreen)
+    {
+        // The newer home screen says so itself. If we are already talking to a game server, joining goes on.
+        if (!m_fm.IsConnected())
+        {
+            if (GetWindow()->GetPopupContainer() && !GetWindow()->GetPopupContainer()->IsEmpty())
+                GetWindow()->GetPopupContainer()->ClosePopup(NULL);
+            GetWindow()->RestoreCursor();
+        }
+        return S_OK;
     }
     else if (pthis == &m_fmLobby)
     {
@@ -3731,6 +3926,11 @@ HRESULT WinTrekClient::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnFr
     if (m_bDisconnected && pthis == &m_fm)
     {
         debugf("Client is disconnected - message ignored.\n");
+        hr = S_FALSE;
+    }
+    else if (pthis != &m_fmLobby && IsFromLobbyOnly(fmid))
+    {
+        debugf("%s didn't come from the lobby - message ignored.\n", GetMessageName(fmid));
         hr = S_FALSE;
     }
     else 
@@ -4010,6 +4210,38 @@ bool WinTrekClient::UseRipcord(IshipIGC* pship, ImodelIGC*  pmodel)
     return false;
 }
 
+//Xynth #225 Inhibit updates for all asteroids in the new cluster for a few seconds
+static void InhibitRockUpdates(IclusterIGC* pcluster)
+{
+    for (AsteroidLinkIGC* pal = pcluster->GetAsteroids()->first(); (pal != NULL); pal = pal->next())
+    {
+        IasteroidIGC* pAsteroid = pal->data();
+        if ((pAsteroid->GetCapabilities() & c_aabmMineHe3) != 0)
+            pAsteroid->SetInhibitUpdate(true);
+    }
+}
+
+// The sector beside our own one runs as ours does, but nothing in it makes a sound: those all ask for GetCluster
+void WinTrekClient::SetLookCluster(IclusterIGC* pcluster)
+{
+    IclusterIGC* pclusterOld = GetLookCluster();
+    if (pclusterOld == pcluster)
+        return;
+
+    BaseClient::SetLookCluster(pcluster);
+
+    if (m_fm.IsConnected())
+    {
+        if (pclusterOld && pclusterOld != GetCluster() && pclusterOld != GetShip()->GetCluster())
+            pclusterOld->SetActive(false);
+        if (pcluster && pcluster != GetCluster())
+        {
+            InhibitRockUpdates(pcluster);
+            pcluster->SetActive(true);
+        }
+    }
+}
+
 void WinTrekClient::SetViewCluster(IclusterIGC* pcluster, const Vector* pposition)
 {
     //Pretend the server sends a ship delete message for everything the player could see
@@ -4027,8 +4259,10 @@ void WinTrekClient::SetViewCluster(IclusterIGC* pcluster, const Vector* ppositio
                      (l != NULL);
                      l = l->next())
                 {
-                    ImodelIGC*  m = l->data();
-                    m->SetCluster(NULL);
+                    //Changing what we look at must not call off a rip we know about
+                    //Nor can it take us out of flight, or the ships around us
+                    if (!ShipStays(GetShipStaysFacts(l->data())))
+                        SetShipClusterKeepRipcord(l->data(), NULL);
                 }
             }
 
@@ -4043,23 +4277,19 @@ void WinTrekClient::SetViewCluster(IclusterIGC* pcluster, const Vector* ppositio
                 }
             }
 
-            if (m_fm.IsConnected())
+            if (m_fm.IsConnected() && pclusterOld != GetLookCluster() && pclusterOld != GetShip()->GetCluster())
                 pclusterOld->SetActive(false);
         }
 
-		//Xynth #225 Inhibit updates for all asteroids in the new cluster for a few seconds		
-		if (pcluster)
-		{
-		for (AsteroidLinkIGC* pal = pcluster->GetAsteroids()->first(); (pal != NULL); pal = pal->next())
-		{
-			IasteroidIGC* pAsteroid = pal->data();
-			if ((pAsteroid->GetCapabilities() & c_aabmMineHe3) != 0)
-				pAsteroid->SetInhibitUpdate(true);
-		}
-		}
+        if (pcluster)
+            InhibitRockUpdates(pcluster);
         BaseClient::SetViewCluster(pcluster);
-        GetWindow()->SetCluster(pcluster);
-        GetWindow()->PositionCommandView(pposition, 0.0f);
+        // The sector that the player looks at in F3 is there already, and becomes the view cluster in a base (or stops being it)
+        if (!GetWindow()->IsLookOnScreen() || (pcluster && pcluster != GetLookCluster()))
+        {
+            GetWindow()->SetCluster(pcluster);
+            GetWindow()->PositionCommandView(pposition, 0.0f);
+        }
         trekClient.GetClientEventSource()->OnClusterChanged(pcluster);
 
         if (m_fm.IsConnected() && pcluster)
@@ -4071,33 +4301,51 @@ void WinTrekClient::SetViewCluster(IclusterIGC* pcluster, const Vector* ppositio
     }
 }
 
+// The ship that the command view goes to once the server shows its sector
+static ShipID s_shipToView = NA;
+
 void WinTrekClient::RequestViewCluster(IclusterIGC* pcluster, ImodelIGC* pmodelTarget)
 {
-    if (m_fm.IsConnected() && (trekClient.GetCluster() != pcluster))
+    const Vector* pposition = pmodelTarget && pmodelTarget->SeenBySide(trekClient.GetSide()) ? &(pmodelTarget->GetPosition()) : NULL;
+    s_shipToView = NA;
+
+    if (!m_fm.IsConnected())
+        SetViewCluster(pcluster, pposition);
+    else if (GetShip() && GetShip()->GetStation())
     {
-        if (pcluster == NULL)
-            SetViewCluster(pcluster);
-
-        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
-        BEGIN_PFM_CREATE(trekClient.m_fm, pfmViewCluster, C, VIEW_CLUSTER)
-        END_PFM_CREATE
-
-        pfmViewCluster->clusterID = pcluster ? pcluster->GetObjectID() : NA;
-        if (pmodelTarget)
+        // In a base, the sector that we look at is the view cluster
+        if (pcluster)
         {
-            pfmViewCluster->otTarget = pmodelTarget->GetObjectType();
-            pfmViewCluster->oidTarget = pmodelTarget->GetObjectID();
+            if (pmodelTarget && pmodelTarget->GetObjectType() == OT_ship && pcluster != GetLookCluster())
+                s_shipToView = pmodelTarget->GetObjectID();
+            LookAtSector(pcluster);
+            if (pcluster == GetViewCluster())
+                SetViewCluster(pcluster, pposition);
         }
         else
         {
-            pfmViewCluster->otTarget = NA;
-            pfmViewCluster->oidTarget = NA;
+            // A hangar that just opened after we docked has no view yet, and clears that: it isn't about the sector that we looked at in flight
+            if (GetViewCluster() || !GetLookCluster())
+                LookAtSector(NULL);
+            SetViewCluster(NULL);
         }
     }
-    else
-    {
-        SetViewCluster(pcluster, pmodelTarget && pmodelTarget->SeenBySide(trekClient.GetSide()) ? &(pmodelTarget->GetPosition()) : NULL);
-    }
+    else if (pcluster == NULL || pcluster == GetCluster())
+        SetViewCluster(pcluster, pposition);
+}
+
+void WinTrekClient::OnLookShown()
+{
+    IshipIGC* pship = s_shipToView != NA ? m_pCoreIGC->GetShip(s_shipToView) : NULL;
+    s_shipToView = NA;
+    if (pship && pship->GetCluster() == GetViewCluster() && pship->GetCluster())
+        GetWindow()->PositionCommandView(&(pship->GetPosition()), 0.0f);
+}
+
+// The camera shows where we were shot down, or our launch. TrekWindow::EndOverrideCamera is the end of both.
+bool WinTrekClient::ShowsOurLoss() const
+{
+    return GetWindow()->GetCameraMode() == TrekWindow::cmExternalOverride;
 }
 
 void WinTrekClient::TerminateModelEvent(ImodelIGC* pmodel)
@@ -4331,14 +4579,14 @@ void WinTrekClient::KillStationEvent(IstationIGC* pStation, ImodelIGC* pLauncher
             trekClient.PlaySoundEffect(pStation->GetStationType()->GetEnemyDestroyedSound());
 
         trekClient.PostText(true, START_COLOR_STRING "%s" END_COLOR_STRING " has destroyed " START_COLOR_STRING "%s's %s" END_COLOR_STRING,
-            (PCC)ConvertColorToString(pLauncher ? pLauncher->GetSide()->GetColor() : Color::White()),
+            (PCC)ConvertColorToString(pLauncher ? GetTeamColor(pLauncher->GetSide()) : Color::White()),
             (pLauncher ? pLauncher->GetName() : "Unknown"),
-            (PCC)ConvertColorToString(pStation ? pStation->GetSide()->GetColor() : Color::White()),
+            (PCC)ConvertColorToString(pStation ? GetTeamColor(pStation->GetSide()) : Color::White()),
             (pStation ? pStation->GetSide()->GetName() : "unknown side"),
             (pStation ? pStation->GetName() : "unknown station")
         );
         /*trekClient.PostText(true, "The " START_COLOR_STRING "%s" END_COLOR_STRING " station has been destroyed.",
-            (PCC)ConvertColorToString(pStation ? pStation->GetSide()->GetColor() : Color::White()),
+            (PCC)ConvertColorToString(pStation ? GetTeamColor(pStation->GetSide()) : Color::White()),
             (pStation ? pStation->GetName() : "Unknown station")
         );*/
 
@@ -4410,7 +4658,7 @@ void WinTrekClient::HitWarpEvent(IshipIGC* ship, IwarpIGC* warp)
 
                 //Reset the ship's trail
                 assert(ship->GetThingSite());
-                ship->GetThingSite()->SetTrailColor(ship->GetSide()->GetColor());
+                ship->GetThingSite()->SetTrailColor(GetTeamColor(ship->GetSide()));
 
                 //Set the player data for the minimap
                 if (ship->SeenBySide(trekClient.GetSide())) {
@@ -4471,22 +4719,24 @@ void      WinTrekClient::ReceiveChat(IshipIGC*   pshipSender,
 {
     assert (ctRecipient != CHAT_GROUP_NOECHO);
 
+    // All of these numbers can come from a message
+    if (!IsChatTarget(ctRecipient))
+        return;
+    if (!IsCommandID(cid))
+        cid = c_cidNone;
+
     bool bIsLeader = false;
 
     if (pshipSender)
     {
-		//TheBored 25-JUN-07: Checking to see if admin is PMing the user. If so, bypass the filter.
-		bool bPrivilegedUserPM = false;
 		PlayerInfo* ppi = (PlayerInfo*)(pshipSender->GetPrivateData());
-        if((ctRecipient == CHAT_INDIVIDUAL) && (UTL::PrivilegedUser(ppi->CharacterName(),trekClient.m_pMissionInfo->GetCookie()))) //Imago 6/10 #2
-		{
-			bPrivilegedUserPM = true;
-		}
+		if (!ppi || !pshipSender->GetSide())
+			return; // someone who is not in this game, or not yet
 		
 		if (ppi->GetMute() 
             || (m_bFilterChatsToAll && ctRecipient == CHAT_EVERYONE && trekClient.IsInGame())
 //          || (m_bFilterQuickComms && ppi->IsHuman() && idSonicChat != NA && ctRecipient != CHAT_INDIVIDUAL)		// mdvalley: commented out
-            || ((((m_dwFilterLobbyChats == 1) && (ctRecipient != CHAT_INDIVIDUAL)) || (m_dwFilterLobbyChats == 2)) && (ppi->SideID() == SIDE_TEAMLOBBY) && (trekClient.IsInGame()) && (!bPrivilegedUserPM)) //TheBored 25-JUN-07: Changed conditions for the lobby mute options.
+            || ((((m_dwFilterLobbyChats == 1) && (ctRecipient != CHAT_INDIVIDUAL)) || (m_dwFilterLobbyChats == 2)) && (ppi->SideID() == SIDE_TEAMLOBBY) && (trekClient.IsInGame())) //TheBored 25-JUN-07: Changed conditions for the lobby mute options.
 			|| (m_bFilterUnknownChats && (ppi->IsHuman()) && (pszText == NULL) && (idSonicChat != NA) && (GetWindow()->GetSonicChatText(idSonicChat, 0) == "Unknown chat"))) //TheBored 20-JUL-07: Don't display unknown VCs.
             return;
         bIsLeader = ppi->IsTeamLeader();
@@ -4568,7 +4818,7 @@ void      WinTrekClient::ReceiveChat(IshipIGC*   pshipSender,
         Training::RecordChat (ctRecipient);
     }
 
-    bool    bForMe;
+    bool    bForMe = false;
 
     ZString     strSender;
     ZString     strRecipient;
@@ -4630,14 +4880,15 @@ void      WinTrekClient::ReceiveChat(IshipIGC*   pshipSender,
             case CHAT_TEAM:
             {
                 IsideIGC*   pside = trekClient.GetShip()->GetSide();
-                if ((oidRecipient == NA) || (oidRecipient == pside->GetObjectID()))
+                if ((oidRecipient == NA) || (pside && oidRecipient == pside->GetObjectID()))
                 {
-                    strRecipient = pside->GetName();
+                    strRecipient = pside ? pside->GetName() : "<unknown>";
                     bForMe = true;
                 }
                 else
                 {
-                    strRecipient = trekClient.m_pCoreIGC->GetSide(oidRecipient)->GetName();
+                    IsideIGC*   psideRecipient = trekClient.m_pCoreIGC->GetSide(oidRecipient);
+                    strRecipient = psideRecipient ? psideRecipient->GetName() : "<unknown>";
                     bForMe = false;
                 }
             }
@@ -4663,7 +4914,8 @@ void      WinTrekClient::ReceiveChat(IshipIGC*   pshipSender,
                 }
                 else
                 {
-                    strRecipient = trekClient.m_pCoreIGC->GetCluster(oidRecipient)->GetName();
+                    IclusterIGC*    pclusterRecipient = trekClient.m_pCoreIGC->GetCluster(oidRecipient);
+                    strRecipient = pclusterRecipient ? pclusterRecipient->GetName() : "<unknown>";
                     bForMe = false;
                 }
             }
@@ -4690,7 +4942,7 @@ void      WinTrekClient::ReceiveChat(IshipIGC*   pshipSender,
                 }
 
 				// BT - 9/17 - Prevent crashes in the Training missions when the pilot is not on any particular wing.
-				if (wid == NA)
+				if (wid == NA || !IsWingNumber(wid))
 					wid = 0;
 
                 strRecipient = c_pszWingName[wid];
@@ -4713,10 +4965,10 @@ void      WinTrekClient::ReceiveChat(IshipIGC*   pshipSender,
                 else
                 {
                     pshipRecipient = trekClient.m_pCoreIGC->GetShip(oidRecipient);
-                    strRecipient = pshipRecipient->GetName();
+                    strRecipient = pshipRecipient ? pshipRecipient->GetName() : "<unknown>";
                     bForMe = false;
 
-                    if ((cid == c_cidDefault) && pmodelTarget)
+                    if ((cid == c_cidDefault) && pmodelTarget && pshipRecipient)
                         cid = pshipRecipient->GetDefaultOrder(pmodelTarget);
                 }
             }
@@ -4726,7 +4978,7 @@ void      WinTrekClient::ReceiveChat(IshipIGC*   pshipSender,
         if (pshipSender)
         {
             strSender = pshipSender->GetName();
-            color = pshipSender->GetSide()->GetColor();
+            color = GetTeamColor(pshipSender->GetSide());
 
             if ((pshipSender == trekClient.GetShip()) && !bForMe)
                 color = color * 0.75f;
@@ -4735,7 +4987,8 @@ void      WinTrekClient::ReceiveChat(IshipIGC*   pshipSender,
         }
         else
         {
-            color = trekClient.GetSide()->GetColor();
+            IsideIGC*   pside = trekClient.GetSide();
+            color = pside ? GetTeamColor(pside) : Color::White();
             static const ZString  c_strHQ = "HQ";
             strSender = c_strHQ;
 
@@ -4749,7 +5002,8 @@ void      WinTrekClient::ReceiveChat(IshipIGC*   pshipSender,
         else
         {
             assert (cid >= 0);
-            strOrder += c_cdAllCommands[cid].szVerb;
+            if (cid >= 0 && cid < c_cidMax)
+                strOrder += c_cdAllCommands[cid].szVerb;
             if (pmodelTarget)
             {
                 const char*   modelname = GetModelName (pmodelTarget);
@@ -4858,7 +5112,14 @@ void      WinTrekClient::ReceiveChat(IshipIGC*   pshipSender,
         if (pmodelTarget && trekClient.GetShip()->LegalCommand(cid, pmodelTarget))
         {
 
-            Command cmd = (ctRecipient == CHAT_INDIVIDUAL) && (pshipSender == trekClient.GetShip())
+            //An order we gave ourselves is one we have already agreed to, so it goes straight
+            //into the slot we fly. Only an order from somebody else waits in c_cmdQueued for
+            //[Insert]. Addressing a group we are a member of is still giving ourselves the
+            //order, and leaving that one queued strands it there: the timeout that stops the
+            //prompt clears the prompt only, not the slot (RejectQueuedCommand(false)), so the
+            //waypoint sits in c_cmdQueued holding a consumer and never goes away.
+            Command cmd = ((ctRecipient == CHAT_INDIVIDUAL) || (ctRecipient == CHAT_GROUP)) &&
+                          (pshipSender == trekClient.GetShip())
                           ? c_cmdAccepted
                           : c_cmdQueued;
 
@@ -4871,9 +5132,18 @@ void      WinTrekClient::ReceiveChat(IshipIGC*   pshipSender,
                     (trekClient.GetShip()->GetParentShip() == NULL) &&
                     trekClient.GetCluster(trekClient.GetShip(), pmodelTarget))
                 {
+                    //An order we addressed to ourselves reaches this twice for one keypress:
+                    //once from the local echo BaseClient::SendChat raises, and again when the
+                    //server sends the message back to its recipient - us - as CHAT_INDIVIDUAL.
+                    //Setting the same order twice is harmless; announcing an autopilot that is
+                    //already flying is not, so the sound only goes with actually engaging it.
+                    bool    bWasOnAutopilot = trekClient.GetShip()->GetAutopilot();
+
                     trekClient.SetAutoPilot(true);
                     trekClient.bInitTrekJoyStick = true;
-                    PlaySoundEffect(salAutopilotEngageSound);
+
+                    if (!bWasOnAutopilot)
+                        PlaySoundEffect(salAutopilotEngageSound);
                 }
             }
             else
@@ -4906,6 +5176,8 @@ void      WinTrekClient::ReceiveChat(IshipIGC*   pshipSender,
 void            WinTrekClient::Preload(const char*  pszModelName,
                                        const char*  pszTextureName)
 {
+    LoadTimer timer(&g_loadTimes.secondsModels);
+
 // BUILD_DX9
 	bool bOldColorKeyValue = GetModeler()->SetColorKeyHint( false );
 	GetEngine()->SetEnableMipMapGeneration( true );
@@ -5136,9 +5408,23 @@ void WinTrekClient::ResetSound()
 
 HRESULT WinTrekClient::ConnectToServer(BaseClient::ConnectInfo & ci, DWORD dwCookie, Time now, const char* szPassword, bool bStandalonePrivate)
 {
-    // The actual connect happens in BaseClient
-    HRESULT hr = BaseClient::ConnectToServer(ci, dwCookie, now, szPassword, bStandalonePrivate);
+    // The window goes on drawing and answering meanwhile, and OnConnectedToServer comes when it is over
+    const HRESULT hr = BeginConnectToServer(ci, dwCookie, now, szPassword, bStandalonePrivate);
+    if (FAILED(hr))
+    {
+        OnConnectedToServer();
+        return hr;
+    }
 
+    // the box that is up may be one of the screen's own, without a Cancel button
+    if (!GetWindow()->GetPopupContainer()->IsEmpty())
+        GetWindow()->GetPopupContainer()->ClosePopup(NULL);
+    GetWindow()->OpenJoiningBox("Connecting to the game's server...");
+    return hr;
+}
+
+void WinTrekClient::OnConnectedToServer()
+{
     // close the "connecting" popup
     if (!GetWindow()->GetPopupContainer()->IsEmpty())
         GetWindow()->GetPopupContainer()->ClosePopup(NULL);
@@ -5146,18 +5432,15 @@ HRESULT WinTrekClient::ConnectToServer(BaseClient::ConnectInfo & ci, DWORD dwCoo
 
     if (!m_fm.IsConnected()) 
     {
-        TRef<IMessageBox> pmsgBox = CreateMessageBox("Failed to connect to the server.");
-        GetWindow()->GetPopupContainer()->OpenPopup(pmsgBox, false);
+        // the screen that asked to join shows the reason
+        GetClientEventSource()->OnLogonGameServerFailed(false, c_szCantConnectToServer);
         g_bQuickstart = false;
     }
     else
     {
-        GetWindow()->SetWaitCursor();
-        TRef<IMessageBox> pmsgBox = CreateMessageBox("Logging in...", NULL, false);
-        GetWindow()->GetPopupContainer()->OpenPopup(pmsgBox, false);
+        GetWindow()->OpenJoiningBox("Joining the game...");
         m_bDisconnected = false;
     }
-    return hr;
 }
 
 
@@ -5167,11 +5450,21 @@ HRESULT WinTrekClient::ConnectToLobby(BaseClient::ConnectInfo * pci)
 
     if (m_fmLobby.IsConnected())
         return S_OK; // maybe specify return code indicating already connected?
+
+    // -localtest only ever talks to a lobby on this PC
+    if (LocalTest::IsOn() && !LocalTest::IsThisPC(GetCfgInfo().strPublicLobby))
+    {
+        LocalTest::Fail("the lobby address \"" + GetCfgInfo().strPublicLobby + "\" is not this PC");
+        return E_FAIL;
+    }
     
     // if we get a NULL pci, that means we're gonna let BaseClient take care of it (relogin using cached credentials
 
     // The actual connect happens in BaseClient
-    hr = BaseClient::ConnectToLobby(pci);
+    // Without an address it would look for any lobby nearby
+    const bool bNoAddress = !GetIsZoneClub() && GetCfgInfo().strPublicLobby.IsEmpty();
+    if (!bNoAddress)
+        hr = BaseClient::ConnectToLobby(pci);
 
     // close the "connecting" popup
     if (!GetWindow()->GetPopupContainer()->IsEmpty())
@@ -5187,7 +5480,7 @@ HRESULT WinTrekClient::ConnectToLobby(BaseClient::ConnectInfo * pci)
 			GetWindow()->screen(ScreenIDIntroScreen);  //imago 7/4/09 this will make users able
 														//  to retry and see the MOTD for outage info
 		}
-        TRef<IMessageBox> pmsgBox = CreateMessageBox("Failed to connect to the lobby.");
+        TRef<IMessageBox> pmsgBox = CreateMessageBox(bNoAddress ? GetNoLobbyText() : "Failed to connect to the lobby.");
         Point point(c_PopupX, c_PopupY);
         Rect rect(point, point);
 		(bPos) ? GetWindow()->GetPopupContainer()->OpenPopup(pmsgBox, rect, false) : 
@@ -5256,6 +5549,7 @@ void WinTrekClient::OnQuitMission(QuitSideReason reason, const char* szMessagePa
     m_bLostLastGame = false;
     m_nNumEndgamePlayers = 0;
     m_nNumEndgameSides = 0;
+    m_bWaitingRoomNext = false;
 
     if (m_fm.IsConnected ())
     {
@@ -5265,7 +5559,7 @@ void WinTrekClient::OnQuitMission(QuitSideReason reason, const char* szMessagePa
             GetWindow()->screen(ScreenIDTrainScreen);
         }
         else
-            GetWindow()->screen(trekClient.GetIsLobbied() ? ScreenIDGameScreen : ScreenIDIntroScreen);
+            GetWindow()->screen(ScreenIDIntroScreen); // the newer or the old home screen, as Ui.ClassicHome says
 
         ZString strMessage;
 
@@ -5322,22 +5616,16 @@ void WinTrekClient::OnQuitMission(QuitSideReason reason, const char* szMessagePa
 
         case QSR_SwitchingSides:
         case QSR_RandomizeSides:
+        case QSR_NextWaitingRoom:
             assert(false); // shouldn't get booted off the mission for this
             break;
         }
 
         if (!strMessage.IsEmpty())
         {
-            if (trekClient.GetIsLobbied())
-            {
-                m_strDisconnectReason = strMessage;
-            }
-            else
-            {
-                TRef<IMessageBox> pmsgBox = CreateMessageBox(strMessage);
+            TRef<IMessageBox> pmsgBox = CreateMessageBox(strMessage);
 
-                GetWindow()->GetPopupContainer()->OpenPopup(pmsgBox, false);
-            }
+            GetWindow()->GetPopupContainer()->OpenPopup(pmsgBox, false);
         }
     }
 
@@ -5349,15 +5637,19 @@ void WinTrekClient::SetGameoverInfo(FMD_S_GAME_OVER* pfmGameOver)
     m_sideidLastWinner = pfmGameOver->iSideWinner;
 	m_bWonLastGame = (pfmGameOver->iSideWinner == GetSideID() || GetSide()->AlliedSides(GetCore()->GetSide(pfmGameOver->iSideWinner),GetSide())); //#ALLY (Imago) 7/8/09
     m_bLostLastGame = (!m_bWonLastGame && (GetSideID() != SIDE_TEAMLOBBY) && pfmGameOver->iSideWinner != NA) || (pfmGameOver->iSideWinner != NA && GetSide()->GetAllies() != NA && !GetSide()->AlliedSides(GetCore()->GetSide(pfmGameOver->iSideWinner),GetSide()));
-    m_strGameOverMessage = FM_VAR_REF(pfmGameOver, szGameoverMessage);
+    m_strGameOverMessage = FM_VAR_TEXT(pfmGameOver, szGameoverMessage, pfmGameOver->cbszGameoverMessage);
     m_nNumEndgamePlayers = 0;
-    m_nNumEndgameSides = pfmGameOver->nNumSides;
+    m_nNumEndgameSides = pfmGameOver->nNumSides < 0 ? 0 : pfmGameOver->nNumSides > c_cSidesMax ? c_cSidesMax : pfmGameOver->nNumSides;
 
     if (m_vplayerEndgameInfo)
         delete []m_vplayerEndgameInfo;
     m_vplayerEndgameInfo = NULL;
     memcpy(m_vsideEndgameInfo, pfmGameOver->rgSides, sizeof(SideEndgameInfo) * c_cSidesMax);
+    for (int i = 0; i < c_cSidesMax; i++)
+        EndText(m_vsideEndgameInfo[i].sideName);
     m_bEndgameEjectPods = pfmGameOver->bEjectPods;
+    m_bWaitingRoomNext = pfmGameOver->bWaitingRoomNext;
+    debugf("Next waiting room: the server says %s comes after this match\n", m_bWaitingRoomNext ? "one" : "none");
     m_bGameCounted = true; // assume the game counted until we are told otherwise
     m_bScoresCounted = MyMission()->GetMissionParams().bScoresCount; 
 
@@ -5367,6 +5659,11 @@ void WinTrekClient::SetGameoverInfo(FMD_S_GAME_OVER* pfmGameOver)
 
 void WinTrekClient::AddGameoverPlayers(PlayerEndgameInfo* vEndgamePlayerInfo, int nCount)
 {
+    if (nCount <= 0 || !vEndgamePlayerInfo)
+        return;
+    for (int i = 0; i < nCount; i++)
+        EndText(vEndgamePlayerInfo[i].characterName);
+
     PlayerEndgameInfo* vnewInfo = new PlayerEndgameInfo[m_nNumEndgamePlayers + nCount];
     
     if (m_nNumEndgamePlayers > 0)

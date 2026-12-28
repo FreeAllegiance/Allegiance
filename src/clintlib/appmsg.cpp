@@ -1,9 +1,63 @@
 #include "pch.h"
+#include <localteam.h>
 #include    <limits.h>
+#include    <features.h>
+#include    "moneytext.h"
 
 //
 // Helper function for handling ship updates.
 //
+
+// Ends the texts in received game settings, and says whether the number of teams can be right
+static bool CheckSettings(MissionParams& misparms)
+{
+    EndText(misparms.strGameName);
+    EndText(misparms.szIGCStaticFile);
+    EndText(misparms.szCustomMapFile);
+    EndText(misparms.strGamePassword);
+    return misparms.nTeams >= 0 && misparms.nTeams <= c_cSidesMax;
+}
+
+//
+// Messages about the game that we are in. A server can send one before it has sent the game, or after we have left it
+static bool NeedsGame(FEDMSGID fmid)
+{
+    switch (fmid)
+    {
+        case FM_S_AUTODONATE:
+        case FM_S_PAYDAY:
+        case FM_S_MONEY_CHANGE:
+        case FM_S_SET_MONEY:
+        case FM_CS_ORDER_CHANGE:
+        case FM_CS_SET_WINGID:
+        case FM_S_JOINED_MISSION:
+        case FM_S_PLAYERINFO:
+        case FM_CS_PLAYER_READY:
+        case FM_S_MISSION_STAGE:
+        case FM_S_CREATE_BUCKETS:
+        case FM_CS_DELPOSITIONREQ:
+        case FM_CS_CHANGE_TEAM_CIV:
+        case FM_CS_SET_TEAM_INFO:
+        case FM_S_CHANGE_ALLIANCES:
+        case FM_S_TEAM_READY:
+        case FM_CS_SIDE_INACTIVE:
+        case FM_CS_FORCE_TEAM_READY:
+        case FM_CS_AUTO_ACCEPT:
+        case FM_CS_LOCK_LOBBY:
+        case FM_CS_LOCK_SIDES:
+        case FM_S_SET_START_TIME:
+        case FM_S_KILL_SHIP:
+        case FM_S_JOIN_SIDE:
+        case FM_CS_SET_TEAM_LEADER:
+        case FM_CS_SET_MISSION_OWNER:
+        case FM_S_AUTO_START:
+        case FM_S_GAME_OVER:
+        case FM_S_GAME_RESTART:
+            return true;
+        default:
+            return false;
+    }
+}
 
 //
 // Big function to handle default messaging.
@@ -20,6 +74,9 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
     debugf("Received message type %d of length %d\n", pfm->fmid, pfm->cbmsg);
 #endif // DUMPMSGS
 
+    if (m_bLogsShipMessages)
+        LogShipMessage(pfm);
+
     // keep track of the last server message, but only count unreliable 
     // messages while the client is in flight.
     if (!m_ship || !IsInGame() || GetCluster() == NULL || pfm->fmid == FM_CS_PING 
@@ -29,15 +86,28 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
     }
 
 
+    if (!m_pMissionInfo && NeedsGame(pfm->fmid))
+    {
+        debugf("%s without a game - ignored.\n", GetMessageName(pfm->fmid));
+        return hr;
+    }
+
     switch(pfm->fmid)
     {
         case FM_S_LOGONACK:
         {
             CASTPFM(pfmLogonAck, S, LOGONACK, pfm);
+            const char * szCharName = FM_VAR_TEXT(pfmLogonAck, CharName_OR_FailureReason, sizeof(m_szCharName));
+            if (pfmLogonAck->fValidated && !szCharName)
+            {
+                debugf("The server logged us on without a usable name.\n");
+                OnLogonAck(false, false, "The server sent a name that this game can't use.");
+                break;
+            }
             if (pfmLogonAck->fValidated)
             {
-                debugf("I am ship %s, shipid=%d\n", FM_VAR_REF(pfmLogonAck, CharName_OR_FailureReason), pfmLogonAck->shipID);
-                lstrcpy(m_szCharName, FM_VAR_REF(pfmLogonAck, CharName_OR_FailureReason)); // remember who we are
+                debugf("I am ship %s, shipid=%d\n", szCharName, pfmLogonAck->shipID);
+                lstrcpy(m_szCharName, szCharName); // remember who we are
                 m_fLoggedOn = true;
                 SetCookie(pfmLogonAck->cookie);
 
@@ -64,7 +134,13 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             // don't ack logon until done
             //
 
-            char * szFailureReason = pfmLogonAck->fValidated ? NULL : FM_VAR_REF(pfmLogonAck, CharName_OR_FailureReason);
+            const char * szFailureReason = NULL;
+            if (!pfmLogonAck->fValidated)
+            {
+                szFailureReason = FM_VAR_TEXT(pfmLogonAck, CharName_OR_FailureReason, c_cbMsgMax);
+                if (!szFailureReason)
+                    szFailureReason = "";
+            }
 
             OnLogonAck(pfmLogonAck->fValidated, pfmLogonAck->fRetry, szFailureReason);
         }
@@ -72,8 +148,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
         case FM_S_URLROOT:
         {
-            CASTPFM(pfmUrlRoot, S, URLROOT, pfm);
-            UTL::SetUrlRoot(FM_VAR_REF(pfmUrlRoot, UrlRoot));
+            // not used any more
         }
         break;
 
@@ -83,6 +158,11 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 break;
 
             CASTPFM(pfmExport, S, EXPORT, pfm);
+            if (!PrepareExportedObject(m_pCoreIGC, pfmExport->objecttype, FM_VAR_REF(pfmExport, exportData), pfmExport->cbexportData))
+            {
+                debugf("The server sent an object that it shouldn't (type %d, size %d) - ignored.\n", pfmExport->objecttype, pfmExport->cbexportData);
+                break;
+            }
 
             IObject* u = m_pCoreIGC->CreateObject(lastUpdate,
                                         pfmExport->objecttype,
@@ -140,11 +220,12 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             if (pShip)
             {
                 IshipIGC*   pshipParent = m_pCoreIGC->GetShip(pfmRelaunch->carrierID);
-                assert (pshipParent);
 
                 pShip->SetParentShip(NULL);
 
                 pShip->ProcessShipLoadout(pfmRelaunch->cbloadout, (const ShipLoadout*)(FM_VAR_REF(pfmRelaunch, loadout)), true);
+                if (!pShip->GetBaseHullType())
+                    break; // they had no hull, and the message has none that we know
                 pShip->SetAmmo(SHRT_MAX);
                 pShip->SetFuel(FLT_MAX);
                 pShip->SetEnergy(pShip->GetHullType()->GetMaxEnergy());
@@ -161,7 +242,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 {
                     SetCookie(pfmRelaunch->cookie);
                     PlayNotificationSound(salRepairedAtCarrierSound, GetShip());
-                    OverrideCamera(pshipParent);
+                    if (pshipParent)
+                        OverrideCamera(pshipParent);
                 }
             }
         }
@@ -176,6 +258,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             if (pcluster)
             {
                 CASTPFM(pfmEject, S, EJECT, pfm);
+                ForgetPodCalls(pfmEject->shipID);     // this is a new pod
 
                 IshipIGC*   pShip = m_pCoreIGC->GetShip(pfmEject->shipID);
                 if (pShip)
@@ -250,12 +333,27 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             {
                 IclusterIGC* c = m_pCoreIGC->GetCluster(pfmTreasure->sectorID);
-                assert (c);
+                if (!c)
+                    break;
 
                 ItreasureIGC* treasure = c->GetTreasure(pfmTreasure->treasureID);
                 if (treasure)
                     treasure->Terminate();
             }
+        }
+        break;
+
+        case FM_S_MOVE_TREASURE:
+        {
+            if (!IsInGame())
+                break;
+
+            CASTPFM(pfmMove, S, MOVE_TREASURE, pfm);
+
+            IclusterIGC* pclusterMove = m_pCoreIGC->GetCluster(pfmMove->sectorID);
+            ItreasureIGC* ptreasureMove = pclusterMove ? pclusterMove->GetTreasure(pfmMove->treasureID) : NULL;
+            if (ptreasureMove)
+                ptreasureMove->ChangePath(pfmMove->position, pfmMove->velocity, pfmMove->time);
         }
         break;
 
@@ -274,7 +372,10 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                         BEGIN_PFM_CREATE(m_fm, pfmAck, C, TREASURE_ACK)
                         END_PFM_CREATE
 
-                        pfmAck->mountID = m_ship->HitTreasure(c_tcPart, pfmTreasure->treasureID, pfmTreasure->amount);
+                        // the server waits for an answer, also if we can't take it: a part that this game doesn't know, or no hull
+                        const bool bCanTake = m_ship->GetBaseHullType() && m_pCoreIGC->GetPartType(pfmTreasure->treasureID);
+                        pfmAck->mountID = bCanTake ? m_ship->HitTreasure(c_tcPart, pfmTreasure->treasureID, pfmTreasure->amount)
+                                                   : c_mountNA;
                     }
                 break;
 
@@ -286,19 +387,6 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                     PlaySoundEffect(pickUpDevelopmentSound, GetShip());
                 break;
 
-                case c_tcCash:
-                {
-                    PlaySoundEffect(pickUpCashSound, GetShip());
-
-                    IshipIGC*   pshipDonate = m_ship->GetAutoDonate();
-                    if (pshipDonate)
-                        PostText(false, "You donated your reward of $%d to %s.", pfmTreasure->amount, pshipDonate->GetName());
-                    else
-                        PostText(false, "You received a reward of $%d.", pfmTreasure->amount);
-
-                }
-                break;
-
                 case c_tcFlag:
                     PlaySoundEffect(pickUpDevelopmentSound, GetShip());     //NYI pickUpFlagSound
                 break;
@@ -306,10 +394,66 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         }
         break;
 
+        case FM_S_CASH_HOLD:
+        {
+            if (!IsInGame())
+                break;
+
+            CASTPFM(pfmHold, S, CASH_HOLD, pfm);
+
+            for (int i = 0; i < c_cCashSlots; i++)
+                m_ship->SetCash(i, pfmHold->rgCash[i]);
+
+            switch (pfmHold->event)
+            {
+                case c_cePickedUp:
+                    PlaySoundEffect(pickUpCashSound, GetShip());
+                    PostText(false, "You picked up %s in cash. Dock to bank the %s aboard.", GetMoneyText(pfmHold->amount).c_str(), GetMoneyText(m_ship->GetCashAboard()).c_str());
+                break;
+
+                case c_ceNoRoom:
+                    PlayNotificationSound(salCargoFullSound, GetShip());
+                    PostText(false, "You have no room for that %s in cash.", GetMoneyText(pfmHold->amount).c_str());
+                break;
+
+                case c_ceThrownOut:
+                    PostText(false, "You threw out %s in cash.", GetMoneyText(pfmHold->amount).c_str());
+                break;
+
+                case c_ceDropped:
+                    PostText(false, "You lost your ship and dropped %s in cash.", GetMoneyText(pfmHold->amount).c_str());
+                break;
+
+                case c_ceDocked:
+                {
+                    PlaySoundEffect(pickUpCashSound, GetShip());
+
+                    m_broughtHome.total = pfmHold->amount;
+                    m_broughtHome.sidBanked = pfmHold->sidBanked;
+                    for (int i = 0; i < c_cCashSources; i++)
+                    {
+                        m_broughtHome.rgcFrom[i] = pfmHold->rgcFrom[i];
+                        m_broughtHome.rgAmountFrom[i] = pfmHold->rgAmountFrom[i];
+                    }
+
+                    IshipIGC*   pshipTo = pfmHold->sidBanked == GetShipID() ? NULL : m_pCoreIGC->GetShip(pfmHold->sidBanked);
+                    if (pshipTo)
+                        PostText(false, "You brought home %s in cash and contributed it to %s.", GetMoneyText(pfmHold->amount).c_str(), pshipTo->GetName());
+                    else
+                        PostText(false, "You brought home %s in cash. It's yours.", GetMoneyText(pfmHold->amount).c_str());
+                }
+                break;
+            }
+
+            OnCashChanged((CashEvent)pfmHold->event, pfmHold->amount);
+        }
+        break;
+
         case FM_S_PLAYER_RESCUED:
         {
             CASTPFM(pfmPlayerRescued, S, PLAYER_RESCUED, pfm);
             ShipID  sid = GetShipID();
+            ForgetPodCalls(pfmPlayerRescued->shipIDRescuee);
             if (pfmPlayerRescued->shipIDRescuer == sid)
             {
                 // I just picked someone up.
@@ -364,7 +508,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 				{
 	                // then propose the issue.
 					m_listBallots.PushEnd(BallotInfo(
-						(char*)(FM_VAR_REF(pfmBallot, BallotText)) + ZString("Press [Y] to vote yes, [N] to vote no."), 
+						ZString(FM_VAR_TEXT_ANY(pfmBallot, BallotText)) + ZString("Press [Y] to vote yes, [N] to vote no."), 
 						pfmBallot->ballotID, 
 						ClientTimeFromServerTime(pfmBallot->timeExpiration)
 						));
@@ -447,14 +591,40 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             CASTPFM(pfmViewCluster, S, VIEW_CLUSTER, pfm);
             IclusterIGC*    pcluster = m_pCoreIGC->GetCluster(pfmViewCluster->clusterID);
-            assert (pcluster);
+            if (!pcluster)
+                break;
             SetViewCluster(pcluster, pfmViewCluster->bUsePosition ? &(pfmViewCluster->position) : NULL);
         }
+        break;
+
+        case FM_S_LOOK_SECTOR:
+            OnLookSectorMsg(pfm);
+        break;
+
+        case FM_S_LOOK_SHIPS:
+            OnLookShipsMsg(pfm);
+        break;
+
+        case FM_S_SHIP_MARK:
+            OnShipMarkMsg(pfm);
+        break;
+
+        case FM_S_TEAM_RADAR:
+            OnTeamRadarMsg(pfm);
+        break;
+
+        case FM_S_LOOK_HERE:
+            OnLookHereMsg(pfm, now);
+        break;
+
+        case FM_S_POD_HELP:
+            OnPodHelpMsg(pfm, now);
         break;
 
         case FM_S_SHIP_DELETE:
         {
             CASTPFM(pfmShipDelete, S, SHIP_DELETE, pfm);
+            ForgetPodCalls(pfmShipDelete->shipID);
 
             //
             // Which ship went away ...
@@ -484,8 +654,10 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                             // Ignore for your parent ship since this is handled
                             // by getting a docked or set cluster message for
                             // the parent.
-                            if (m_ship->GetParentShip() != ship)
-                                ship->SetCluster(NULL);
+                            // A ship in the sector that we only look at has left
+                            // ours already, and S_LOOK_SHIPS says when it's gone.
+                            if ((m_ship->GetParentShip() != ship) && !IsOnlyLookedAt(ship->GetCluster()))
+                                SetShipClusterKeepRipcord(ship, NULL);
                         }
                     }
                 }
@@ -530,9 +702,9 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 {
                     IshipIGC * pship = GetCore()->GetShip(pfmStation->launcher);
                     PostText(true, START_COLOR_STRING "%s" END_COLOR_STRING " destroyed " START_COLOR_STRING "%s's %s" END_COLOR_STRING " in %s.", 
-                        (PCC) ConvertColorToString (pship ? pship->GetSide ()->GetColor () : Color::White ()),
+                        (PCC) ConvertColorToString (pship ? LocalTeamColor(pship->GetSide()) : Color::White ()),
                         (pship ? pship->GetName() : "Unknown ship"), 
-                        (PCC) ConvertColorToString (station->GetSide ()->GetColor ()),
+                        (PCC) ConvertColorToString (LocalTeamColor(station->GetSide())),
                         station->GetSide()->GetName(), 
                         station->GetName(), 
                         station->GetCluster()->GetName()
@@ -540,7 +712,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 }
                 else
                     PostText(true, START_COLOR_STRING "%s's %s" END_COLOR_STRING " in %s was destroyed.", 
-                        (PCC) ConvertColorToString (station->GetSide()->GetColor ()),
+                        (PCC) ConvertColorToString (LocalTeamColor(station->GetSide())),
                         station->GetSide()->GetName(), 
                         station->GetName(), 
                         station->GetCluster()->GetName());
@@ -562,15 +734,14 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             CASTPFM(pfmStation, S, STATIONS_UPDATE, pfm);
 
-            IclusterIGC*    pcluster = GetChatCluster();
-            if (pcluster)
+            // Of our sector, or of one that we look at
             {
                 for (int i = int(pfmStation->cbrgStationStates /
                                  sizeof(StationState)) - 1; (i >= 0); i--)
                 {
                     StationState*   pss = ((StationState*)(FM_VAR_REF(pfmStation, rgStationStates))) + i;
 
-                    IstationIGC * station = pcluster->GetStation(pss->stationID);
+                    IstationIGC * station = m_pCoreIGC->GetStation(pss->stationID);
                     if (station)
                     {
                         station->SetFraction(pss->bpHullFraction);
@@ -588,15 +759,13 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             CASTPFM(pfmProbe, S, PROBES_UPDATE, pfm);
 
-            IclusterIGC*    pcluster = GetCluster();
-            if (pcluster)
             {
                 for (int i = int(pfmProbe->cbrgProbeStates /
                                  sizeof(ProbeState)) - 1; (i >= 0); i--)
                 {
                     ProbeState*   pps = ((ProbeState*)(FM_VAR_REF(pfmProbe, rgProbeStates))) + i;
 
-                    IprobeIGC * probe = pcluster->GetProbe(pps->probeID);
+                    IprobeIGC * probe = m_pCoreIGC->GetProbe(pps->probeID);
                     if (probe)
                         probe->SetFraction(pps->bpFraction);
                 }
@@ -611,15 +780,13 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             CASTPFM(pfmAsteroids, S, ASTEROIDS_UPDATE, pfm);
 
-            IclusterIGC*    pcluster = GetCluster();
-            if (pcluster)
             {
                 for (int i = int(pfmAsteroids->cbrgAsteroidStates /
                                  sizeof(AsteroidState)) - 1; (i >= 0); i--)
                 {
                     AsteroidState*   pas = ((AsteroidState*)(FM_VAR_REF(pfmAsteroids, rgAsteroidStates))) + i;
 
-                    IasteroidIGC* asteroid = pcluster->GetAsteroid(pas->asteroidID);
+                    IasteroidIGC* asteroid = m_pCoreIGC->GetAsteroid(pas->asteroidID);
                     if (asteroid)
                     {
                         Orientation o;
@@ -642,7 +809,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             CASTPFM(pfmStationCapture, S, STATION_CAPTURE, pfm);
 
             IstationIGC * station = m_pCoreIGC->GetStation(pfmStationCapture->stationID);
-            if (station)
+            IsideIGC*   psideNew = m_pCoreIGC->GetSide(pfmStationCapture->sidNew);
+            if (station && psideNew)
             {
                 TRef<BucketStatusArray> prgStatus;
 
@@ -660,12 +828,12 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
                 m_pClientEventSource->OnStationCaptured(pfmStationCapture->stationID, pfmStationCapture->sidNew);
 
-                IsideIGC*   psideNew = m_pCoreIGC->GetSide(pfmStationCapture->sidNew);
+                IshipIGC*   pshipCredit = m_pCoreIGC->GetShip(pfmStationCapture->shipIDCredit);
 
-                PostText(true, START_COLOR_STRING "%s" END_COLOR_STRING " captured " START_COLOR_STRING "%s's %s" END_COLOR_STRING " in %s.", 
-                    (PCC) ConvertColorToString (GetCore()->GetShip(pfmStationCapture->shipIDCredit)->GetSide ()->GetColor ()),
-                    GetCore()->GetShip(pfmStationCapture->shipIDCredit)->GetName(), 
-                    (PCC) ConvertColorToString (station->GetSide()->GetColor ()),
+                if (pshipCredit) PostText(true, START_COLOR_STRING "%s" END_COLOR_STRING " captured " START_COLOR_STRING "%s's %s" END_COLOR_STRING " in %s.",
+                    (PCC) ConvertColorToString (LocalTeamColor(pshipCredit->GetSide())),
+                    pshipCredit->GetName(),
+                    (PCC) ConvertColorToString (LocalTeamColor(station->GetSide())),
                     station->GetSide()->GetName(), 
                     station->GetName(), 
                     station->GetCluster()->GetName()
@@ -691,7 +859,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 ShipID*                 pitu = (ShipID*)(FM_VAR_REF(pfmLight, rgInactiveTurretUpdates));
                 if (pitu)
                 {
-                    ShipID*  pituMax = (ShipID*)((char*)pitu + pfmLight->cbrgInactiveTurretUpdates);
+                    ShipID*  pituMax = pitu + pfmLight->cbrgInactiveTurretUpdates / sizeof(ShipID); // whole ones only
 
                     //Process the inactive turret updates ..
                     while (pitu < pituMax)
@@ -712,7 +880,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 ServerLightShipUpdate*  plsu = (ServerLightShipUpdate*)(FM_VAR_REF(pfmLight, rgLightShipUpdates));
                 if (plsu)
                 {
-                    ServerLightShipUpdate*  plsuMax = (ServerLightShipUpdate*)((char*)plsu + pfmLight->cbrgLightShipUpdates);
+                    ServerLightShipUpdate*  plsuMax = plsu + pfmLight->cbrgLightShipUpdates / sizeof(ServerLightShipUpdate);
 
                     //Process the light ship updates
                     while (plsu < plsuMax)
@@ -776,7 +944,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 ServerActiveTurretUpdate*   patu = (ServerActiveTurretUpdate*)(FM_VAR_REF(pfmHeavy, rgActiveTurretUpdates));
                 if (patu)
                 {
-                    ServerActiveTurretUpdate*      patuMax = (ServerActiveTurretUpdate*)((char*)patu + pfmHeavy->cbrgActiveTurretUpdates);
+                    ServerActiveTurretUpdate*      patuMax = patu + pfmHeavy->cbrgActiveTurretUpdates / sizeof(ServerActiveTurretUpdate);
 
                     //Process the active turret updates ..
                     while (patu < patuMax)
@@ -798,7 +966,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 ServerHeavyShipUpdate*      phsu = (ServerHeavyShipUpdate*)(FM_VAR_REF(pfmHeavy, rgHeavyShipUpdates));
                 if (phsu)
                 {
-                    ServerHeavyShipUpdate*      phsuMax = (ServerHeavyShipUpdate*)((char*)phsu + pfmHeavy->cbrgHeavyShipUpdates);
+                    ServerHeavyShipUpdate*      phsuMax = phsu + pfmHeavy->cbrgHeavyShipUpdates / sizeof(ServerHeavyShipUpdate);
 
                     //Process the heavy ship updates
                     while (phsu < phsuMax)
@@ -829,7 +997,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             CASTPFM(pfmPromote, S, PROMOTE, pfm);
 
             IshipIGC*   pship = m_pCoreIGC->GetShip(pfmPromote->shipidPromoted);
-            assert (pship);
+            if (!pship)
+                break;
 
             IshipIGC*   pshipParent = pship->GetParentShip();
             if (pshipParent)
@@ -857,8 +1026,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             if (pwarp)
             {
                 ImissileTypeIGC*    pmt = (ImissileTypeIGC*)(m_pCoreIGC->GetExpendableType(pfmWarpBomb->expendableidMissile));
-                assert (pmt);
-                assert (pmt->GetObjectType() == OT_missileType);
+                if (!pmt || pmt->GetObjectType() != OT_missileType || !pwarp->GetDestination())
+                    break; // it goes off at both ends
 
                 pwarp->AddBomb(ClientTimeFromServerTime(pfmWarpBomb->timeExplosion), pmt);
 
@@ -911,20 +1080,36 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                                                                      pfmRipcordActivate->oidRipcord);
 
                 IclusterIGC*    pclusterDesired = m_pCoreIGC->GetCluster(pfmRipcordActivate->sidRipcord);
-                assert (pclusterDesired);
+                if (!pclusterDesired || !pmodelRipcord)
+                {
+                    TellRipcordToUnknown();
+                    break;
+                }
 
-                assert (pmodelRipcord);
                 IclusterIGC*    pclusterRipcord = pmodelRipcord->GetCluster();
                 if (pclusterRipcord == NULL)
                 {
-                    assert (pmodelRipcord->GetObjectType() == OT_ship);
-
-                    PlayerInfo* ppi = (PlayerInfo*)(((IshipIGC*)pmodelRipcord)->GetPrivateData());
-                    			
-					assert (ppi->StatusIsCurrent());
-					pclusterRipcord = m_pCoreIGC->GetCluster(ppi->LastSeenSector());
-   	                assert (pclusterRipcord); 
+                    PlayerInfo* ppi = (pmodelRipcord->GetObjectType() == OT_ship)
+                                      ? (PlayerInfo*)(((IshipIGC*)pmodelRipcord)->GetPrivateData())
+                                      : NULL;
+                    if (ppi)
+                    {
+                        assert (ppi->StatusIsCurrent());
+                        pclusterRipcord = m_pCoreIGC->GetCluster(ppi->LastSeenSector());
+                    }
+                    if (!pclusterRipcord)
+                    {
+                        TellRipcordToUnknown();
+                        break;
+                    }
                 }
+
+                //Nothing new. We are told a rip has started once for our own side and again
+                //for everyone flying in the sector we are leaving, and we are in both groups,
+                //so the same activation arrives twice: without this the pilot reads
+                //"Ripcording to X" twice for one keypress.
+                if (pmodelRipcord == pshipSource->GetRipcordModel())
+                    break;
 
                 const char*     name = pclusterRipcord->GetName();
 
@@ -935,26 +1120,40 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 else
                     sprintf(bfr, "Ripcording to %s", name);
 
-                PostText(true, bfr);
+                PostText(true, "%s", bfr);
+                m_bRipcordStartUntold = false;
+                m_bRipcordEndUntold = true;
 
-                if (pmodelRipcord != pshipSource->GetRipcordModel())
-                {
-                    pshipSource->SetRipcordModel(pmodelRipcord);
-                    pshipSource->ResetRipcordTimeLeft();
-                }
+                pshipSource->SetRipcordModel(pmodelRipcord);
+                pshipSource->ResetRipcordTimeLeft();
 
                 // set up the ripcord effect
                 pshipSource->GetThingSite ()->SetTimeUntilRipcord (pshipSource->GetRipcordTimeLeft ());
             }
             else
             {
-                //Someone else is ripcording ... just set the model cause we
-                //really don't care
+                //Someone else is ripcording.
                 IshipIGC*   pship = m_pCoreIGC->GetShip(pfmRipcordActivate->shipidRipcord);
+                if (!pship)
+                    break;
 
-                //We need a valid model that will stick around at least as long as the
-                //ship. Hmmm ... lets see.
-                pship->SetRipcordModel(pship);
+                //Use the real target where we know it: the command view draws this ship's
+                //route from the teleport it is heading for, and cannot do that if all it has
+                //is the ship itself. A model we have never been told about (an enemy's
+                //teleport we have not scouted) leaves us with the old stand-in, which is
+                //enough to say "ripcording" and nothing more.
+                ImodelIGC*  pmodelRipcord = m_pCoreIGC->GetModel(pfmRipcordActivate->otRipcord,
+                                                                 pfmRipcordActivate->oidRipcord);
+                if (pmodelRipcord == NULL)
+                    pmodelRipcord = pship;
+
+                //The same activation reaches us once as a member of the ship's side and again
+                //as somebody flying in its sector. Restarting the countdown on the second copy
+                //would show the ship taking longer to arrive than it does.
+                if (pmodelRipcord == pship->GetRipcordModel())
+                    break;
+
+                pship->SetRipcordModel(pmodelRipcord);
 
                 // set up the ripcord effect
                 pship->ResetRipcordTimeLeft ();
@@ -968,6 +1167,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 break;
 
             PlayNotificationSound(salNoRipcordSound, m_ship);
+            TellRipcordDenied();
         }
         break;
         case FM_S_RIPCORD_ABORTED:
@@ -977,10 +1177,29 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             CASTPFM(pfmRipcordAborted, S, RIPCORD_ABORTED, pfm);
             IshipIGC*   pship = m_pCoreIGC->GetShip(pfmRipcordAborted->shipidRipcord);
-            assert (pship);
+            if (!pship)
+                break;
+
+            //In words, for the pilot and for who rides along. This comes before the check
+            //below, for a target that is gone already has no model here any more.
+            if (pship == m_ship->GetSourceShip())
+            {
+                if (pfmRipcordAborted->bLanded)
+                    m_bRipcordEndUntold = false;
+                else
+                    TellRipcordEnd(pship->GetRipcordModel());
+            }
+
+            //Sent to the ship's side and to its sector both, and we can be in both. The
+            //second copy has nothing left to end, and acting on it would play the abort
+            //sound a second time.
+            if (pship->GetRipcordModel() == NULL)
+                break;
+
             pship->SetRipcordModel(NULL);
 
-            if (pship == m_ship->GetSourceShip())
+            //A rip that landed is not an abort - the pilot got where they were going.
+            if (!pfmRipcordAborted->bLanded && (pship == m_ship->GetSourceShip()))
                 PlayNotificationSound(salRipcordAbortedSound, pship);
 
             // clear the ripcord effect
@@ -991,6 +1210,9 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         case FM_S_SET_CLUSTER:
         {
             CASTPFM(pfmSetCluster, S, SET_CLUSTER, pfm);
+            // A teleport inside our sector comes here too, and the pods there still call
+            if (!m_ship->GetCluster() || m_ship->GetCluster()->GetObjectID() != pfmSetCluster->sectorID)
+                ForgetPodCalls(GetShipID());
 
             if (IsLockedDown())
                 EndLockDown(lockdownLoadout | lockdownTeleporting);
@@ -1001,10 +1223,18 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             m_sidTeleportAfterDisembark = NA;
 
             IclusterIGC*    pcluster = m_pCoreIGC->GetCluster(pfmSetCluster->sectorID);
-            assert (pcluster);
+            if (!pcluster)
+                break;
 
             //The ship update is either for us or for our parent ship
             IshipIGC*   pship = m_ship->GetSourceShip();
+
+            if (LeavesRipcordBehind(pcluster))
+            {
+                TellRipcordEnd(pship->GetRipcordModel(), true);
+                PlayNotificationSound(salRipcordAbortedSound, pship);
+                pship->GetThingSite()->SetTimeUntilRipcord(-1.0f);
+            }
 
             //Pretend the server sends a ship delete message for everything the player could see
             {
@@ -1017,15 +1247,17 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                      l = l->next())
                 {
                     IshipIGC*  s = l->data();
-                    if ((s != pship) && (s != m_ship))
-                        s->SetCluster(NULL);
+                    if ((s != pship) && (s != m_ship) && ((s->GetCluster() == pcluster) || !IsSectorToLookAt(s->GetCluster())))
+                        SetShipClusterKeepRipcord(s, NULL);
                 }
             }
+            if (pcluster == m_lookCluster)
+                m_lookShips.clear(); // from here on, its ships come as for any sector that we are in
 
             {
                 //Reset the ship's trail
                 assert (pship->GetThingSite());
-                pship->GetThingSite()->SetTrailColor(GetShip()->GetSide()->GetColor());
+                pship->GetThingSite()->SetTrailColor(LocalTeamColor(GetShip()->GetSide()));
 
                 IclusterIGC*    pclusterOld;
                 Orientation     orientationOld;
@@ -1040,6 +1272,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
                 pfmSetCluster->shipupdate.time = ClientTimeFromServerTime(pfmSetCluster->shipupdate.time);
                 pship->ProcessShipUpdate(pfmSetCluster->shipupdate);
+
+                m_broughtHome = BroughtHome();  // we are flying again, so the hangar forgets it
 
                 if (m_ship->GetStation() != NULL)
                 {
@@ -1092,6 +1326,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         case FM_S_DOCKED:
         {
             CASTPFM(pfmDocked, S, DOCKED, pfm);
+            ForgetPodCalls(GetShipID());
 
             //Pretend the server sends a ship delete message for everything the player could see
 			if(m_deleteShipInfoOnDockMessage == true) // BT - WOPR - Bots don't use the sector map, so they don't get this information restored by clicking on sectors like humans do. This enables bots to keep thier current view of the sectors.
@@ -1105,13 +1340,15 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                      l = l->next())
                 {
                     IshipIGC*  s = l->data();
-                    if (s != m_ship)
-                        s->SetCluster(NULL);
+                    if ((s != m_ship) && !IsSectorToLookAt(s->GetCluster()))
+                        SetShipClusterKeepRipcord(s, NULL);
                 }
             }
 			m_ship->SetLastTimeDocked(Time::Now());
             m_ship->SetStation(m_pCoreIGC->GetStation(pfmDocked->stationID));
             assert (m_ship->GetCluster() == NULL);
+
+            ShowLookInBase();
         }
         break;
 
@@ -1134,15 +1371,15 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                         (pshipParent->GetObjectID() != pfmSSU->shipupdate.shipID))
                     {
                         IshipIGC*   ship = m_pCoreIGC->GetShip(pfmSSU->shipupdate.shipID);
-                        assert (ship);
-                        assert (ship->GetBaseHullType());
+                        if (!ship || !ship->GetBaseHullType())
+                            break;
 
                         //Never get single ship updates for passengers
                         assert (ship->GetParentShip() == NULL);
 
                         //Reset the ship's trail
                         assert (ship->GetThingSite());
-                        ship->GetThingSite()->SetTrailColor(ship->GetSide()->GetColor());
+                        ship->GetThingSite()->SetTrailColor(LocalTeamColor(ship->GetSide()));
 
                         //Force the updates to be processed, even if it is out of sync with the local time
                         Time    time = pcluster->GetLastUpdate();
@@ -1151,25 +1388,87 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                         pfmSSU->shipupdate.time = ClientTimeFromServerTime(pfmSSU->shipupdate.time);
                         ship->ProcessShipUpdate(pfmSSU->shipupdate);
 
-                        ship->SetRipcordModel(pfmSSU->bIsRipcording ? ship : NULL); //Just has to be a valid pointer
-
                         {
-                            ImodelIGC*  pmodel = m_pCoreIGC->GetModel(pfmSSU->otTarget, pfmSSU->oidTarget);
-                            ship->SetCommand(c_cmdCurrent, pmodel, c_cidNone);
+                            //The standing order first: the server keeps this slot in sync from
+                            //here on via ORDER_CHANGE. If it names a buoy, the consumer
+                            //reference taken here is released by the matching ORDER_CHANGE when
+                            //the order is cleared, which is what lets the waypoint disappear.
+                            ImodelIGC*  pmodelAccepted = m_pCoreIGC->GetModel(pfmSSU->otAccepted, pfmSSU->oidAccepted);
+                            ship->SetCommand(c_cmdAccepted, pmodelAccepted, pfmSSU->cidAccepted);
+
+                            //The plan: what the ship is actually flying, which the command
+                            //view draws. Safe to hold a buoy named here - c_cmdPlan changes
+                            //are broadcast as ORDER_CHANGE just as c_cmdAccepted's are, so
+                            //the consumer reference taken here gets released again.
+                            ImodelIGC*  pmodelPlan = m_pCoreIGC->GetModel(pfmSSU->otPlan, pfmSSU->oidPlan);
+                            ship->SetCommand(c_cmdPlan, pmodelPlan, pfmSSU->cidPlan);
+
+                            //c_cmdCurrent is a snapshot: the server does not broadcast changes to
+                            //it for a drone, so nothing would ever tell us to let go of a buoy
+                            //named here and the waypoint would outlive the order. Ships are safe
+                            //to hold - they are not consumer-counted - and that is all this slot
+                            //is read for on the client (who is shooting at whom).
+                            ImodelIGC*  pmodelCurrent = m_pCoreIGC->GetModel(pfmSSU->otTarget, pfmSSU->oidTarget);
+                            if (pmodelCurrent && (pmodelCurrent->GetObjectType() == OT_buoy))
+                                pmodelCurrent = NULL;
+                            ship->SetCommand(c_cmdCurrent, pmodelCurrent, c_cidNone);
+
+                            //Which aleph it has committed to, if any. Changes after this
+                            //arrive as FM_S_WARP_WAYPOINT.
+                            ship->SetWaypointWarp((pfmSSU->oidWaypointWarp == NA)
+                                ? NULL
+                                : (IwarpIGC*)m_pCoreIGC->GetModel(OT_warp, pfmSSU->oidWaypointWarp));
                         }
 
-                        if (ship->GetCluster() == NULL)
+                        if ((ship->GetCluster() == NULL) || ((ship->GetCluster() != pcluster) && IsOnlyLookedAt(ship->GetCluster())))
                         {
                             // The ship has moved to the same cluster as the player
                             debugf("Moving %s/%d to %s\n",
                                 ship->GetName(), ship->GetObjectID(),
                                 pcluster->GetName());
 
-                            ship->SetCluster(pcluster);
+                            //Keeps a rip we were told about while the ship was out of view;
+                            //the snapshot below then has the last word either way.
+                            SetShipClusterKeepRipcord(ship, pcluster);
                             ship->SetLastUpdate(time);
                         }
                         else
                             assert (m_allowClientToReceiveClusterUpdatesForAllClusters == true || ship->GetCluster() == pcluster); // BT - WOPR - Enable bot clients to receive updates for clusters they are not currently in. This allows bots to track asteroids and warps that they have already seen.
+
+                        //After the ship is placed, not before: placing a ship in a cluster
+                        //ends its ripcord (CshipIGC::SetCluster), which threw away what this
+                        //update had just said and left the command view drawing a ripping
+                        //miner's flight to its aleph instead of its route out of the teleport.
+                        //
+                        //The teleport itself where the server could name it: this is the only
+                        //word a client arriving after the rip started ever gets, and the
+                        //command view has to have the model to draw the route from. Failing
+                        //that, the ship stands in for it, which says "ripcording" and no more.
+                        if (!pfmSSU->bIsRipcording)
+                        {
+                            //The countdown effect goes with the model. A rip that landed
+                            //sends this update from SetCluster and the RIPCORD_ABORTED that
+                            //ends it afterwards, and that handler returns early once the
+                            //model is gone - so clearing only the model here would leave the
+                            //ship counting down forever.
+                            if (ship->GetRipcordModel() != NULL)
+                            {
+                                ship->SetRipcordModel(NULL);
+                                ship->GetThingSite()->SetTimeUntilRipcord(-1.0f);
+                            }
+                        }
+                        else
+                        {
+                            ImodelIGC*  pmodelRipcord = m_pCoreIGC->GetModel(pfmSSU->otRipcord,
+                                                                             pfmSSU->oidRipcord);
+                            if (pmodelRipcord == NULL)
+                                pmodelRipcord = ship;
+
+                            //Do not trade a known teleport for the stand-in: an activation we
+                            //have already had is better than a snapshot that could not name it.
+                            if ((pmodelRipcord != ship) || (ship->GetRipcordModel() == NULL))
+                                ship->SetRipcordModel(pmodelRipcord);
+                        }
                     }
                 }
             }
@@ -1194,7 +1493,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             CASTPFM(pfmAutoDonate, S, AUTODONATE, pfm);
 
             IshipIGC*   pshipBy = m_ship->GetSide()->GetShip(pfmAutoDonate->sidDonateBy);
-            assert (pshipBy);
+            if (!pshipBy)
+                break;
             IshipIGC*   pshipTo = pfmAutoDonate->sidDonateTo == NA
                                   ? NULL
                                   : m_ship->GetSide()->GetShip(pfmAutoDonate->sidDonateTo);
@@ -1314,11 +1614,11 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             {
                 IshipIGC*   pshipDonate = m_ship->GetAutoDonate();
                 if (pshipDonate)
-                    PostText(false, "You donated your payday of $%d to %s.", pfmPayday->dMoney, pshipDonate->GetName());
+                    PostText(false, "You donated your payday of %s to %s.", GetMoneyText(pfmPayday->dMoney).c_str(), pshipDonate->GetName());
                 else if (moneyReceived == 0)
-                    PostText(false, "You received a payday of $%d.", pfmPayday->dMoney);
+                    PostText(false, "You received a payday of %s.", GetMoneyText(pfmPayday->dMoney).c_str());
                 else
-                    PostText(false, "You received $%d in pay and donations.", pfmPayday->dMoney + moneyReceived);
+                    PostText(false, "You received %s in pay and donations.", GetMoneyText(pfmPayday->dMoney + moneyReceived).c_str());
             }
         }
         break;
@@ -1334,7 +1634,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             if (sid != pfmMoney->sidFrom)
 			{
                 IshipIGC*  pshipTo   = m_pCoreIGC->GetShip(pfmMoney->sidTo);
-                assert (pshipTo);
+                if (!pshipTo)
+                    break;
 
                 {
                     PlayerInfo* ppiTo = (PlayerInfo*)(pshipTo->GetPrivateData());
@@ -1346,7 +1647,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 {
                     //This was a donation from one player to another
                     IshipIGC*  pshipFrom   = m_pCoreIGC->GetShip(pfmMoney->sidFrom);
-                    assert (pshipFrom);
+                    if (!pshipFrom)
+                        break;
 
                     {
                         PlayerInfo* ppiFrom = (PlayerInfo*)(pshipFrom->GetPrivateData());
@@ -1354,8 +1656,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                         m_pClientEventSource->OnMoneyChange(ppiFrom);
 						
 						if (pfmMoney->sidTo == sid) {
-                            PostText(false, "%s gave you $%d. You now have $%d.",
-                                     ppiFrom->CharacterName(), pfmMoney->dMoney, MyPlayerInfo()->GetMoney());
+                            PostText(false, "%s gave you %s. You now have %s.",
+                                     ppiFrom->CharacterName(), GetMoneyText(pfmMoney->dMoney).c_str(), GetMoneyText(MyPlayerInfo()->GetMoney()).c_str());
 							
 						}
                     }
@@ -1364,12 +1666,25 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 			}
         }
         break;
+        case FM_S_BONUS_MONEY:
+        {
+            CASTPFM(pfmBonus, S, BONUS_MONEY, pfm);
+            if (!m_pPlayerInfo)
+                break;
+
+            m_pPlayerInfo->SetBonusMoney(pfmBonus->money);
+            m_pClientEventSource->OnMoneyChange(m_pPlayerInfo);
+            if (IsInGame())
+                PostText(false, "You have %s in bonus cash. It only buys your own ships and parts.", GetMoneyText(pfmBonus->money).c_str());
+        }
+        break;
         case FM_S_SET_MONEY:
         {
             CASTPFM(pfmMoney, S, SET_MONEY, pfm);
 
             IshipIGC*  pship   = m_pCoreIGC->GetShip(pfmMoney->shipID);
-            assert (pship);
+            if (!pship)
+                break;
 
             {
                 PlayerInfo* ppi = (PlayerInfo*)(pship->GetPrivateData());
@@ -1390,12 +1705,13 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             if (pfmAddPart->shipID != m_ship->GetObjectID())
             {
                 IshipIGC*   pShip = m_pCoreIGC->GetShip(pfmAddPart->shipID);
-                assert (pShip);
+                if (!pShip || !pShip->GetBaseHullType())
+                    break;
                 assert (pShip->GetParentShip() == NULL);
-                assert (pShip->GetBaseHullType());
 
                 IpartTypeIGC* ppt = m_pCoreIGC->GetPartType(pfmAddPart->newPartData.partID);
-                assert (ppt);
+                if (!ppt || !IsPartPlace(ppt->GetEquipmentType(), pfmAddPart->newPartData.mountID))
+                    break;
 
                 IpartIGC* ppart = pShip->GetMountedPart(ppt->GetEquipmentType(), pfmAddPart->newPartData.mountID);
                 if (ppart)
@@ -1417,12 +1733,14 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             if (pfmDropPart->shipID != m_ship->GetObjectID())
             {
                 IshipIGC*   pShip = m_pCoreIGC->GetShip(pfmDropPart->shipID);
-                assert (pShip);
+                if (!pShip)
+                    break;
                 assert (pShip->GetParentShip() == NULL);
                 assert (pShip->GetBaseHullType());
 
                 IpartIGC*   ppart = pShip->GetMountedPart(pfmDropPart->et, pfmDropPart->mount);
-                assert (ppart);
+                if (!ppart)
+                    break;
                 ppart->Terminate();
             }
         }
@@ -1436,17 +1754,24 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             if (pfmSwapPart->shipID != m_ship->GetObjectID())
             {
                 IshipIGC*   pShip = m_pCoreIGC->GetShip(pfmSwapPart->shipID);
-                assert (pShip);
+                if (!pShip)
+                    break;
                 assert (pShip->GetParentShip() == NULL);
                 assert (pShip->GetBaseHullType());
                 assert (pfmSwapPart->mountNew >= -c_maxCargo);
 
                 IpartIGC*   ppart = pShip->GetMountedPart(pfmSwapPart->etOld, pfmSwapPart->mountOld);
-                assert (ppart);
+                if (!ppart || !IsPartPlace(ppart->GetEquipmentType(), pfmSwapPart->mountNew))
+                    break;
 
-                IpartIGC*   ppartNew = pShip->GetMountedPart(pfmSwapPart->etOld, pfmSwapPart->mountNew);
+                // as the server does: in the cargo hold any type matches, so go by the part itself
+                const EquipmentType et = ppart->GetEquipmentType();
+                IpartIGC*   ppartNew = pShip->GetMountedPart(et, pfmSwapPart->mountNew);
                 if (ppartNew)
                 {
+                    if (ppartNew == ppart || !IsPartPlace(ppartNew->GetEquipmentType(), pfmSwapPart->mountOld)
+                        || (pfmSwapPart->mountOld >= 0 && ppartNew->GetEquipmentType() != et))
+                        break;
                     ppart->SetMountID(c_mountNA);
                     ppartNew->SetMountID(pfmSwapPart->mountOld);
                 }
@@ -1465,7 +1790,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             if (pfmReload->shipID != m_ship->GetObjectID())
             {
                 IshipIGC*   pship = m_pCoreIGC->GetShip(pfmReload->shipID);
-                assert (pship);
+                if (!pship)
+                    break;
 
                 ReloadData*   prlNext = (ReloadData*)FM_VAR_REF(pfmReload, rgReloads);
                 int           nReloads = pfmReload->cbrgReloads / sizeof(ReloadData);
@@ -1476,6 +1802,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                     assert (prlNext->mount < 0);
                     assert (prlNext->mount >= -c_maxCargo);
                     IpartIGC*     ppart = pship->GetMountedPart(NA, prlNext->mount);
+                    if (!ppart || (ppart->GetObjectType() != OT_pack && !IlauncherIGC::IsLauncher(ppart->GetObjectType())))
+                        break; // the rest would be about the wrong parts too
                     ObjectType    type = ppart->GetObjectType();
 
                     if (type == OT_pack)
@@ -1540,7 +1868,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                         else
                         {
                             assert (prlNext->amountTransfered <= plauncher->GetAmount());
-                            assert (plauncherMounted);
+                            if (!plauncherMounted)
+                                break;
 
                             short amount = plauncher->GetAmount();
                             if (amount == prlNext->amountTransfered)
@@ -1579,6 +1908,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 dm.pmissiletype = (ImissileTypeIGC*)(m_pCoreIGC->GetExpendableType(pfmFireMissile->missiletypeID));
                 dm.pTarget = m_pCoreIGC->GetModel(pfmFireMissile->targetType, pfmFireMissile->targetID);
                 dm.pCluster = m_pCoreIGC->GetCluster(pfmFireMissile->clusterID);
+                if (!dm.pmissiletype || dm.pmissiletype->GetObjectType() != OT_missileType || !dm.pCluster)
+                    break;
                 dm.lock = pfmFireMissile->lock;
 
                 Time                timeFired = ClientTimeFromServerTime(pfmFireMissile->timeFired);
@@ -1605,9 +1936,9 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                     ImagazineIGC*   pmagazine = (ImagazineIGC*)(dm.pLauncher->GetMountedPart(ET_Magazine, 0));
                     if (pmagazine)
                     {
-                        short   amount = pmagazine->GetAmount() - iNumMissiles;
-                        assert (amount >= 0);
-                        pmagazine->SetAmount(amount);
+                        // Our count can be behind: a ship that we only look at tells us its own when it comes into sight
+                        int     amount = pmagazine->GetAmount() - iNumMissiles;
+                        pmagazine->SetAmount(short(amount > 0 ? amount : 0));
                     }
                 }
             }
@@ -1625,7 +1956,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             if (pfmFireExpendable->launcherID != m_ship->GetObjectID())
             {
                 IshipIGC*   pshipLauncher = m_pCoreIGC->GetShip(pfmFireExpendable->launcherID);
-                if (pshipLauncher)
+                if (pshipLauncher && IsDispenserSlot(pfmFireExpendable->equipmentType))
                 {
                     IdispenserIGC*   pdispenser = (IdispenserIGC*)(pshipLauncher->GetMountedPart(pfmFireExpendable->equipmentType, 0));
                     if (pdispenser)
@@ -1651,7 +1982,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 dc.p0    = pfmChaff->p0;
                 dc.v0    = pfmChaff->v0;
                 dc.pchafftype = (IchaffTypeIGC*)(m_pCoreIGC->GetExpendableType(pfmChaff->etid));
-                assert (dc.pchafftype->GetObjectType() == OT_chaffType);
+                if (!dc.pchafftype || dc.pchafftype->GetObjectType() != OT_chaffType)
+                    break;
                 dc.pcluster = GetCluster();
 
                 IchaffIGC*  c = (IchaffIGC*)(m_pCoreIGC->CreateObject(lastUpdate, OT_chaff, &dc, sizeof(dc)));
@@ -1673,9 +2005,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             if (GetCluster())
             {
                 ImissileIGC*    pmissile = GetCluster()->GetMissile(pfmMissileSpoofed->missileID);
-                if (pmissile)
+                if (pmissile && m_pchaffLastCreated)
                 {
-                    assert (m_pchaffLastCreated);
                     pmissile->SetTarget(m_pchaffLastCreated);
                 }
             }
@@ -1696,7 +2027,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             CASTPFM(pfmAD, S, ASTEROID_DESTROYED, pfm);
             IclusterIGC*    pcluster = m_pCoreIGC->GetCluster(pfmAD->clusterID);
-            assert (pcluster);
+            if (!pcluster)
+                break;
             IasteroidIGC*   pasteroid = pcluster->GetAsteroid(pfmAD->asteroidID);
             if (pasteroid)
             {
@@ -1722,7 +2054,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             CASTPFM(pfmAD, S, ASTEROID_DRAINED, pfm);
             IclusterIGC*    pcluster = m_pCoreIGC->GetCluster(pfmAD->clusterID);
-            assert (pcluster);
+            if (!pcluster)
+                break;
             IasteroidIGC*   pasteroid = pcluster->GetAsteroid(pfmAD->asteroidID);
             if (pasteroid)
             {
@@ -1737,7 +2070,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             CASTPFM(pfmAD, S, ASTEROID_MINED, pfm);
             IclusterIGC*    pcluster = m_pCoreIGC->GetCluster(pfmAD->clusterID);
-            assert (pcluster);
+            if (!pcluster)
+                break;
             IasteroidIGC*   pasteroid = pcluster->GetAsteroid(pfmAD->asteroidID);
             if (pasteroid)
             {
@@ -1753,8 +2087,11 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
 			CASTPFM(pfmAD, CS, HIGHLIGHT_CLUSTER, pfm);
 			IclusterIGC*    pcluster = m_pCoreIGC->GetCluster(pfmAD->clusterID);
-			pcluster->SetHighlight(pfmAD->highlight);
-			if (pfmAD->highlight) PlaySoundEffect(newCommandMsgSound); //play sound on activate
+			if (!pcluster)
+				break;
+			//The server only forwards this to the marking side, so it is always our own mark
+			pcluster->SetHighlight(GetSideID(), pfmAD->highlight);
+			if (pfmAD->highlight != c_chNone) PlaySoundEffect(newCommandMsgSound); //play sound on activate
 		}
 		break;
 
@@ -1765,7 +2102,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             CASTPFM(pfmPD, S, PROBE_DESTROYED, pfm);
             IclusterIGC*    pcluster = m_pCoreIGC->GetCluster(pfmPD->clusterID);
-            assert (pcluster);
+            if (!pcluster)
+                break;
             IprobeIGC*   pprobe = pcluster->GetProbe(pfmPD->probeID);
             if (pprobe)
                 pprobe->Terminate();
@@ -1794,7 +2132,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             CASTPFM(pfmMD, S, MISSILE_DESTROYED, pfm);
             IclusterIGC*    pcluster = m_pCoreIGC->GetCluster(pfmMD->clusterID);
-            assert (pcluster);
+            if (!pcluster)
+                break;
             ImissileIGC*   pmissile = pcluster->GetMissile(pfmMD->missileID);
             if (pmissile)
             {
@@ -1812,10 +2151,31 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             CASTPFM(pfmMD, S, MINE_DESTROYED, pfm);
             IclusterIGC*    pcluster = m_pCoreIGC->GetCluster(pfmMD->clusterID);
-            assert (pcluster);
+            if (!pcluster)
+                break;
             ImineIGC*   pmine = pcluster->GetMine(pfmMD->mineID);
             if (pmine)
                 pmine->Terminate();
+        }
+        break;
+
+        case FM_S_WARP_WAYPOINT:
+        {
+            if (!IsInGame())
+                break;
+
+            CASTPFM(pfmWW, S, WARP_WAYPOINT, pfm);
+
+            IshipIGC*   pship = m_pCoreIGC->GetShip(pfmWW->shipID);
+            if (pship)
+            {
+                //The server has decided which way this ship leaves its cluster. Take it as
+                //given rather than working one out: the command view draws the leg the ship
+                //is flying, not the one that looks cheapest from where it happens to be now.
+                pship->SetWaypointWarp((pfmWW->oidWarp == NA)
+                    ? NULL
+                    : (IwarpIGC*)m_pCoreIGC->GetModel(OT_warp, pfmWW->oidWarp));
+            }
         }
         break;
 
@@ -1835,12 +2195,14 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                     ImodelIGC*  pmodel = m_pCoreIGC->GetModel(pfmOC->objectType, pfmOC->objectID);
 
                     if (pship != m_ship) {
+                        // The server says it again when a ship comes into a sector that we look at
+                        const bool bNews = pship->GetCommandTarget(pfmOC->command) != pmodel || pship->GetCommandID(pfmOC->command) != pfmOC->commandID;
                         pship->SetCommand(pfmOC->command, pmodel, pfmOC->commandID);
 
                         // Post notification for miners
-                        if (pfmOC->commandID == c_cidMine) {
+                        if (bNews && pfmOC->commandID == c_cidMine && pship->GetSide() == GetSide()) {
                             PlayerInfo* ppi = (PlayerInfo*)(pship->GetPrivateData());
-                            if (ppi && pmodel && ppi->LastSeenSector() != pmodel->GetCluster()->GetObjectID())
+                            if (ppi && pmodel && pmodel->GetCluster() && ppi->LastSeenSector() != pmodel->GetCluster()->GetObjectID())
                                 PostText(false, "%s: Going to mine %s in %s.", pship->GetName(), pmodel->GetName(), pmodel->GetCluster()->GetName());
                         }
                     }
@@ -1866,9 +2228,11 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             if (pfmAck->stationID != NA)
             {
                 IstationIGC*    pstation = m_pCoreIGC->GetStation(pfmAck->stationID);
-                assert (pstation);
+                if (!pstation)
+                    break;
                 m_ship->SetStation(pstation);
-                if (pfmAck->bNewHull)
+                // also out of the pod, when the base we came from had no ship for us
+                if (pfmAck->bNewHull || (m_ship->GetBaseHullType() && m_ship->GetBaseHullType()->HasCapability(c_habmLifepod)))
                 {
                     //If the ship had children, it doesn't now
                     {
@@ -1919,7 +2283,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             CASTPFM(pfmLeave, S, LEAVE_SHIP, pfm);
 
             IshipIGC*   pshipChild = m_pCoreIGC->GetShip(pfmLeave->sidChild);
-            assert (pshipChild);
+            if (!pshipChild)
+                break;
 
             pshipChild->SetParentShip(NULL);
             m_pClientEventSource->OnBoardShip(pshipChild, NULL);
@@ -1998,7 +2363,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             IshipIGC*   pship = pfmLC->sidShip == NA
                                 ? m_ship
                                 : m_pCoreIGC->GetShip(pfmLC->sidShip);
-            assert (pship);
+            if (!pship)
+                break;
             //debugf("Loadout change for %s/%d\n", pship->GetName(), pfmLC->sidShip);
 
 		
@@ -2034,19 +2400,25 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             //But always process the passenger data (even for ourself)
             {
                 const PassengerData*  ppassengersLC = (const PassengerData*)(FM_VAR_REF(pfmLC, rgPassengers));
-                const PassengerData*  pstop = (const PassengerData*)(((char*)ppassengersLC) + pfmLC->cbrgPassengers);
+                const PassengerData*  pstop = ppassengersLC + pfmLC->cbrgPassengers / sizeof(PassengerData);
                 for (const PassengerData* ppd = ppassengersLC; (ppd < pstop); ppd++)
                 {
                     IshipIGC*   pshipChild = m_pCoreIGC->GetShip(ppd->shipID);
-                    assert (pshipChild);
+                    if (!pshipChild || pshipChild == pship)
+                        continue;
+
+                    //An observer has no turret, and neither has a gunner in one that this hull doesn't have
+                    const IhullTypeIGC* phtParent = pship->GetBaseHullType() ? pship->GetHullType() : NULL;
+                    const Mount turretID = phtParent && IsTurretPlace(ppd->turretID, phtParent->GetMaxFixedWeapons(), phtParent->GetMaxWeapons())
+                                           ? ppd->turretID : NA;
 
                     if (pshipChild == m_ship)
                     {
                         SetAutoPilot(false);
 
-                        if ((ppd->turretID != NA) && (m_ship->GetCluster() != NULL) && (pshipChild->GetTurretID() != ppd->turretID))
+                        if ((turretID != NA) && (m_ship->GetCluster() != NULL) && (pshipChild->GetTurretID() != turretID))
                         {
-                            Orientation oTurret = pship->GetHullType()->GetWeaponOrientation(ppd->turretID) *
+                            Orientation oTurret = phtParent->GetWeaponOrientation(turretID) *
                                                   pship->GetOrientation();
                             pshipChild->SetOrientation(oTurret);
                         }
@@ -2063,14 +2435,14 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
                     if (pship == m_ship && m_ship->GetCluster() == NULL)
                     {
-                        if (ppd->turretID != NA)
+                        if (turretID != NA)
                             PostText(true, "%s has boarded your ship as a turret.", pshipChild->GetName());
                         else
                             PostText(true, "%s has boarded your ship as an observer.", pshipChild->GetName());
                         
                         PlaySoundEffect(boardSound);
                     }
-                    pshipChild->SetTurretID(ppd->turretID);
+                    pshipChild->SetTurretID(turretID);
                     m_pClientEventSource->OnBoardShip(pshipChild, pship);
 
                     if (pshipChild == m_ship && IsLockedDown())
@@ -2135,11 +2507,13 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 			if (!pship) {
 				break; //Imago 6/10
 			}
+            if (!IsWingNumber(pfmSW->wingID))
+                break;
 
             if ((pship != m_ship) || pfmSW->bCommanded)
             {
                 pship->SetWingID(pfmSW->wingID);
-                if (pfmSW->bCommanded && (pship == m_ship))
+                if (pfmSW->bCommanded && (pship == m_ship) && pfmSW->wingID != NA)
                     PostText(true, "You have been assigned to wing %s", c_pszWingName[pfmSW->wingID]);
             }
 
@@ -2150,6 +2524,9 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         case FM_S_JOINED_MISSION:
         {
             CASTPFM(pfmJoinedMission, S, JOINED_MISSION, pfm);
+
+            if (g_pfnLocalTestStep)
+                g_pfnLocalTestStep("joined mission");
 
             assert(m_pMissionInfo != NULL);
 
@@ -2220,11 +2597,16 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             {
                 assert(false);
                 OnSessionLost("Unexpected message received.", &m_fm);
+                break;
             }
 
             CASTPFM(pfmPlayerInfo, S, PLAYERINFO, pfm);
+            EndText(pfmPlayerInfo->CharacterName);
             PlayerLink* l = FindPlayerLink(pfmPlayerInfo->shipID);
             debugf("Got Player Info for %s\n", pfmPlayerInfo->CharacterName);
+
+            if (g_pfnLocalTestStep && m_pPlayerInfo && pfmPlayerInfo->shipID == m_pPlayerInfo->ShipID())
+                g_pfnLocalTestStep("player info");
             // start with the player not on a side
             SideID sideID = pfmPlayerInfo->iSide;
             bool bReady = pfmPlayerInfo->fReady;
@@ -2288,6 +2670,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 AddPlayerToSide(pPlayerInfo, sideID);
                 // pPlayerInfo->SetReady(bReady); Imago commented out so afk not reset
             }
+            UpdateOwner();
 
             debugf("PlayerInfo for %s, ship=%d, side=%d\n", pPlayerInfo->CharacterName(),
                 pPlayerInfo->ShipID(), pPlayerInfo->SideID());
@@ -2394,7 +2777,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             CASTPFM(pfmGS, S, GAME_STATE, pfm);
 
             SideID  sid = 0;
-            for (SideLinkIGC*   l = m_pCoreIGC->GetSides()->first(); (l != NULL); l = l->next())
+            for (SideLinkIGC*   l = m_pCoreIGC->GetSides()->first(); (l != NULL) && (sid < c_cSidesMax); l = l->next())
             {
                 assert (sid == l->data()->GetObjectID());
                 l->data()->SetConquestPercent(pfmGS->conquest[sid]);
@@ -2408,6 +2791,19 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         case FM_S_MISSIONDEF:
         {
             CASTPFM(pfmMissionDef, S, MISSIONDEF, pfm);
+            if (!CheckSettings(pfmMissionDef->misparms))
+            {
+                OnSessionLost("The game has a number of teams that can't be right.", &m_fm);
+                break;
+            }
+            EndText(pfmMissionDef->szDescription);
+            EndText(pfmMissionDef->szServerName);
+            EndText(pfmMissionDef->szServerAddr);
+            for (SideID i = 0; i < c_cSidesMax; i++)
+            {
+                EndText(pfmMissionDef->rgszName[i]);
+                pfmMissionDef->rgfAllies[i] = GetUsableAlliance(pfmMissionDef->rgfAllies[i]);
+            }
 
             pfmMissionDef->misparms.timeStart = ClientTimeFromServerTime(pfmMissionDef->misparms.timeStart);
 
@@ -2419,6 +2815,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             else
             {
                 m_pMissionInfo->Update(pfmMissionDef);
+                if (m_pCoreIGC->GetMissionParams()->featuresChanged != pfmMissionDef->misparms.featuresChanged)
+                    debugf("Features: %s\n", GetFeaturesText(pfmMissionDef->misparms.featuresChanged).c_str());
                 m_pCoreIGC->SetMissionParams(&pfmMissionDef->misparms);
                 m_pCoreIGC->UpdateSides(Time::Now(), &(m_pMissionInfo->GetMissionParams()), pfmMissionDef->rgszName);
 				m_pCoreIGC->UpdateAllies(pfmMissionDef->rgfAllies); //#ALLY
@@ -2432,7 +2830,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         {
             CASTPFM(pfmSTC, S, SIDE_TECH_CHANGE, pfm);
             IsideIGC* pSide = m_pCoreIGC->GetSide(pfmSTC->sideID);
-            assert (pSide);
+            if (!pSide)
+                break;
 
             pSide->SetDevelopmentTechs(pfmSTC->ttbmDevelopments);
         }
@@ -2442,7 +2841,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         {
             CASTPFM(pfmSAC, S, SIDE_ATTRIBUTE_CHANGE, pfm);
             IsideIGC* pSide = m_pCoreIGC->GetSide(pfmSAC->sideID);
-            assert (pSide);
+            if (!pSide)
+                break;
 
             pSide->SetGlobalAttributeSet(pfmSAC->gasAttributes);
 
@@ -2457,7 +2857,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             CASTPFM(pfmBucketStatus, S, BUCKET_STATUS, pfm);
 
             IsideIGC*   pside = m_pCoreIGC->GetSide(pfmBucketStatus->sideID);
-            assert (pside);
+            if (!pside)
+                break;
             IbucketIGC* b = pside->GetBucket(pfmBucketStatus->iBucket);
 
             if (b)
@@ -2471,6 +2872,11 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         {
             CASTPFM(pfmPosReq, S, POSITIONREQ, pfm);
             PlayerInfo* ppi = FindPlayer(pfmPosReq->shipID);
+            if (!ppi)
+                break;
+
+            if (!m_pMissionInfo || (pfmPosReq->iSide != SIDE_TEAMLOBBY && !m_pMissionInfo->HasTeam(pfmPosReq->iSide)))
+                break;
 
             m_pMissionInfo->AddRequest(pfmPosReq->iSide, pfmPosReq->shipID);
             m_pClientEventSource->OnAddRequest(m_pMissionInfo, pfmPosReq->iSide, ppi);
@@ -2489,7 +2895,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             PlayerInfo* pPlayerInfo = FindPlayer(pfmDelPositionReq->shipID);
 
-            if (pPlayerInfo && pfmDelPositionReq->iSide < m_pMissionInfo->GetMissionParams().nTeams
+            if (pPlayerInfo && m_pMissionInfo && m_pMissionInfo->HasTeam(pfmDelPositionReq->iSide)
                 && m_pMissionInfo->FindRequest(pfmDelPositionReq->iSide, pfmDelPositionReq->shipID))
             {
                 m_pMissionInfo->RemoveRequest(pfmDelPositionReq->iSide, pfmDelPositionReq->shipID);
@@ -2519,7 +2925,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 }
 
                 SideID sideIDOld = pPlayerInfo->SideID();
-                RemovePlayerFromMission(pPlayerInfo, pfmQuitMission->reason, FM_VAR_REF(pfmQuitMission, szMessageParam));
+                RemovePlayerFromMission(pPlayerInfo, pfmQuitMission->reason, FM_VAR_TEXT_ANY(pfmQuitMission, szMessageParam));
 
                 // review: use a new message
                 m_pClientEventSource->OnDelRequest(m_pMissionInfo, sideIDOld, pPlayerInfo, DPR_Canceled);
@@ -2532,6 +2938,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             CASTPFM(pfmChangeCiv, CS, CHANGE_TEAM_CIV, pfm);
             //m_pMissionInfo->SetSideCivID(pfmChangeCiv->iSide, pfmChangeCiv->civID);
 
+            if (!m_pCoreIGC->GetSide(pfmChangeCiv->iSide) || !m_pCoreIGC->GetCivilization(pfmChangeCiv->civID))
+                break;
             m_pCoreIGC->GetSide(pfmChangeCiv->iSide)->SetCivilization(m_pCoreIGC->GetCivilization(pfmChangeCiv->civID));
             m_pClientEventSource->OnTeamCivChange(m_pMissionInfo, pfmChangeCiv->iSide, pfmChangeCiv->civID);
 			m_pCoreIGC->GetSide(pfmChangeCiv->iSide)->SetRandomCivilization(pfmChangeCiv->random);
@@ -2542,7 +2950,9 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         {
             CASTPFM(pfmSetTeamInfo, CS, SET_TEAM_INFO, pfm);
             IsideIGC* pside = m_pCoreIGC->GetSide(pfmSetTeamInfo->sideID);
-            assert(pside);
+            if (!pside)
+                break;
+            EndText(pfmSetTeamInfo->SideName);
             pside->SetSquadID(pfmSetTeamInfo->squadID);
             pside->SetName(pfmSetTeamInfo->SideName);
             m_pMissionInfo->SetSideName(pfmSetTeamInfo->sideID, pfmSetTeamInfo->SideName);
@@ -2563,7 +2973,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 				// IGC
 				IsideIGC* pside = m_pCoreIGC->GetSide(i);
 				if (pside)
-					pside->SetAllies(pfmChangeAlliances->Allies[i]);
+					pside->SetAllies(GetUsableAlliance(pfmChangeAlliances->Allies[i]));
 			}
             m_pClientEventSource->OnTeamAlliancesChange(m_pMissionInfo);
 			break;
@@ -2572,6 +2982,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         case FM_S_TEAM_READY:
         {
             CASTPFM(pfmTeamReady, S, TEAM_READY, pfm);
+            if (!IsTeamNumber(pfmTeamReady->iSide))
+                break;
             m_pMissionInfo->SetSideReady(pfmTeamReady->iSide, pfmTeamReady->fReady);
             m_pClientEventSource->OnTeamReadyChange(m_pMissionInfo, pfmTeamReady->iSide, pfmTeamReady->fReady);
             break;
@@ -2580,6 +2992,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         case FM_CS_SIDE_INACTIVE: //KGJV #62 - changed to CS
         {
             CASTPFM(pfmSideInactive, CS, SIDE_INACTIVE, pfm); // KGJV #62 - changed to CS
+            if (!IsTeamNumber(pfmSideInactive->sideID))
+                break;
             debugf("Side inactive, side=%d\n", pfmSideInactive->sideID);
             m_pMissionInfo->SetSideActive(pfmSideInactive->sideID, pfmSideInactive->bActive); // KGJV #62 was false
 			// update the AET bit
@@ -2594,6 +3008,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         case FM_CS_FORCE_TEAM_READY:
         {
             CASTPFM(pfmTeamForceReady, CS, FORCE_TEAM_READY, pfm);
+            if (!IsTeamNumber(pfmTeamForceReady->iSide))
+                break;
             m_pMissionInfo->SetSideForceReady(pfmTeamForceReady->iSide, pfmTeamForceReady->fForceReady);
             m_pClientEventSource->OnTeamForceReadyChange(m_pMissionInfo, pfmTeamForceReady->iSide, pfmTeamForceReady->fForceReady);
         }
@@ -2602,6 +3018,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         case FM_CS_AUTO_ACCEPT:
         {
             CASTPFM(pfmAutoAccept, CS, AUTO_ACCEPT, pfm);
+            if (!IsTeamNumber(pfmAutoAccept->iSide))
+                break;
             m_pMissionInfo->SetSideAutoAccept(pfmAutoAccept->iSide, pfmAutoAccept->fAutoAccept);
             m_pClientEventSource->OnTeamAutoAcceptChange(m_pMissionInfo, pfmAutoAccept->iSide, pfmAutoAccept->fAutoAccept);
             m_mapMissions.GetSink()();
@@ -2630,7 +3048,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         {
             CASTPFM(pfmRequest, CS, REQUEST_MONEY, pfm);
             IshipIGC*   pship = m_ship->GetSide()->GetShip(pfmRequest->shipidRequest);
-            if (pship)
+            if (pship && m_pCoreIGC->GetHullType(pfmRequest->hidFor))
             {
                 GetMoneyRequest(pship, pfmRequest->amount, pfmRequest->hidFor);
             }
@@ -2647,7 +3065,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                             pfmChat->cd.chatTarget,
                             pfmChat->cd.oidRecipient,
                             pfmChat->cd.voiceOver,
-                            FM_VAR_REF(pfmChat, Message),
+                            FM_VAR_TEXT_ANY(pfmChat, Message),
                             pfmChat->cd.commandID,
                             pfmChat->otTarget,
                             pfmChat->oidTarget,
@@ -2666,9 +3084,19 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             if (pfmBuoy->cd.sidSender != m_ship->GetObjectID())
             {
-                //Create a buoy for this chat message
+                //Create a buoy for this chat message. A buoy we already hold is not built
+                //a second time (CbuoyIGC::Initialize returns E_ABORT and this comes back
+                //NULL) - that existing buoy is the one the message names.
                 IbaseIGC*   b = m_pCoreIGC->CreateObject(lastUpdate, OT_buoy, &(pfmBuoy->db), sizeof(pfmBuoy->db));
-                assert (b);
+                if (!b && (pfmBuoy->db.buoyID != NA))
+                {
+                    b = m_pCoreIGC->GetBuoy(pfmBuoy->db.buoyID);
+                    if (b)
+                        b->AddRef();        //Match the reference CreateObject would have returned
+                }
+
+                if (!b)
+                    break;
 
                 ((IbuoyIGC*)b)->AddConsumer();
 
@@ -2676,7 +3104,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                             pfmBuoy->cd.chatTarget,
                             pfmBuoy->cd.oidRecipient,
                             pfmBuoy->cd.voiceOver,
-                            FM_VAR_REF(pfmBuoy, Message),
+                            FM_VAR_TEXT_ANY(pfmBuoy, Message),
                             pfmBuoy->cd.commandID,
                             OT_buoy,
                             b->GetObjectID(),
@@ -2705,6 +3133,12 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             
             ZAssert(MyMission());
             Time timeStart = ClientTimeFromServerTime(pfmStartTime->timeStart);
+            if (MyMission()->IsWaitingRoom() && MyMission()->GetStage() == STAGE_STARTED)
+            {
+                // of the match after this waiting room, whose own clock goes on. Without a team we have no ready check, and don't count along
+                MyMission()->SetMatchTime(timeStart);
+                break;
+            }
             MyMission()->UpdateStartTime(timeStart);
             m_pCoreIGC->SetStartTime(timeStart);
         }
@@ -2748,7 +3182,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         {
             CASTPFM(pfmKillShip, S, KILL_SHIP, pfm);
             PlayerInfo* pPlayerInfo = FindPlayer(pfmKillShip->shipID);
-            ZAssert(pPlayerInfo);
+            if (!pPlayerInfo || !pPlayerInfo->GetShip())
+                break;
 
             ImodelIGC*  pmodelKiller = m_pCoreIGC->GetModel(pfmKillShip->typeCredit, pfmKillShip->idCredit);
             PlayerInfo* pLauncherInfo = ((pfmKillShip->typeCredit == OT_ship) && pmodelKiller)
@@ -2765,7 +3200,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             if (pfmKillShip->bDeathCredit)
             {
-                pPlayerInfo->AddDeath();
+                if (MyMission()->GetMissionParams().DoStatsCount())
+                    pPlayerInfo->AddDeath();
                 pPlayerInfo->GetShip()->SetExperience(0.0f);
             }
             else
@@ -2789,16 +3225,16 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                     assert (pfmKillShip->typeCredit != NA);
 
                     IsideIGC*   pside = pmodelKiller ? pmodelKiller->GetSide() : m_pCoreIGC->GetSide(pfmKillShip->sideidKiller);
-                    assert (pside);
-                    pside->AddKill();
+                    if (pside)
+                        pside->AddKill();
                 }
 
                 if (pfmKillShip->shipID == shipID)
                     PostText(true, pfmKillShip->bDeathCredit ? "You were killed" : "You ejected");
                 else if (bConstructorOrMiner)
-                    PostText(pPlayerInfo->SideID() == GetSideID(), START_COLOR_STRING "%s" END_COLOR_STRING " was killed", (PCC) ConvertColorToString (m_pCoreIGC->GetSide(pPlayerInfo->SideID())->GetColor ()), pszVictim);
+                    PostText(pPlayerInfo->SideID() == GetSideID(), START_COLOR_STRING "%s" END_COLOR_STRING " was killed", (PCC) ConvertColorToString (LocalTeamColor(m_pCoreIGC->GetSide(pPlayerInfo->SideID()))), pszVictim);
                 else 
-                    PostText(false, pfmKillShip->bDeathCredit ? START_COLOR_STRING "%s" END_COLOR_STRING " was killed" : START_COLOR_STRING "%s" END_COLOR_STRING " ejected", (PCC) ConvertColorToString (m_pCoreIGC->GetSide(pPlayerInfo->SideID())->GetColor ()), pszVictim);
+                    PostText(false, pfmKillShip->bDeathCredit ? START_COLOR_STRING "%s" END_COLOR_STRING " was killed" : START_COLOR_STRING "%s" END_COLOR_STRING " ejected", (PCC) ConvertColorToString (LocalTeamColor(m_pCoreIGC->GetSide(pPlayerInfo->SideID()))), pszVictim);
             }
             else
             {
@@ -2820,13 +3256,13 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                              pfmKillShip->bDeathCredit
                              ? "You were killed by " START_COLOR_STRING "%s" END_COLOR_STRING
                              : "You were forced to eject by " START_COLOR_STRING "%s" END_COLOR_STRING,
-                             (PCC) ConvertColorToString (pLauncherInfo->GetShip()->GetSide()->GetColor ()), pszLauncher);
+                             (PCC) ConvertColorToString (LocalTeamColor(pLauncherInfo->GetShip()->GetSide())), pszLauncher);
                 else if (pmodelKiller == m_ship)
                     PostText(true,
                              pfmKillShip->bDeathCredit
                              ? "You killed " START_COLOR_STRING "%s"  END_COLOR_STRING
                              : "You forced " START_COLOR_STRING "%s"  END_COLOR_STRING " to eject",
-                             (PCC) ConvertColorToString (pPlayerInfo->GetShip()->GetSide()->GetColor ()), pszVictim);
+                             (PCC) ConvertColorToString (LocalTeamColor(pPlayerInfo->GetShip()->GetSide())), pszVictim);
                 else
                 {
                     if (bConstructorOrMiner && pPlayerInfo->SideID() != GetSideID())
@@ -2834,7 +3270,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                                  pfmKillShip->bDeathCredit
                                  ? (START_COLOR_STRING "%s %s" END_COLOR_STRING " was killed by %s") 
                                  : (START_COLOR_STRING "%s %s" END_COLOR_STRING " was forced to eject by %s"),
-                                 (PCC) ConvertColorToString (pPlayerInfo->GetShip()->GetSide()->GetColor ()),
+                                 (PCC) ConvertColorToString (LocalTeamColor(pPlayerInfo->GetShip()->GetSide())),
                                  pPlayerInfo->GetShip()->GetSide()->GetName(),
                                  pszVictim, pszLauncher);
                     else
@@ -2861,7 +3297,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             {
                 if (sideID == pPlayerInfo->SideID()) //ALLYTD too much spam?  rock imago
                 {
-                    SoundID destroyedSound;
+                    SoundID destroyedSound = towerLayerDestroyedSound;
+                    IbaseIGC* pbase = pship->GetBaseData(); // what it builds or lays, if this game knows that
 
                     switch (pship->GetPilotType())
                     {
@@ -2874,13 +3311,12 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                             break;
 
                         case c_ptBuilder:
-                            destroyedSound = 
-                                ((IstationTypeIGC*)(IbaseIGC*)(pship->GetBaseData()))
-                                    ->GetConstructorDestroyedSound();
+                            if (pbase && pbase->GetObjectType() == OT_stationType)
+                                destroyedSound = ((IstationTypeIGC*)pbase)->GetConstructorDestroyedSound();
                             break;
 
                         case c_ptLayer:
-                            if (pship->GetBaseData()->GetObjectType() == OT_mineType)
+                            if (pbase && pbase->GetObjectType() == OT_mineType)
                                 destroyedSound = minefieldLayerDestroyedSound;
                             else
                                 destroyedSound = towerLayerDestroyedSound;
@@ -2911,7 +3347,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             CASTPFM(pfmJoinSide, S, JOIN_SIDE, pfm);
 
             PlayerInfo* pplayer = FindPlayer(pfmJoinSide->shipID);
-            AddPlayerToSide(pplayer, pfmJoinSide->sideID);
+            if (pplayer)
+                AddPlayerToSide(pplayer, pfmJoinSide->sideID);
         }
         break;
 
@@ -2932,20 +3369,26 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             CASTPFM(pfmSetTeamLeader, CS, SET_TEAM_LEADER, pfm);
 
             PlayerInfo* pplayer = FindPlayer(pfmSetTeamLeader->shipID);
+            if (!pplayer)
+                break;
 
             // demote the previous team leader (if any)
             if (MyMission()->SideLeaderShipID(pplayer->SideID()) != NA)
             {
                 PlayerInfo* pplayerOld = FindPlayer(MyMission()->SideLeaderShipID(pplayer->SideID()));
-                pplayerOld->SetTeamLeader(false);
-                pplayerOld->SetMissionOwner(false);
-                m_pClientEventSource->OnPlayerStatusChange(MyMission(), pplayerOld->SideID(), pplayerOld);
+                if (pplayerOld)
+                {
+                    pplayerOld->SetTeamLeader(false);
+                    pplayerOld->SetMissionOwner(false);
+                    m_pClientEventSource->OnPlayerStatusChange(MyMission(), pplayerOld->SideID(), pplayerOld);
+                }
             }
 
             pplayer->SetTeamLeader(true);
             pplayer->SetMissionOwner(MyMission()->MissionOwnerSideID() == pplayer->SideID());
 
             MyMission()->SetSideLeader(pplayer);
+            UpdateOwner();
 
             if ((m_pCoreIGC->GetMissionStage() == STAGE_STARTED) &&
                 pplayer->SideID() == MyPlayerInfo()->SideID())
@@ -2976,11 +3419,16 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             if (MyMission()->MissionOwnerSideID() != NA)
             {
                 PlayerInfo* pplayerOld = FindPlayer(MyMission()->MissionOwnerShipID());
-                pplayerOld->SetMissionOwner(false);
-                m_pClientEventSource->OnPlayerStatusChange(MyMission(), pplayerOld->SideID(), pplayerOld);
+                if (pplayerOld)
+                {
+                    pplayerOld->SetMissionOwner(false);
+                    m_pClientEventSource->OnPlayerStatusChange(MyMission(), pplayerOld->SideID(), pplayerOld);
+                }
             }
 
             PlayerInfo* pplayer = FindPlayer(pfmSetMissionOwner->shipID);
+            if (!pplayer)
+                break;
             ZAssert(pplayer->IsTeamLeader());
             pplayer->SetMissionOwner(true);
 
@@ -2997,7 +3445,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 CASTPFM(pfmQuitSide, CS, QUIT_SIDE, pfm);
 
                 PlayerInfo* pplayer = FindPlayer(pfmQuitSide->shipID);
-                RemovePlayerFromSide(pplayer, pfmQuitSide->reason, FM_VAR_REF(pfmQuitSide, szMessageParam));
+                RemovePlayerFromSide(pplayer, pfmQuitSide->reason, FM_VAR_TEXT_ANY(pfmQuitSide, szMessageParam));
             }
         }
         break;
@@ -3045,18 +3493,107 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         }
         break;
 
-        case FM_S_GAME_OVER:
+        case FM_S_AUTO_START:
         {
+            CASTPFM(pfmAutoStart, S, AUTO_START, pfm);
+            MyMission()->SetAutoStart(pfmAutoStart->secondsLeft);
+        }
+        break;
+
+        case FM_S_READY_CHECK:
+        {
+            CASTPFM(pfmReadyCheck, S, READY_CHECK, pfm);
+            if (MissionInfo* pmission = MyMission())
+                pmission->SetReadyCheck(pfmReadyCheck->secondsLeft, GetShipID());
+        }
+        break;
+
+        case FM_CS_READY_CONFIRM:
+        {
+            CASTPFM(pfmReadyConfirm, CS, READY_CONFIRM, pfm);
+            if (MissionInfo* pmission = MyMission())
+                pmission->SetReadyForMatch(pfmReadyConfirm->shipID, GetShipID());
+        }
+        break;
+
+        case FM_S_GAME_SETUP:
+        {
+            CASTPFM(pfmGameSetup, S, GAME_SETUP, pfm);
+            MissionInfo* pmission = MyMission();
+            if (!pmission || !CheckSettings(pfmGameSetup->setup.misparms))
+                break;
+            for (SideID i = 0; i < c_cSidesMax; i++)
+                EndText(pfmGameSetup->setup.rgszName[i]);
+            pmission->SetSetup(pfmGameSetup->setup);
+        }
+        break;
+
+        case FM_S_GAME_ROLES:
+        {
+            CASTPFM(pfmGameRoles, S, GAME_ROLES, pfm);
+            MissionInfo* pmission = MyMission();
+            if (!pmission)
+                break;
+            const bool bWasOwned = pmission->IsOwnedByPlayer();
+            pmission->SetRoles(pfmGameRoles->shipidOwner, pfmGameRoles->rgshipidCommanders, pfmGameRoles->rgfAutoAccept);
+            if (pmission->IsOwnedByPlayer())
+                UpdateOwner();
+            else if (bWasOwned)
+            {
+                // a team leader will, and SET_MISSION_OWNER says who
+                for (PlayerLink* ppl = GetPlayerList()->first(); ppl; ppl = ppl->next())
+                    ppl->data().SetMissionOwner(false);
+            }
+
+            // the lists and buttons that show it
+            if (PlayerInfo* pplayer = MyPlayerInfo())
+            {
+                if (pplayer->SideID() != NA)
+                {
+                    m_pClientEventSource->OnPlayerStatusChange(pmission, pplayer->SideID(), pplayer);
+                    pmission->GetSideInfo(pplayer->SideID())->GetMembers().GetSink()();
+                }
+            }
+        }
+        break;
+
+        case FM_S_TEAM_PICK:
+        {
+            CASTPFM(pfmTeamPick, S, TEAM_PICK, pfm);
+            MissionInfo* pmission = MyMission();
+            if (pmission && (pfmTeamPick->sideID == NA || IsTeamNumber(pfmTeamPick->sideID)))
+            {
+                MissionInfo::TeamPick pick;
+                pick.sideID = pfmTeamPick->sideID;
+                pick.shipidFriend = pfmTeamPick->shipidFriend;
+                pick.bAccepted = pfmTeamPick->bAccepted;
+                pick.refused = pfmTeamPick->refused;
+                pmission->SetTeamPick(pfmTeamPick->shipID, pick);
+            }
+        }
+        break;
+
+        case FM_S_GAME_OVER:
+        case FM_S_GAME_RESTART: // the same, but the next game starts at once, and teams that were switched off stay off
+        {
+            const bool* rgfActive = nullptr;
+            if (pfm->fmid == FM_S_GAME_RESTART)
+            {
+                CASTPFM(pfmGameRestart, S, GAME_RESTART, pfm);
+                rgfActive = pfmGameRestart->rgfActive;
+            }
+
+            m_bRestartLeftWaitingRoom = pfm->fmid == FM_S_GAME_RESTART && MyMission()->IsWaitingRoom();
+            MyMission()->SetWaitingRoom(false); // whatever comes next is the real game
             m_bInGame = false;
             m_bWaitingForGameRestart = true;
             m_strBriefingText.SetEmpty();
             m_bGenerateCivBriefing = false;
 
-            CASTPFM(pfmGameOver, S, GAME_OVER, pfm);
-
             if (IsLockedDown())
                 EndLockDown(lockdownDonating | lockdownLoadout | lockdownTeleporting);
 
+            ForgetSectorLooks();
             SetViewCluster(NULL);
             GetShip()->SetCluster(NULL);
             
@@ -3075,8 +3612,9 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             // set all of the sides to active and not forced ready
             for (SideID sid = 0; sid < MyMission()->NumSides(); sid++)
             {
-                MyMission()->SetSideActive(sid, true);
-                GetCore()->GetSide(sid)->SetActiveF(true);
+                const bool bActive = !rgfActive || rgfActive[sid];
+                MyMission()->SetSideActive(sid, bActive);
+                GetCore()->GetSide(sid)->SetActiveF(bActive);
                 MyMission()->SetSideForceReady(sid, false);
                 MyMission()->SetSideReady(sid, true);
             }
@@ -3102,6 +3640,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             for (int i = 0; i < cPlayerEndgameInfo; i++)
             {
+                EndText(vPlayerEndgameInfo[i].characterName);
                 PlayerInfo* pplayer = FindPlayer(vPlayerEndgameInfo[i].characterName);
 
                 if (pplayer)
@@ -3117,7 +3656,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
             CASTPFM(pfmGain, S, GAIN_FLAG, pfm);
             IshipIGC*   pship = m_pCoreIGC->GetShip(pfmGain->shipidRecipient);
-            assert (pship);
+            if (!pship)
+                break;
 			if (pfmGain->bIsTreasureDocked) // KGJV #118 - extended for docked tech
 			{
 				if (pship->GetSide() != GetSide()) break;
@@ -3138,11 +3678,13 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 				{
 					if (pship->GetSide() == GetSide())
 					{
+						if (pfmGain->sideidFlag != SIDE_TEAMLOBBY && !GetCore()->GetSide(pfmGain->sideidFlag))
+							break;
 						if (pfmGain->sideidFlag != SIDE_TEAMLOBBY)
 						{
 							PostText(true, "%s has stolen " START_COLOR_STRING "%s's" END_COLOR_STRING " flag.", 
 								pship->GetName(), 
-								(PCC) ConvertColorToString (GetCore()->GetSide(pfmGain->sideidFlag)->GetColor ()),
+								(PCC) ConvertColorToString (LocalTeamColor(GetCore()->GetSide(pfmGain->sideidFlag))),
 								GetCore()->GetSide(pfmGain->sideidFlag)->GetName()
 								);
 
@@ -3158,7 +3700,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 					}
 					else if (pfmGain->sideidFlag > 0 && pfmGain->sideidFlag == GetSideID())
 					{
-						ZString color = ConvertColorToString (pship->GetSide()->GetColor ());
+						ZString color = ConvertColorToString (LocalTeamColor(pship->GetSide()));
 						PostText(true, START_COLOR_STRING "%s" END_COLOR_STRING " of " START_COLOR_STRING "%s" END_COLOR_STRING " has stolen our flag.", 
 							(PCC) color,
 							pship->GetName(), 
@@ -3190,7 +3732,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             // finally at a safe place to do so.  
             if (m_sidBoardAfterDisembark != NA) 
             {
-                IshipIGC* pshipNewParent = FindPlayer(m_sidBoardAfterDisembark)->GetShip();
+                PlayerInfo* pplayerNewParent = FindPlayer(m_sidBoardAfterDisembark); // they can have left
+                IshipIGC* pshipNewParent = pplayerNewParent ? pplayerNewParent->GetShip() : NULL;
 
                 if (pshipNewParent)
                 {
@@ -3204,7 +3747,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             {
                 IstationIGC* pstation = GetCore()->GetStation(m_sidTeleportAfterDisembark);
 
-                if (pstation != GetShip()->GetStation())
+                if (pstation && pstation != GetShip()->GetStation())
                 {
                     SetMessageType(BaseClient::c_mtGuaranteed);
                     BEGIN_PFM_CREATE(m_fm, pfmDocked, C, DOCKED)
@@ -3232,13 +3775,18 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 			Color AllianceColors[3] = { Color::Green(), Color::Orange(), Color::Red() };
 			IsideIGC* myside = GetSide();
 
+            if (!GetCore()->GetModel(pfmObjectSpotted->otSpotter, pfmObjectSpotted->oidSpotter))
+                break;
+            // the team's own alliance, or the first color if it has none
+            const int iAllies = myside->GetAllies() >= 0 && myside->GetAllies() < 3 ? myside->GetAllies() : 0;
+
             switch (pfmObjectSpotted->otSpotter)
             {
             case OT_station:
 				if (GetCore()->GetStation(pfmObjectSpotted->oidSpotter)->GetSide() != myside) {
 					
 
- 					strAllies = "\x81 " + ConvertColorToString(AllianceColors[myside->GetAllies()]*0.75) + "Allied" + END_COLOR_STRING + " " ;
+					strAllies = "\x81 " + ConvertColorToString(AllianceColors[iAllies]*0.75) + "Allied" + END_COLOR_STRING + " " ;
 				} else {
 					strAllies = "Your "; 
 				}
@@ -3250,7 +3798,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             case OT_probe:
 				if (GetCore()->GetProbe(pfmObjectSpotted->oidSpotter)->GetSide() != myside) {
 					
- 					strAllies = "\x81 " + ConvertColorToString(AllianceColors[myside->GetAllies()]*0.75) + "ally's" + END_COLOR_STRING+" " ;
+					strAllies = "\x81 " + ConvertColorToString(AllianceColors[iAllies]*0.75) + "ally's" + END_COLOR_STRING+" " ;
 				} else {
 					strAllies = "team's"; 
 				}
@@ -3260,7 +3808,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             case OT_ship:
 				if (GetCore()->GetShip(pfmObjectSpotted->oidSpotter)->GetSide() != myside) {
 					
- 					strAllies = "\x81 " + ConvertColorToString(AllianceColors[myside->GetAllies()]*0.75) + " (Ally)" + END_COLOR_STRING +" has" ;
+					strAllies = "\x81 " + ConvertColorToString(AllianceColors[iAllies]*0.75) + " (Ally)" + END_COLOR_STRING +" has" ;
 				} else {
 					strAllies = " has"; 
 				}
@@ -3283,11 +3831,12 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 {
                     IstationIGC* pstation = GetCore()->GetStation(pfmObjectSpotted->oidObject);
 					IsideIGC* myside = GetSide();
-                    assert(pstation);
+                    if (!pstation)
+                        break;
 					if (myside->AlliedSides(myside,pstation->GetSide())) { //ALLY imago for when VIS is OFF
-						PostText(false, strSpotterName + " discovered an allied " + pstation->GetName() + " in sector " + pstation->GetCluster()->GetName()); //#ALLY imago changed enemy to friendly if allied 7/3/09
+						PostText(false, "%s", (PCC)(strSpotterName + " discovered an allied " + pstation->GetName() + " in sector " + pstation->GetCluster()->GetName())); //#ALLY imago changed enemy to friendly if allied 7/3/09
 					} else {
-                    	PostText(GetShip()->GetWingID() == 0, strSpotterName + " discovered an enemy " + pstation->GetName() + " in sector " + pstation->GetCluster()->GetName()); 
+						PostText(GetShip()->GetWingID() == 0, "%s", (PCC)(strSpotterName + " discovered an enemy " + pstation->GetName() + " in sector " + pstation->GetCluster()->GetName()));
 					}
                 }
                 break;
@@ -3295,16 +3844,18 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             case OT_asteroid:
                 {
                     IasteroidIGC* pasteroid = GetCore()->GetAsteroid(pfmObjectSpotted->oidObject);
-                    assert(pasteroid);
-                    PostText(GetShip()->GetWingID() == 0, strSpotterName + " discovered a " + IasteroidIGC::GetTypeName(pasteroid->GetCapabilities()) + " asteroid in sector " + pasteroid->GetCluster()->GetName());
+                    if (!pasteroid)
+                        break;
+                    PostText(GetShip()->GetWingID() == 0, "%s", (PCC)(strSpotterName + " discovered a " + IasteroidIGC::GetTypeName(pasteroid->GetCapabilities()) + " asteroid in sector " + pasteroid->GetCluster()->GetName()));
                 }
                 break;
 
             case OT_warp:
                 {
                     IwarpIGC* paleph = GetCore()->GetWarp(pfmObjectSpotted->oidObject);
-                    assert(paleph);
-                    PostText(GetShip()->GetWingID() == 0, strSpotterName + " discovered an aleph from sector " + paleph->GetCluster()->GetName() + " to sector " + paleph->GetDestination()->GetCluster()->GetName());
+                    if (!paleph || !paleph->GetDestination())
+                        break;
+                    PostText(GetShip()->GetWingID() == 0, "%s", (PCC)(strSpotterName + " discovered an aleph from sector " + paleph->GetCluster()->GetName() + " to sector " + paleph->GetDestination()->GetCluster()->GetName()));
                 }
                 break;
 
@@ -3320,7 +3871,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             CASTPFM(pfmDevelopmentCompleted, S, DEV_COMPLETED, pfm);
 
             IdevelopmentIGC* pdevelopment = GetCore()->GetDevelopment(pfmDevelopmentCompleted->devId);
-            assert(pdevelopment);
+            if (!pdevelopment)
+                break;
 
             PostText(true, "%s research completed", pdevelopment->GetName());
             PlaySoundEffect(pdevelopment->GetCompletionSound());
@@ -3330,7 +3882,7 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         case FM_S_SET_BRIEFING_TEXT:
         {
             CASTPFM(pfmSetBriefingText, S, SET_BRIEFING_TEXT, pfm);
-            m_strBriefingText = FM_VAR_REF(pfmSetBriefingText, text);
+            m_strBriefingText = FM_VAR_TEXT_ANY(pfmSetBriefingText, text);
             m_bGenerateCivBriefing = pfmSetBriefingText->fGenerateCivBriefing;
         }
         break;
@@ -3341,8 +3893,9 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             SquadMembership* vSquadMemberships 
                 = (SquadMembership*)FM_VAR_REF(pfmSquadMemberships, squadMemberships);
             m_squadmemberships.SetEmpty();
-            for (int iSquad = 0; iSquad < pfmSquadMemberships->cSquadMemberships; iSquad++)
+            for (int iSquad = 0; iSquad < pfmSquadMemberships->cSquadMemberships && (iSquad + 1) * sizeof(SquadMembership) <= pfmSquadMemberships->cbsquadMemberships; iSquad++)
             {
+                EndText(vSquadMemberships[iSquad].m_szSquadName);
                 m_squadmemberships.PushEnd(vSquadMemberships[iSquad]);
             }
             SaveSquadMemberships(m_szCharName);
@@ -3363,6 +3916,11 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             {
                 m_vStaticMapInfo = new StaticMapInfo[m_cStaticMapInfo];
                 memcpy(m_vStaticMapInfo, FM_VAR_REF(pfmStaticMapInfo, maps), m_cStaticMapInfo * sizeof(StaticMapInfo));
+                for (int i = 0; i < m_cStaticMapInfo; i++)
+                {
+                    EndText(m_vStaticMapInfo[i].cbIGCFile);
+                    EndText(m_vStaticMapInfo[i].cbFriendlyName);
+                }
             }
             else
                 m_vStaticMapInfo = NULL;
@@ -3376,9 +3934,11 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             // copy the new rank info into our internal table        
             if (m_vRankInfo)
                 delete [] m_vRankInfo;
-            m_cRankInfo = pfmRankInfo->cRanks;
+            m_cRankInfo = GetUsableRankCount(pfmRankInfo->cRanks, pfmRankInfo->cbranks / sizeof(RankInfo));
             m_vRankInfo = new RankInfo[m_cRankInfo];
             memcpy(m_vRankInfo, FM_VAR_REF(pfmRankInfo, ranks), m_cRankInfo * sizeof(RankInfo));
+            for (int i = 0; i < m_cRankInfo; i++)
+                EndText(m_vRankInfo[i].RankName);
         }
         break;
 
@@ -3389,9 +3949,11 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             // copy the new rank info into our internal table
             if (m_vRankInfo)
                 delete [] m_vRankInfo;
-            m_cRankInfo = pfmRankInfo->cRanks;
+            m_cRankInfo = GetUsableRankCount(pfmRankInfo->cRanks, pfmRankInfo->cbranks / sizeof(RankInfo));
             m_vRankInfo = new RankInfo[m_cRankInfo];
             memcpy(m_vRankInfo, FM_VAR_REF(pfmRankInfo, ranks), m_cRankInfo * sizeof(RankInfo));
+            for (int i = 0; i < m_cRankInfo; i++)
+                EndText(m_vRankInfo[i].RankName);
         }
         break;
 
@@ -3399,34 +3961,9 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
         case FM_L_AUTO_UPDATE_INFO: 
         {
-            if (m_pAutoDownload == NULL)
-                m_pAutoDownload = CreateAutoDownload();
-
-            IAutoUpdateSink * pAutoUpdateSink = OnBeginAutoUpdate(NULL, false); //no relog #111
-            assert(pAutoUpdateSink);
-
-            CASTPFM(pfmServerInfo, L, AUTO_UPDATE_INFO, pfm);
-
-            m_pAutoDownload->SetFTPSite(FM_VAR_REF(pfmServerInfo, FTPSite), 
-                                        FM_VAR_REF(pfmServerInfo, FTPInitialDirectory), 
-                                        FM_VAR_REF(pfmServerInfo, FTPAccount), 
-                                        FM_VAR_REF(pfmServerInfo, FTPPassword));
-
-            m_pAutoDownload->SetOfficialFileListAttributes(pfmServerInfo->crcFileList, 
-                                                           pfmServerInfo->nFileListSize);
-
-            // Disconnect during download
-            DisconnectLobby(); 
-
-            m_pAutoDownload->SetArtPath(GetArtPath());
-
-            //
-            // Let's do it!
-            //
-			m_pAutoDownload->BeginUpdate(pAutoUpdateSink, true); //#111 force check
-            // m_pAutoDownload could be NULL at this point, if the autodownload system decided
-            // not to do a download after all.  This can happen if there is an error or if
-            // the client was already up-to-date.
+            // The game doesn't update itself: Steam does. So this only means that the lobby wants other files than ours.
+            debugf("The lobby asked for an update.\n");
+            OnLogonLobbyAck(false, false, "This lobby needs a different version of the game. Update the game, then try again.");
         }
         break;
 
@@ -3434,8 +3971,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         {
             CASTPFM(pfmCreateMissionAck, L, CREATE_MISSION_ACK, pfm);
             // we remember it, so that if we're told to join a mission, we can be sure it's for the one we want to join,
-            m_dwCookieToJoin = pfmCreateMissionAck->dwCookie;
-            m_strPasswordToJoin[0] = '\0';
+            if (m_joinRequests.OnCreateAck(pfmCreateMissionAck->dwCookie))
+                m_dwCookieToJoin = pfmCreateMissionAck->dwCookie;
         }
         break;
 
@@ -3445,6 +3982,12 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
                 break;
 
             CASTPFM(pfmLobbyMissionInfo, LS, LOBBYMISSIONINFO, pfm);
+            static_assert(c_cTeamsMaxInList == c_cSidesMax, "the lobby has to check for the same number");
+            if (!IsUsableMissionInfo(*pfmLobbyMissionInfo))
+            {
+                debugf("The lobby listed a game with damaged details - message ignored.\n");
+                break;
+            }
 
             // The time offset may be off by as much as the maximum server 
             // latency, but that's OK for just displaying a timer.  Let's 
@@ -3464,6 +4007,11 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         case FM_L_JOIN_MISSION:
         {
             CASTPFM(pfmJoinMission, L, JOIN_MISSION, pfm);
+            if (!m_joinRequests.OnJoin(pfmJoinMission->dwCookie))
+            {
+                debugf("The lobby named the server of game %x, but the player doesn't want that one any more\n", pfmJoinMission->dwCookie);
+                break;
+            }
             if (m_dwCookieToJoin = pfmJoinMission->dwCookie) // this is our number--join up
             {
                 m_ci.strServer = pfmJoinMission->szServer;
@@ -3480,13 +4028,15 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 
         case FM_L_CREATE_MISSION_NACK:
         {
-          OnLogonAck(false, false, "There are no available servers on which to create a game.");
+          if (m_joinRequests.OnCreateRefused()) // or the player cancelled it
+            OnLogonAck(false, false, c_szNoServerToCreateGame);
         }
         break;
 
         case FM_L_JOIN_GAME_NACK:
         {
-          OnLogonAck(false, false, "There is no more room on this server.");
+          if (m_joinRequests.OnJoinRefused())
+            OnLogonAck(false, false, c_szNoRoomOnServer);
         }
         break;
 
@@ -3494,8 +4044,13 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         {
             CASTPFM(pfmMissionGone, LS, MISSION_GONE, pfm);
             MissionInfo * pMission = GetLobbyMission(pfmMissionGone->dwCookie);
+            m_joinRequests.OnGameGone(pfmMissionGone->dwCookie);
  
-            if (m_pMissionInfo != NULL && pMission->GetCookie() == MyMission()->GetCookie())
+            // Once we are in the game, only its server decides when we leave. The lobby also sends this when it loses
+            // its own connection to that server.
+            bool bInGame = m_fm.IsConnected() && GetSideID() != NA;
+
+            if (m_pMissionInfo != NULL && !bInGame && pMission->GetCookie() == MyMission()->GetCookie())
             {
                 if (GetSideID() != NA)
                 {
@@ -3528,7 +4083,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         case FM_L_LOGON_NACK:
         {
             CASTPFM(pfmLogonNack, L, LOGON_NACK, pfm);
-            OnLogonLobbyAck(false, pfmLogonNack->fRetry, FM_VAR_REF(pfmLogonNack, Reason));
+            const char* szReason = FM_VAR_TEXT_ANY(pfmLogonNack, Reason);
+            OnLogonLobbyAck(false, pfmLogonNack->fRetry, szReason ? szReason : "");
             assert(m_fLoggedOnToLobby == false);
             m_szLobbyCharName[0] = '\0';
         }
@@ -3546,7 +4102,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
         case FM_S_LOGON_CLUB_NACK:
         {
             CASTPFM(pfmLogonNack, S, LOGON_CLUB_NACK, pfm);
-            OnLogonClubAck(false, pfmLogonNack->fRetry, FM_VAR_REF(pfmLogonNack, Reason));
+            const char* szReason = FM_VAR_TEXT_ANY(pfmLogonNack, Reason);
+            OnLogonClubAck(false, pfmLogonNack->fRetry, szReason ? szReason : "");
             assert(m_fLoggedOnToClub == false);
             m_szClubCharName[0] = '\0';
         }
@@ -3571,12 +4128,20 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
 		case FM_L_SERVERS_LIST:
 		{
 			CASTPFM(pfmServerList, L, SERVERS_LIST, pfm);
-			m_pClientEventSource->OnServersList(
-				pfmServerList->cCores,
-				FM_VAR_REF(pfmServerList,Cores),
-				pfmServerList->cServers,
-				FM_VAR_REF(pfmServerList,Servers)
-				);
+			// no more of each than there are in the message
+			StaticCoreInfo* pcores = (StaticCoreInfo*)FM_VAR_REF(pfmServerList, Cores);
+			ServerCoreInfo* pservers = (ServerCoreInfo*)FM_VAR_REF(pfmServerList, Servers);
+			const int cCores = GetUsableCoreCount(pfmServerList->cCores, pfmServerList->cbCores);
+			const int cServers = GetUsableRankCount(pfmServerList->cServers, pfmServerList->cbServers / sizeof(ServerCoreInfo));
+			for (int i = 0; i < cCores; i++)
+				EndText(pcores[i].cbIGCFile);
+			for (int i = 0; i < cServers; i++)
+			{
+				EndText(pservers[i].szName);
+				EndText(pservers[i].szRemoteAddress);
+				EndText(pservers[i].szLocation);
+			}
+			m_pClientEventSource->OnServersList(cCores, (char*)pcores, cServers, (char*)pservers);
 		}
 		break;
 

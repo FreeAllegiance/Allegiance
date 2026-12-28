@@ -1,5 +1,7 @@
 #include "DeviceModesDX9.h"
 
+#include <vector>
+
 #include <zassert.h>
 
 #include "LogFile.h"
@@ -522,13 +524,12 @@ void CD3DDeviceModeData::GetRelatedResolutions(	int iDeviceIndex,
 	int iMode, i, j, iModeCounter, iResCount;
 	D3DFORMAT bbFormat;
 	SVideoResolution srcRes;
-	SVideoResolution resArray[256];			// Seriously, this must be enough.
 
-	*pNumResolutions = -1;
+	*pNumResolutions = 0;
 	*pSelectedResolution = -1;
+	*ppResolutionArray = NULL;
 	iMode = 0;
 	iModeCounter = iModeIndex;
-	memset( resArray, 0, 256 * sizeof( SVideoResolution ) );
 	while(	( iMode < eDMD_NumModes ) &&
 			( iModeCounter >= m_pAdapterArray[ iDeviceIndex ].pModeCount[iMode] ) )
 	{
@@ -536,6 +537,10 @@ void CD3DDeviceModeData::GetRelatedResolutions(	int iDeviceIndex,
 		iMode ++;
 	}
     ZAssert( iMode < eDMD_NumModes );
+	if( iMode >= eDMD_NumModes )
+	{
+		return;		// The card has no such mode, so there is nothing to list.
+	}
 
 	// Starting point.
 	CD3DDeviceModeData::SAdapterMode * pModeArray = m_pAdapterArray[ iDeviceIndex ].ppAvailableModes[iMode];
@@ -544,9 +549,10 @@ void CD3DDeviceModeData::GetRelatedResolutions(	int iDeviceIndex,
 	srcRes.iFreq	= pModeArray[ iModeCounter ].mode.RefreshRate;
 	bbFormat		= pModeArray[ iModeCounter ].mode.Format;
 	iResCount		= 0;
+	std::vector<SVideoResolution> resArray( m_pAdapterArray[ iDeviceIndex ].pModeCount[ iMode ] );	// room for each to be different
 
 	// Add all unique resolutions.
-	for( i=0; i<m_pAdapterArray[ iDeviceIndex ].pModeCount[ iDeviceIndex ]; i++ )
+	for( i=0; i<m_pAdapterArray[ iDeviceIndex ].pModeCount[ iMode ]; i++ )
 	{
 		for( j=0; j<iResCount; j++ )
 		{

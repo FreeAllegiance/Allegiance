@@ -154,6 +154,12 @@ public:
 //////////////////////////////////////////////////////////////////////////////
 
 class Image : public Value, public IMouseInput {
+private:
+    // For RenderKept()
+    TRef<IObject> m_pkept;                  // a KeptDrawing, null for none
+    unsigned char m_cKeepFailures = 0;      // in a row
+    unsigned char m_cKeepWait = 0;          // so many times it isn't tried
+
 protected:
     Bounds2 m_bounds;
 
@@ -179,6 +185,18 @@ public:
     virtual void CalcBounds();
     virtual void Render(Context* pcontext);
     virtual TRef<Surface> GetSurface();
+
+    // Whether Render() depends on nothing but the values this image is made of, what the context is set to, and images in it that say so
+    // themselves. Not if it reads the time, the game or the mouse, or keeps something that can change without Changed(). A new kind of
+    // image doesn't, until it says so.
+    virtual bool CanKeepDrawing() { return false; }
+
+    // Render(), but if nothing changed since the last ones, what they drew is drawn again without asking anything in the image. The
+    // context is left as it was, unless bLast says that nobody needs that.
+    void RenderKept(Context* pcontext, bool bLast = false);
+
+    // Render(), for an image that shows this one as a part of itself
+    void RenderPart(Context* pcontext);
 
     //
     // IMouseInput methods

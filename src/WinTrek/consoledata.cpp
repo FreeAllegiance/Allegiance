@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "consoledata.h"
+#include "teamcolor.h"
 
 /////////////////////////////////////////////////////////////////////////////
 //
@@ -102,7 +103,7 @@ Color ModelData::GetSideColor()
     {
         IsideIGC*   pside = m_pmodel->GetSide();
         if (pside)
-            return pside->GetColor();
+            return GetTeamColor(pside);
     }
     return Color(1,1,1);
 }
@@ -209,6 +210,7 @@ float ModelData::GetPercentHitPoints()
         IclusterIGC*    pcluster = pmodel->GetCluster();
         if (pcluster && trekClient.GetShip()->CanSee(pmodel) &&
             ((pmodel->GetCluster() == trekClient.GetCluster()) ||
+             (pmodel->GetCluster() == GetWindow()->GetSceneCluster()) ||
              (pmodel == trekClient.GetShip()->GetStation())))
             f = ((IdamageIGC*)pmodel)->GetFraction();
         /*      //NYI special case for unknown
@@ -277,6 +279,7 @@ float ModelData::GetPercentShields()
             assert (pmodel->GetCluster());
             if (trekClient.GetShip()->CanSee(pmodel) &&
                 ((pmodel->GetCluster() == trekClient.GetCluster()) ||
+                 (pmodel->GetCluster() == GetWindow()->GetSceneCluster()) ||
                  (pmodel == trekClient.GetShip()->GetStation())))
                 f = GetStation()->GetShieldFraction();
             /*
@@ -1086,7 +1089,7 @@ float PartWrapper::IsSelected()
     else if (m_ppart->GetPartType()->GetEquipmentType() == ET_Weapon)
     {
         IweaponIGC* pweapon = (IweaponIGC*)(IpartIGC*)m_ppart;
-        bool fSelected;
+        bool fSelected = false;     // a gunner's weapon on the own ship can't be selected
 
         if (pweapon->GetMountID() < 0)
         {

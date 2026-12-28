@@ -189,6 +189,11 @@ public:
 
     void Paint(Surface* psurface)
     {
+        // An empty picture (see MakeEmpty in surface.cpp) would never fill it
+        if (m_psurface->GetSize().X() <= 0 || m_psurface->GetSize().Y() <= 0) {
+            return;
+        }
+
        if (m_bHorizontal)
         {
             const WinPoint& size  = m_psurface->GetSize();

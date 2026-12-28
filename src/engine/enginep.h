@@ -148,6 +148,10 @@ public:
     virtual void    DrawPoints(const VertexScreen* pvertex, int vcount)                                 = 0;
 };
 
+// The settings of Direct3D for these, from the Rasterizer and the DrawBatch
+void SetBlendStates(BlendMode blendMode);
+void SetWrapStates(WrapMode wrapMode);
+
 /*class D3DRasterizer : public Rasterizer {
 public:
     
@@ -370,7 +374,6 @@ TRef<PrivateSurface> CreatePrivateSurface(
 
 TRef<PrivateSurface> CreatePrivateSurface(	
 					PrivateEngine*			pengine,
-					const D3DXIMAGE_INFO *	pImageInfo,
 					const WinPoint *		pTargetSize,
 					IObject *				pobjectMemory,
 					const bool				bColorKey,
@@ -445,7 +448,6 @@ public:
 TRef<IEngineFont> CreateEngineFont(HFONT hfont);
 TRef<IEngineFont> CreateEngineFont(IBinaryReaderSite* psite);
 TRef<IEngineFont> CreateEngineFont(std::string name, int size, int stretch, bool bold, bool italic, bool underline);
-TRef<IEngineFont> CreateEngineFont( D3DXFONT_DESC * pFontDesc );			// ADDED
 
 //////////////////////////////////////////////////////////////////////////////
 //

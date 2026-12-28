@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pch.h"
+#include "localtest.h"
 
 // internal structs for core/server
 struct CoreInfo
@@ -319,6 +320,23 @@ public:
 
         }
         RefreshOkButton();
+    }
+    // -localtestscreens: picks the test's core and a server on this PC, and types a name. False if there are none.
+    bool LocalTestFill()
+    {
+        for (int i = 0; i < m_cCores; i++) {
+            if (_stricmp(m_pCores[i].mStatic.cbIGCFile, LocalTest::GetCore()) != 0 && _stricmp(m_pCores[i].Name, LocalTest::GetCore()) != 0)
+                continue;
+            for (int j = 0; j < m_cServers; j++) {
+                if (!m_pServers[j].HandleCore(&m_pCores[i]) || !LocalTest::IsThisPC(m_pServers[j].mStatic.szRemoteAddress))
+                    continue;
+                m_plistPaneServers->SetSelection(&m_pServers[j]);
+                m_plistPaneCores->SetSelection(&m_pCores[i]);
+                LocalTest::Type("create window's name", m_peditGameName, LocalTest::c_szWindowGameName);
+                return true;
+            }
+        }
+        return false;
     }
     // events
     bool OnEvent(IItemEvent::Source *pevent, ItemID pitem)

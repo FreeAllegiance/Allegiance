@@ -5,6 +5,8 @@
 #include <controls.h>
 
 #include "CreateGameDialog.h"
+#include "localtest.h"
+#include <serverversion.h>
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -1321,6 +1323,11 @@ public:
 
         if (pMissionInfo)
         {
+            if (const char* szOtherVersion = GetOtherVersionText((PCC)UTL::GetServerVersion(pMissionInfo->GetCookie()), MSGVER))
+            {
+                GetWindow()->GetPopupContainer()->OpenPopup(CreateMessageBox(szOtherVersion), false);
+                return;
+            }
             trekClient.JoinMission(pMissionInfo, szMissionPassword);
         }
     }
@@ -1344,6 +1351,50 @@ public:
         return true;
     }
     */
+
+    // -localtestscreens and -localtestscreensjoin
+    bool m_bLocalTestCreateOpen = false;
+    bool m_bLocalTestFound = false;
+    TRef<IPopup> m_ppopupLocalTestPassword;
+
+    void DoLocalTestScreens()
+    {
+        if (LocalTest::PictureStep("game list pictured", "game-list", 5.0f))
+            OnButtonFilter();
+        else if (LocalTest::PictureStep("filter window pictured", "game-list-filter")) {
+            m_pfilterDialog->OnButtonCancel();
+            OnButtonNewGame();      // OnServersList opens the window
+        }
+        else if (m_bLocalTestCreateOpen) {
+            if (LocalTest::PictureStep("create window pictured", "game-list-create", 3.0f)) {
+                m_bLocalTestCreateOpen = false;
+                m_pcreateDialog->OnButtonOK();
+            }
+        }
+        else if (LocalTest::IsWaitingFor("game to join pictured") && LocalTest::SecondsInStep() >= 3.0f) {
+            MissionInfo* game = LocalTest::FindGame();
+            if (game && !m_bLocalTestFound) {
+                m_bLocalTestFound = true;
+                m_plistPaneGames->SetSelection(game);
+            }
+            else if (game && LocalTest::PictureStep("game to join pictured", "game-list-renamed-game", 5.0f)) {
+                debugf("Local test: joining \"%s\" without a password\n", game->Name());
+                OnButtonJoin();
+            }
+        }
+        else if (m_ppopupLocalTestPassword && LocalTest::PictureStep("password window pictured", "password-window")) {
+            TRef<IPopup> ppopup = m_ppopupLocalTestPassword;
+            m_ppopupLocalTestPassword = NULL;
+            debugf("Local test: typing the password\n");
+            KeyState ks = {};
+            for (const char* pch = LocalTest::c_szGamePassword; *pch; ++pch) {
+                ks.vk = *pch;
+                ppopup->OnChar(NULL, ks);
+            }
+            ks.vk = 13;
+            ppopup->OnChar(NULL, ks);
+        }
+    }
 
     bool OnButtonFilter()
     {
@@ -1377,14 +1428,17 @@ public:
     //////////////////////////////////////////////////////////////////////////////
 
 	//KGJV #114
-	void OnServersList(int cCores, char *Cores, int cServers, char *Servers)
+	void OnServersList(int cCores, char *Cores, int cAllServers, char *Servers)
 	{
 		if (!GetWindow()->GetPopupContainer()->IsEmpty())
             GetWindow()->GetPopupContainer()->ClosePopup(NULL);
         GetWindow()->RestoreCursor();
 
 		StaticCoreInfo *pcores   = (StaticCoreInfo*)Cores;
-		ServerCoreInfo *pservers = (ServerCoreInfo*)Servers;
+		// only those that let this version in
+		std::vector<ServerCoreInfo> servers = GetServersOfVersion((const ServerCoreInfo*)Servers, cAllServers, MSGVER);
+		const int cServers = (int)servers.size();
+		ServerCoreInfo *pservers = servers.data();
 
 #ifdef _DEBUG
 		debugf("got OnServersList: %d, %d\n",cCores,cServers);
@@ -1403,6 +1457,11 @@ public:
 			debugf("    mask = %x\n",pservers[i].dwCoreMask);
 		}
 #endif
+		if (LocalTest::IsOn() && !LocalTest::TakesScreens()) {
+			LocalTest::CreateGame(cCores, pcores, cServers, pservers);
+			return;
+		}
+
 		//Imago #78 7/5/09 only automatically create games on the #1 server & core 
 		if (g_bQuickstart) {
 			if(cServers !=0 && cCores !=0) {
@@ -1435,9 +1494,18 @@ public:
 				return;					//sit at the empty lobby list
 			}
 		} else {
+			if (cServers == 0) {
+				GetWindow()->GetPopupContainer()->OpenPopup(CreateMessageBox(GetNoServerText()), false);
+				return;
+			}
 			//do the normal thing and raise the create game server/core dialog
 			m_pcreateDialog->OnServersList(cCores, pcores, cServers, pservers);
 			GetWindow()->GetPopupContainer()->OpenPopup(m_pcreateDialog, false);
+			if (LocalTest::TakesScreens()) {
+				m_bLocalTestCreateOpen = m_pcreateDialog->LocalTestFill();
+				if (!m_bLocalTestCreateOpen)
+					LocalTest::Fail("no server on this PC has core " + LocalTest::GetCore());
+			}
 		}
 	}
     void OnMissionEnded(MissionInfo* pmission)
@@ -1501,6 +1569,10 @@ public:
 
                 TRef<IPopup> ppopupPassword = CreatePasswordPopup(this, m_strLastPassword, pmissionSelected);
                 GetWindow()->GetPopupContainer()->OpenPopup(ppopupPassword, false);
+                if (LocalTest::TakesScreens()) {
+                    m_ppopupLocalTestPassword = ppopupPassword;
+                    LocalTest::Step("password asked");
+                }
                 bDisconnect = false;
             }
             else if (reason == DPR_NoMission)
@@ -1643,10 +1715,7 @@ public:
     void OnLogonGameServer()
     {
         // wait for a join message.
-        GetWindow()->SetWaitCursor();
-        TRef<IMessageBox> pmsgBox =
-            CreateMessageBox("Joining mission....", NULL, false, false);
-        GetWindow()->GetPopupContainer()->OpenPopup(pmsgBox, false);
+        GetWindow()->OpenJoiningBox("Joining mission....");
     }
 
     void OnLogonGameServerFailed(bool bRetry, const char* szReason)
@@ -1672,6 +1741,15 @@ public:
 
     void OnFrame()
     {
+        if (LocalTest::IsWaitingFor("games listed") && trekClient.LoggedOnToLobby())
+        {
+            LocalTest::Step("games listed");
+            if (!LocalTest::TakesScreens())
+                OnButtonNewGame();
+        }
+        if (LocalTest::TakesScreens())
+            DoLocalTestScreens();
+
         if (m_pSession)
         {
             // if the download has completed or an error occured...

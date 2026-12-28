@@ -51,6 +51,7 @@ namespace Training
     //------------------------------------------------------------------------------
     void            RecordChat (ChatTarget recipient);
     bool            RecordKeyPress (TrekKey key);
+    bool            RecordSpaceBar (void);  // true if a step waited for it: "Press the SPACEBAR when you are ready to proceed."
     bool            ShipLanded (void);
     void            ShipDied (ImodelIGC* pLauncher);
     bool            RestoreShip (void);

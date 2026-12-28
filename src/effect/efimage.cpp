@@ -526,10 +526,15 @@ public:
 
     void Render(Context* pcontext)
     {
-        Rect rect = GetViewRect()->GetValue();
+        RenderFor(pcontext, GetViewport());
+    }
+
+    void RenderFor(Context* pcontext, Viewport* pviewport) override
+    {
+        Rect rect = pviewport->GetViewRect()->GetValue();
         pcontext->Translate(rect.Center());
         pcontext->Scale2(0.5f * rect.XSize());
-        pcontext->Begin3DLayer(GetCamera(), false);
+        pcontext->Begin3DLayer(pviewport->GetCamera(), false);
 
         #ifndef FixPermedia
             pcontext->SetShadeMode(ShadeModeCopy);

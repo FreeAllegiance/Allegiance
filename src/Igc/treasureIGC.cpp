@@ -89,7 +89,14 @@ HRESULT     CtreasureIGC::Initialize(ImissionIGC* pMission, Time now, const void
             m_buyable = NULL;
 
             if (m_data.treasureCode == c_tcCash)
-                m_data.amount = m_data.treasureID;                
+            {
+                m_data.amount = m_data.treasureID;
+
+                //The name carries the value, so every target label shows it
+                char    szName[c_cbName];
+                sprintf_s(szName, "Cash $%d", (int)m_data.amount);
+                SetName(szName);
+            }
         }
 
         Vector  p0;
@@ -263,6 +270,29 @@ void CtreasureIGC::Update(Time now)
 
         TmodelIGC<ItreasureIGC>::Update(now);
     }
+}
+
+void CtreasureIGC::ChangePath(const Vector& position, const Vector& velocity, Time timeServer)
+{
+    const Time  time0 = GetMyMission()->GetIgcSite()->ClientTimeFromServerTime(timeServer);
+    const float dt = time0 - m_data.time0;
+
+    //m_expire stays as it is, and so does what a client works out for it from this data
+    m_ageAtPathChange += dt;
+    m_data.lifespan -= dt;
+    m_data.time0 = time0;
+    m_data.p0 = position;
+    m_data.v0 = velocity;
+    m_speed0 = velocity.Length();
+    m_pulledF = true;
+
+    if (m_stationaryF)
+    {
+        m_stationaryF = false;
+        MakeMoving();
+    }
+
+    //Update works out where it is from this
 }
 
 int CtreasureIGC::Export(void* data) const

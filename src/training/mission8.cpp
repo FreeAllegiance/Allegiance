@@ -78,7 +78,7 @@ namespace Training
         if (!bUndockHintShown) {
             trekClient.GetCore()->GetIgcSite()->SendChatf(trekClient.GetCore()->GetShip(m_commanderID), CHAT_INDIVIDUAL, trekClient.GetShipID(),
                 NA,
-                "Hint: Click the hangar door to launch your ship back into space. Only the scout can mount the Nanite Repair System.");
+                "Hint: Launch puts your ship back into space. In the classic hangar, click the door. Only the scout can mount the Nanite Repair System.");
             bUndockHintShown = true;
         }
         return true;
@@ -179,7 +179,7 @@ namespace Training
         {
             Goal*	pGoal = CreatePlaySoundGoal(tm_8_02Sound);
             pGoal->SetSkipGoalCondition(new GetShipHasMountedCondition(trekClient.GetShip(), 190));
-            pGoal->AddStartAction(new MessageAction("F4 toggles the inventory. You will want it to be open."));
+            pGoal->AddStartAction(new MessageAction("{inventory} toggles the inventory. You will want it to be open."));
             pGoalList->AddGoal(pGoal);
         }
 
@@ -191,7 +191,7 @@ namespace Training
 
 		{
 			Goal*	pGoal = new Goal (new GetShipHasMountedCondition(trekClient.GetShip(), 190 ) ); 
-			pGoal->AddStartAction (new MessageAction("Swap the Nanite Repair System into slot 1 by pressing Ctrl+1.")); 
+			pGoal->AddStartAction (new MessageAction("Swap the Nanite Repair System into slot 1 by pressing {swap}.")); 
             pGoal->AddConstraintCondition(CreateTooLongCondition(40.0f, tm_8_03Sound));
 			pGoalList->AddGoal(pGoal);
 		}

@@ -22,6 +22,8 @@
   *************************************************
 */
 
+const int c_cTeamsMaxInList = 6; // teams in a listed game, and squads. The lobby doesn't have igc.h, where this is c_cSidesMax
+
 DEFINE_FEDMSG(LS, LOBBYMISSIONINFO, 301)
   FM_VAR_ITEM(szGameName); 
   FM_VAR_ITEM(rgSquadIDs);
@@ -60,11 +62,33 @@ DEFINE_FEDMSG(LS, LOBBYMISSIONINFO, 301)
   bool          fAnySlotsAvailable              : 1;
   bool          fSquadGame                      : 1;
   bool          fEjectPods                      : 1;
+  bool          fHasPassword                    : 1; // in a spare bit, so the message is as long as before
 END_FEDMSG
+
+// Whether everything in this is the right size and every text has an ending, so that it can be passed on to players
+inline bool IsUsableMissionInfo(const FMD_LS_LOBBYMISSIONINFO & fm)
+{
+  return fm.nTeams <= c_cTeamsMaxInList
+    && fm.cbrgSquadIDs % sizeof(int) == 0 && fm.cbrgSquadIDs <= c_cTeamsMaxInList * sizeof(int)
+    && FM_VAR_TEXT_OK(&fm, szGameName)
+    && FM_VAR_TEXT_OK(&fm, szGameDetailsFiles)
+    && FM_VAR_TEXT_OK(&fm, szIGCStaticFile)
+    && FM_VAR_TEXT_OK(&fm, szServerName)
+    && FM_VAR_TEXT_OK(&fm, szServerAddr)
+    && FM_VAR_TEXT_OK(&fm, szPrivilegedUsers)
+    && FM_VAR_TEXT_OK(&fm, szServerVersion);
+}
 
 DEFINE_FEDMSG(LS, MISSION_GONE, 302)
     DWORD dwCookie;
 END_FEDMSG
+
+// Whether a player's game should only get this message from the lobby, never from a game server. A game server does send
+// FM_LS_SQUAD_MEMBERSHIPS.
+inline bool IsFromLobbyOnly(FEDMSGID fmid)
+{
+  return fmid == FM_LS_LOBBYMISSIONINFO || fmid == FM_LS_MISSION_GONE || strncmp(GetMessageName(fmid), "FM_L_", 5) == 0;
+}
 
 #ifndef SquadID
 typedef int             SquadID;
@@ -109,6 +133,16 @@ struct StaticCoreInfo
 {
     char    cbIGCFile[c_cbFileName];
 };
+
+const int c_cStaticCoresMax = 32; // a server's cores are a bit each in a DWORD
+
+// How many of the cores that a server says it has can be used: no more than it really sent, or than there are bits for
+inline int GetUsableCoreCount(int cCores, size_t cbCores)
+{
+  const int cSent = static_cast<int>(cbCores / sizeof(StaticCoreInfo));
+  const int cUsable = cCores < cSent ? cCores : cSent;
+  return cUsable < 0 ? 0 : cUsable > c_cStaticCoresMax ? c_cStaticCoresMax : cUsable;
+}
 
 
 #endif // _MESSAGES_LS_

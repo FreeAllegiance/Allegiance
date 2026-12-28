@@ -48,8 +48,23 @@ public:
         TRef<Surface> psurfaceBackground = m_pimageBackground->GetSurface();
 		PrivateSurface* pprivateSurface; CastTo(pprivateSurface, psurfaceBackground );
 
-		pSrcCopy = new BYTE[pprivateSurface->GetPixelFormat()->PixelBytes() * 
-							pprivateSurface->GetSize().x * pprivateSurface->GetSize().y];
+		// The pixels that all frames start from. MDLBinaryNameSpace had the background keep a copy, so this doesn't ask the card.
+		const int iRowBytes = pprivateSurface->GetPixelFormat()->PixelBytes() * pprivateSurface->GetSize().x;
+		pSrcCopy = new BYTE[iRowBytes * pprivateSurface->GetSize().y]();
+		hResult = CVRAMManager::Get()->LockTextureToRead( pprivateSurface->GetTexHandle( ), &lockRect );
+        ZAssert( hResult == D3D_OK );
+		if( SUCCEEDED( hResult ) )
+		{
+			for( int y=0; y<pprivateSurface->GetSize().y; y++ )
+			{
+				memcpy( &pSrcCopy[ y * iRowBytes ], (BYTE*) lockRect.pBits + y * lockRect.Pitch, iRowBytes );
+			}
+			CVRAMManager::Get()->UnlockTexture( pprivateSurface->GetTexHandle( ) );
+		}
+
+		// Nothing reads the frames.
+		CVRAMManager::CKeepCopies keepNoCopies( false );
+
 		m_ppsurface = new TRef<Surface> [ m_nFrame ]; //Fix memory leak -Imago 8/2/09
 
 		for( i=0; i<m_nFrame; i++ )
@@ -60,28 +75,6 @@ public:
 								SurfaceType2D() );
 
 			m_ppsurface[i]->BitBlt( WinPoint(0, 0), psurfaceBackground, true );
-
-			// On first pass, grab out a copy of the source data.
-			if( i == 0 )
-			{
-				int y;
-				PrivateSurface* pFrame0Surface; CastTo(pFrame0Surface, m_ppsurface[i]);
-				TEXHANDLE hTexture = pFrame0Surface->GetTexHandle( );
-
-				hResult = CVRAMManager::Get()->LockTexture( hTexture, &lockRect );
-                ZAssert( hResult == D3D_OK );
-
-				// Copy the original texture frame data into our temp buffer.
-				BYTE * pSrc = (BYTE*) lockRect.pBits;
-				int iPixelSize = pFrame0Surface->GetPixelFormat()->PixelBytes();
-				for( y=0; y<pFrame0Surface->GetSize().y; y++ )
-				{
-					memcpy( &pSrcCopy[ y * ( pFrame0Surface->GetSize().x * iPixelSize ) ], 
-							&pSrc[ y * lockRect.Pitch ],
-							pFrame0Surface->GetSize().x * iPixelSize );
-				}
-				CVRAMManager::Get()->UnlockTexture( hTexture );
-			}
 
 			// Extract this animation frame.
 			ExtractRLEFrame( i, m_ppsurface[i], pSrcCopy );
@@ -133,7 +126,8 @@ public:
 
 		// Copy RLE data into texture.
 		hResult = CVRAMManager::Get()->LockTexture( hTexture, &lockRect );
-        ZAssert( hResult == D3D_OK );
+		if( FAILED( hResult ) )
+			return;		// the frame stays empty, and may have no size for the data
 
 		// Inflate RLE data into temp buffer.
 		BYTE * pDest = (BYTE*) lockRect.pBits;

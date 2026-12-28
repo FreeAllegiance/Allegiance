@@ -1,17 +1,27 @@
 ﻿#include "D3DDevice9.h"
 
+#include "DrawBatch.h"
+
 #include <zassert.h>
 
+#include "BackendDX9.h"
 #include "EngineSettings.h"
+#include "FrameCapture.h"
+#include "GameScreen.h"
 #include "LogFile.h"
-#include "VBIBManager.h"
-#include "VRAMManager.h"
+#include "LoggingDevice9.h"
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Class implemented as a singleton (mSingleInstance).
 // Use static function Get() to get access to the single instance of this class.
 
 CD3DDevice9 CD3DDevice9::mSingleInstance;
+
+// Set by the launch options -d3dlog, -d3dpictures and -d3devery. Without them, both stay empty and the device is used directly.
+static std::unique_ptr<DeviceLog>	g_pdeviceLog;
+static std::string					g_strPictures;
+static unsigned int					g_everyPicture = 1;
+static unsigned int					g_framePicture = 0;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // CD3DDevice9()
@@ -58,31 +68,7 @@ void CD3DDevice9::Initialise( CLogFile * pLogFile )
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 void CD3DDevice9::Shutdown( )
 {
-	if( m_sD3DDev9.bInitialised == true )
-	{
-		// Clear out a bunch of state. Anything assigned to the device will keep a reference
-		// until released. D3D9 won't shut down properly until all references released.
-		ResetReferencedResources( );
-		
-		CVBIBManager::Get()->Shutdown( );
-		CVRAMManager::Get()->Shutdown( );
-
-		if( m_sD3DDev9.pBackBufferDepthStencilSurface != NULL )
-		{
-			m_sD3DDev9.pBackBufferDepthStencilSurface->Release();
-			m_sD3DDev9.pBackBufferDepthStencilSurface = NULL;
-		}
-		if( m_sD3DDev9.pRTDepthStencilSurface != NULL )
-		{
-			m_sD3DDev9.pRTDepthStencilSurface->Release();
-			m_sD3DDev9.pRTDepthStencilSurface = NULL;
-		}
-
-		m_sD3DDev9.pD3DDevice->Release();
-		m_sD3DDev9.pD3DDevice = NULL;
-		m_sD3DDev9.pD3D9->Release( );
-		m_sD3DDev9.pD3D9 = NULL;
-	}
+	BackendDX9::Get()->Stop( );
 }
 
 
@@ -93,18 +79,7 @@ void CD3DDevice9::Shutdown( )
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 void CD3DDevice9::ResetReferencedResources( )
 {
-	if( m_sD3DDev9.bInitialised == true )
-	{
-		// Clear out a bunch of state. Anything assigned to the device will keep a reference
-		// until released. D3D9 won't shut down properly until all references released.
-		m_sD3DDev9.pD3DDevice->SetFVF( 0 );  //Fix memory leak -Imago 8/2/09
-		m_sD3DDev9.pD3DDevice->SetIndices( NULL );
-		m_sD3DDev9.pD3DDevice->SetStreamSource( 0, NULL, 0, 0 );
-		m_sD3DDev9.pD3DDevice->SetPixelShader( NULL );
-		m_sD3DDev9.pD3DDevice->SetVertexDeclaration( NULL );
-		m_sD3DDev9.pD3DDevice->SetVertexShader( NULL );
-		m_sD3DDev9.pD3DDevice->EvictManagedResources( );
-	}
+	BackendDX9::Get()->ReleaseUsed( );
 }
 
 
@@ -115,191 +90,7 @@ void CD3DDevice9::ResetReferencedResources( )
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 HRESULT CD3DDevice9::CreateD3D9( CLogFile * pLogFile )
 {
-	// Create the D3D9 interface.
-	m_sD3DDev9.pD3D9 = Direct3DCreate9( D3D_SDK_VERSION ); //Fix memory leak -Imago 8/2/09
-	HMODULE hRast = LoadLibrary("rgb9rast.dll");
-	if (hRast == 0) {
-		hRast = LoadLibrary("rgb9rast_1.dll");
-		if (hRast == 0) {
-			hRast = LoadLibrary("rgb9rast_2.dll");
-		}
-	}
-	if(hRast != 0) {
-            FARPROC D3D9GetSWInfo = GetProcAddress( hRast, "D3D9GetSWInfo");
-#ifdef __GNUC__
-            HRESULT hr = m_sD3DDev9.pD3D9->RegisterSoftwareDevice((void*)D3D9GetSWInfo);
-#else
-            HRESULT hr = m_sD3DDev9.pD3D9->RegisterSoftwareDevice(D3D9GetSWInfo);
-#endif
-			if (hr == D3D_OK) {
-				pLogFile->OutputString( "DX registered the SW Rasterizer.\n" );
-			} else {
-				pLogFile->OutputString( "DX did not register the SW Rasterizer!\n" );
-			}
-	} else {
-		pLogFile->OutputString( "SW Rasterizer failed to load.\n" );
-	}
-	
-    ZAssert( m_sD3DDev9.pD3D9 != NULL );
-	if( m_sD3DDev9.pD3D9 == NULL )
-	{
-		pLogFile->OutputString( "Direct3DCreate9 failed.\n" );
-		return E_FAIL;
-	}
-
-	pLogFile->OutputString( "Direct3DCreate9 succeeded.\n" );
-	return D3D_OK;
-}
-
-
-// BT - 10/17 - Building a last chance device creation. We're gonna create SOMETHING dammit.
-D3DFORMAT CD3DDevice9::GetValidBackBufferFormat(class CLogFile * pLogFile)
-{
-	D3DFORMAT BackBufferFormats[] = {
-		D3DFMT_A2R10G10B10, D3DFMT_X8R8G8B8, 
-		D3DFMT_X1R5G5B5, D3DFMT_R5G6B5, // Windowed and fullscreen
-		D3DFMT_A8R8G8B8, D3DFMT_A1R5G5B5, // Windowed only
-		(D3DFORMAT)0 // Terminator.
-	};
-
-	D3DFORMAT *pFormatList = BackBufferFormats;
-
-	while (*pFormatList)
-	{
-		//CheckDeviceType() is used to verify that a Device can support a particular display mode.
-		HRESULT hr = m_sD3DDev9.pD3D9->CheckDeviceType(D3DADAPTER_DEFAULT, //Test the primary display device, this is
-														//necessary because systems can have add-on cards
-														//or multi-monitor setups
-			D3DDEVTYPE_HAL,  //This states that we want support for this mode
-							 //in hardware rather than emulated in software
-			*pFormatList,   //The is the primary (viewable) buffer format
-			*pFormatList,   //This is the back (drawable) buffer format
-			m_sDevSetupParams.bRunWindowed);   //Is this windowed mode? 
-
-		if (SUCCEEDED(hr)) {
-			pLogFile->OutputStringV("GetValidBackBufferFormat: Found format: %x\n", *pFormatList);
-			return *pFormatList;
-		}
-
-		pFormatList++;
-	}
-
-	pLogFile->OutputString("GetValidBackBufferFormat: No valid format found!\n");
-
-	return *pFormatList;
-}
-
-	// BT - 10/17 - Building a last chance device creation. We're gonna create SOMETHING dammit.
-	// https://www.gamedev.net/forums/topic/135961-what-format-should-i-set-autodepthstencilformat-to/
-D3DFORMAT CD3DDevice9::GetValidDepthStencilFormat(D3DFORMAT backbufferFormat, class CLogFile * pLogFile)
-{
-	D3DFORMAT DepthSetencilFormatList[] = {
-		D3DFMT_D24S8, D3DFMT_D24X4S4, D3DFMT_D15S1, D3DFMT_D32, D3DFMT_D24X8, D3DFMT_D16,  // 32bit stencil formats first...
-		D3DFMT_D32, D3DFMT_D24X8, D3DFMT_D24S8, D3DFMT_D24X4S4, D3DFMT_D16, D3DFMT_D15S1, // Then 32bit non-stencil formats...
-		D3DFMT_D15S1, D3DFMT_D24S8, D3DFMT_D24X4S4, D3DFMT_D16, D3DFMT_D32, D3DFMT_D24X8, // Then 16bit stencil formats...
-		D3DFMT_D16, D3DFMT_D15S1, D3DFMT_D32, D3DFMT_D24X8, D3DFMT_D24S8, D3DFMT_D24X4S4, // Finally 16bit non-stencil formats.
-		(D3DFORMAT)0 // Terminator.
-	};
-
-	D3DFORMAT *pFormatList = DepthSetencilFormatList;
-
-	while (*pFormatList)
-	{
-		// Does this depth format exist on this card, and can it be used in conjunction with the specified rendertarget format?
-
-		HRESULT hr = m_sD3DDev9.pD3D9->CheckDeviceFormat(m_sDevSetupParams.iAdapterID,
-			D3DDEVTYPE_HAL,
-			backbufferFormat,
-			D3DUSAGE_DEPTHSTENCIL,
-			D3DRTYPE_SURFACE,
-			*pFormatList);
-
-		if (SUCCEEDED(hr))
-		{
-			break;
-
-			/*
-			if (SUCCEEDED(m_sD3DDev9.pD3D9->CheckDepthStencilMatch(m_sDevSetupParams.iAdapterID,
-				g_Engine3D->m_pCurrentCaps->DeviceType,
-				g_pDefaultEngineWindow->m_d3dpp.BackBufferFormat,
-				surface,
-				*pFormatList)))
-				break;*/
-		}
-
-		pFormatList++;
-	}
-
-	if (*pFormatList)
-		pLogFile->OutputStringV("GetValidDepthStencilFormat: Found valid depth stencil format: %x\n", *pFormatList);
-	else
-		pLogFile->OutputString("GetValidDepthStencilFormat: No valid depth stencil format found!\n");
-
-
-	return *pFormatList;
-}
-
-
-
-// BT - 10/17 - Building a last chance device creation. We're gonna create SOMETHING dammit.
-HRESULT CD3DDevice9::LastChanceCreateDevice(HWND hParentWindow, class CLogFile * pLogFile)
-{
-	HRESULT hr;
-
-	D3DFORMAT backbufferFormat = GetValidBackBufferFormat(pLogFile);
-	D3DFORMAT depthStencilFormat = GetValidDepthStencilFormat(backbufferFormat, pLogFile);
-
-	memset(&m_sD3DDev9.d3dPresParams, 0, sizeof(D3DPRESENT_PARAMETERS));
-	m_sD3DDev9.d3dPresParams.BackBufferWidth = m_sD3DDev9.pCurrentMode->mode.Width;
-	m_sD3DDev9.d3dPresParams.BackBufferHeight = m_sD3DDev9.pCurrentMode->mode.Height;
-	m_sD3DDev9.d3dPresParams.BackBufferFormat = backbufferFormat;
-	m_sD3DDev9.d3dPresParams.BackBufferCount = 1;
-	m_sD3DDev9.d3dPresParams.MultiSampleType = D3DMULTISAMPLE_NONE;
-	m_sD3DDev9.d3dPresParams.MultiSampleQuality = 0;
-	m_sD3DDev9.d3dPresParams.SwapEffect = D3DSWAPEFFECT_DISCARD;
-	m_sD3DDev9.d3dPresParams.hDeviceWindow = hParentWindow;
-	m_sD3DDev9.d3dPresParams.Windowed = m_sDevSetupParams.bRunWindowed;
-	m_sD3DDev9.d3dPresParams.EnableAutoDepthStencil = TRUE;
-	m_sD3DDev9.d3dPresParams.AutoDepthStencilFormat = depthStencilFormat;
-	m_sD3DDev9.d3dPresParams.Flags = 0;
-	m_sD3DDev9.d3dPresParams.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
-	m_sD3DDev9.d3dPresParams.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
-
-	hr = m_sD3DDev9.pD3D9->CreateDevice(m_sDevSetupParams.iAdapterID,
-		D3DDEVTYPE_HAL, 
-		hParentWindow,
-		D3DCREATE_HARDWARE_VERTEXPROCESSING,
-		&m_sD3DDev9.d3dPresParams,
-		&m_sD3DDev9.pD3DDevice);
-
-	if (SUCCEEDED(hr))
-	{
-		m_sD3DDev9.bHardwareVP = true;
-		m_sD3DDev9.bPureDevice = false;
-		pLogFile->OutputString("LastChanceCreateDevice: HWVP device created.\n");
-	}
-	else
-	{
-		hr = m_sD3DDev9.pD3D9->CreateDevice(m_sDevSetupParams.iAdapterID,
-			D3DDEVTYPE_HAL,
-			hParentWindow,
-			D3DCREATE_SOFTWARE_VERTEXPROCESSING,
-			&m_sD3DDev9.d3dPresParams,
-			&m_sD3DDev9.pD3DDevice);
-	}
-
-	if (SUCCEEDED(hr))
-	{
-		m_sD3DDev9.bHardwareVP = false;
-		m_sD3DDev9.bPureDevice = false;
-		pLogFile->OutputString("LastChanceCreateDevice: SWVP device created.\n");
-	}
-	else
-	{
-		pLogFile->OutputString("LastChanceCreateDevice: Failed!\n");
-	}
-
-	return hr;
+	return BackendDX9::Get()->CreateD3D9( *pLogFile );
 }
 
 
@@ -309,294 +100,7 @@ HRESULT CD3DDevice9::LastChanceCreateDevice(HWND hParentWindow, class CLogFile *
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 HRESULT CD3DDevice9::CreateDevice( HWND hParentWindow, CLogFile * pLogFile )
 {
-	DWORD dwCreationFlags;
-	HRESULT hr;
-
-	if( m_sDevSetupParams.bRunWindowed == true )
-	{
-		m_sD3DDev9.pCurrentMode = &m_sDevSetupParams.sWindowedMode;
-	}
-	else
-	{
-		m_sD3DDev9.pCurrentMode = &m_sDevSetupParams.sFullScreenMode;
-	}
-
-	m_sD3DDev9.hParentWindow = hParentWindow;
-
-	// Create a new 3D device.
-	memset( &m_sD3DDev9.d3dPresParams, 0, sizeof( D3DPRESENT_PARAMETERS ) );
-	m_sD3DDev9.d3dPresParams.AutoDepthStencilFormat		= m_sD3DDev9.pCurrentMode->fmtDepthStencil;
-	m_sD3DDev9.d3dPresParams.EnableAutoDepthStencil		= TRUE;
-	m_sD3DDev9.d3dPresParams.BackBufferCount			= 1;
-	m_sD3DDev9.d3dPresParams.hDeviceWindow				= hParentWindow;
-	m_sD3DDev9.d3dPresParams.Windowed					= m_sDevSetupParams.bRunWindowed;
-	m_sD3DDev9.d3dPresParams.BackBufferFormat			= m_sD3DDev9.pCurrentMode->mode.Format;
-	m_sD3DDev9.d3dPresParams.BackBufferWidth			= m_sD3DDev9.pCurrentMode->mode.Width;
-	m_sD3DDev9.d3dPresParams.BackBufferHeight			= m_sD3DDev9.pCurrentMode->mode.Height;
-	if (m_sD3DDev9.pCurrentMode->d3dMultiSampleSetting == D3DMULTISAMPLE_NONE) {
-		m_sD3DDev9.d3dPresParams.SwapEffect = D3DSWAPEFFECT_FLIP;
-		m_sD3DDev9.d3dPresParams.Flags	= D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL | D3DPRESENTFLAG_LOCKABLE_BACKBUFFER; //Imago 7/12/09 enabled
-	} else {
-		m_sD3DDev9.d3dPresParams.SwapEffect	= D3DSWAPEFFECT_DISCARD;
-		//m_sD3DDev9.d3dPresParams.Flags	= D3DPRESENTFLAG_DEVICECLIP; //Imago 7/12/09 enabled
-	}
-
-	if( m_sDevSetupParams.bRunWindowed == true )
-	{
-		m_sD3DDev9.d3dPresParams.FullScreen_RefreshRateInHz	= 0;
-	}
-	else
-	{
-		m_sD3DDev9.d3dPresParams.FullScreen_RefreshRateInHz	= g_DX9Settings.m_refreshrate; //m_sD3DDev9.pCurrentMode->mode.RefreshRate;
-	}
-
-	if( m_sDevSetupParams.bWaitForVSync == true )
-	{
-		m_sD3DDev9.d3dPresParams.PresentationInterval		= D3DPRESENT_INTERVAL_ONE;
-	}
-	else
-	{
-		m_sD3DDev9.d3dPresParams.PresentationInterval		= D3DPRESENT_INTERVAL_IMMEDIATE; //Spunky #265 backing out //imago 6/10 bWaitForVSync rendered useless
-	}
-
-	//imago 7/1/09 NYI test for multisample maskable optons (CSAA, etc) and set accordingly
-	m_sD3DDev9.d3dPresParams.MultiSampleQuality				= 0; //<-- here --^
-	m_sD3DDev9.d3dPresParams.MultiSampleType				= m_sD3DDev9.pCurrentMode->d3dMultiSampleSetting;
-
-	// KG-
-	// to allow NVidia PerfHUD 
-	D3DDEVTYPE DeviceType = D3DDEVTYPE_HAL;
-	bool bForceSWVP = false; //Imago 7/28/09
-
-// - NVidia PerfHUD specific
-	D3DADAPTER_IDENTIFIER9 Identifier;
-	hr = m_sD3DDev9.pD3D9->GetAdapterIdentifier(m_sDevSetupParams.iAdapterID,0,&Identifier);
-	if (strstr(Identifier.Description,"PerfHUD") != 0)
-	{
-		DeviceType=D3DDEVTYPE_REF;
-		pLogFile->OutputString("PerfHUD detected, switching to REF type\n");
-	}
-// - end of NVidia PerfHUD specific
-
-	dwCreationFlags = D3DCREATE_PUREDEVICE | D3DCREATE_HARDWARE_VERTEXPROCESSING;
-
-	// ATI Radeon 9600 (RV350) specific, find out why the TMeshGeo DrawTriangles are failing completley, 
-	// I gather this is (related to) the Intel 8xx issue.  --Imago 7/28/09
-	if (Identifier.VendorId == 0x1002 && Identifier.DeviceId == 0x4151 ) {
-		dwCreationFlags = D3DCREATE_SOFTWARE_VERTEXPROCESSING;
-		bForceSWVP = true;
-	}
-
-    // SiS 661FX/M661FX/760/741/M760/M741 specific --Imago 11/30/09
-	if (Identifier.VendorId == 0x1039 && Identifier.DeviceId == 0x6330 ) {
-		dwCreationFlags = D3DCREATE_SOFTWARE_VERTEXPROCESSING;
-		bForceSWVP = true;
-	}
-
-	if (m_sD3DDev9.d3dPresParams.BackBufferWidth == 0) {
-		//uhhh, try this hack Imago 7/10
-		m_sD3DDev9.d3dPresParams.BackBufferWidth = 800;
-		m_sD3DDev9.d3dPresParams.BackBufferHeight = 600;
-		m_sD3DDev9.d3dPresParams.BackBufferFormat = D3DFMT_R5G6B5;
-		m_sD3DDev9.d3dPresParams.AutoDepthStencilFormat = D3DFMT_D24X8;
-	}
-
-	// BT - Do not ship this one, this is just for Xynth to test!
-	//hr = LastChanceCreateDevice(hParentWindow, pLogFile);
-
-
-	hr = m_sD3DDev9.pD3D9->CreateDevice(	m_sDevSetupParams.iAdapterID,
-											DeviceType, //D3DDEVTYPE_HAL, changed for NVidia PerfHUD
-											hParentWindow,
-											dwCreationFlags,
-											&m_sD3DDev9.d3dPresParams,
-											&m_sD3DDev9.pD3DDevice );  //Fix memory leak -Imago 8/2/09
-
-
-
-
-	// Did we create a valid device?
-	// 29.07.08 - Courtesy of Imago, it appears that some device drivers (such as Intel Integrated chipset)
-	// don't return D3DERR_NOTAVAILABLE when they don't support certain device types. In the event that 
-	// the CreateDevice call fails, we'll not bother checking the return value and just step down the 
-	// creation chain.
-	if( hr != D3D_OK )
-	{
-		pLogFile->OutputStringV( "Pure HWVP device creation failed: 0x%08x.\n", hr );
-		
-		//if( hr == D3DERR_NOTAVAILABLE )
-		{
-			// No, try a non-pure device.
-			dwCreationFlags = D3DCREATE_HARDWARE_VERTEXPROCESSING;
-			hr = m_sD3DDev9.pD3D9->CreateDevice(	m_sDevSetupParams.iAdapterID,
-												DeviceType, //D3DDEVTYPE_HAL, changed for NVidia PerfHUD,
-												hParentWindow,
-												dwCreationFlags,
-												&m_sD3DDev9.d3dPresParams,
-												&m_sD3DDev9.pD3DDevice );
-			if( hr != D3D_OK )
-			{
-				pLogFile->OutputStringV( "HWVP device creation failed: 0x%08x.\n", hr );
-				
-				// Still no joy, try a software vp device.
-				//if( hr == D3DERR_NOTAVAILABLE )
-				{
-					dwCreationFlags = D3DCREATE_SOFTWARE_VERTEXPROCESSING;
-					hr = m_sD3DDev9.pD3D9->CreateDevice(	m_sDevSetupParams.iAdapterID,
-														DeviceType, //D3DDEVTYPE_HAL, changed for NVidia PerfHUD,
-														hParentWindow,
-														dwCreationFlags,
-														&m_sD3DDev9.d3dPresParams,
-														&m_sD3DDev9.pD3DDevice );
-					if( hr == D3D_OK )
-					{
-						m_sD3DDev9.bHardwareVP = false;
-						m_sD3DDev9.bPureDevice = false;
-						pLogFile->OutputString( "SWVP device created.\n" );
-					}
-					else
-					{
-						pLogFile->OutputStringV( "SWVP device creation failed: 0x%08x.\n", hr );
-						hr = m_sD3DDev9.pD3D9->CreateDevice(	m_sDevSetupParams.iAdapterID,
-														D3DDEVTYPE_SW, //D3DDEVTYPE_HAL, changed for NVidia PerfHUD,
-														hParentWindow,
-														dwCreationFlags,
-														&m_sD3DDev9.d3dPresParams,
-														&m_sD3DDev9.pD3DDevice );
-						if( hr == D3D_OK )
-						{
-							m_sD3DDev9.bHardwareVP = false;
-							m_sD3DDev9.bPureDevice = false;
-							pLogFile->OutputString( "D3DDEVTYPE_SW device created.\n" );
-						}
-					}
-				}
-			}
-			else
-			{
-				m_sD3DDev9.bHardwareVP = true;
-				m_sD3DDev9.bPureDevice = false;
-				pLogFile->OutputString( "HWVP device created.\n" );
-			}
-		}
-	}
-	else
-	{
-		if (bForceSWVP) {
-			m_sD3DDev9.bHardwareVP = false;
-			m_sD3DDev9.bPureDevice = false;
-			pLogFile->OutputString( "Forced SWVP device created.\n" );
-		} else {
-			// Valid pure hw device.
-			m_sD3DDev9.bHardwareVP = true;
-			m_sD3DDev9.bPureDevice = true;
-			pLogFile->OutputString( "Pure HWVP device created.\n" );
-		}
-	}
-
-	if( hr != D3D_OK )
-	{
-		hr = LastChanceCreateDevice(hParentWindow , pLogFile);
-
-		if (FAILED(hr))
-		{
-
-			if (::MessageBox(NULL, "Allegiance couldn't create a valid directX device. We are actively trying to solve this issue, but we need your help. If you encounter this error, please hop onto the Steam community hub, and let us know you saw this message. Would you like to be taken there now?", "Fatal Error", MB_ICONERROR | MB_OKCANCEL) == IDOK)
-				ShellExecute(NULL, NULL, "http://steamcommunity.com/app/700480/discussions/2/", NULL, NULL, SW_SHOWNORMAL);
-
-			// BT - 10/17 - if the D3D device couldn't be created, not much point continuing. 
-			(*(int*)0) = 0; // Force exception here.
-
-			return hr;
-		}
-	}
- 
-	if( hr == D3D_OK )
-	{
-		hr = m_sD3DDev9.pD3DDevice->GetDeviceCaps( &m_sD3DDev9.sD3DDevCaps );
-        ZAssert( hr == D3D_OK );
-		hr = m_sD3DDev9.pD3D9->GetAdapterIdentifier(	m_sDevSetupParams.iAdapterID,
-													0,
-													&m_sD3DDev9.d3dAdapterID );
-        ZAssert( hr == D3D_OK );
-	}
-	
-	// Recreate the AA depth stencil buffer, if required.
-	CreateAADepthStencilBuffer();
-
-	ClearScreen();
-	RenderFinished();
-	ClearScreen();
-	RenderFinished();
-
-	// Store state.
-	m_sD3DDev9.bIsWindowed = m_sDevSetupParams.bRunWindowed;
-
-	//try this hack Imago 7/10
-	if (m_sD3DDev9.pCurrentMode->mode.Format == D3DFMT_UNKNOWN) {
-		m_sD3DDev9.pCurrentMode->mode.Format = D3DFMT_R5G6B5;
-	}
-
-	// Get flags and caps.
-	HRESULT hTemp = m_sD3DDev9.pD3D9->CheckDeviceFormat(m_sDevSetupParams.iAdapterID, //Imago was D3DADAPTER_DEFAULT 7/28/09
-														D3DDEVTYPE_HAL,
-														m_sD3DDev9.pCurrentMode->mode.Format,
-														0,
-														D3DRTYPE_TEXTURE,
-														D3DFMT_A1R5G5B5 );
-
-	if( hTemp == D3D_OK) // BT - Reverting this, it was causing downstream issues. && (m_sD3DDev9.pCurrentMode->mode.Format == D3DFMT_X1R5G5B5 || m_sD3DDev9.pCurrentMode->mode.Format == D3DFMT_R5G6B5 || m_sD3DDev9.pCurrentMode->mode.Format == D3DFMT_A1R5G5B5))
-	{
-		pLogFile->OutputString( "wasit wiDevice supports A1R5G5B5 format.\n" );
-		m_sD3DDev9.sFormatFlags.bSupportsA1R5G6B6Format = true;
-	} else {
-		m_sD3DDev9.sFormatFlags.bSupportsA1R5G6B6Format = false;
-	}
-
-	
-
-	// Auto gen mipmaps flag - include user setting.
-	if( ( ( m_sD3DDev9.sD3DDevCaps.Caps2 & D3DCAPS2_CANAUTOGENMIPMAP ) != 0 ) &&
-		( m_sDevSetupParams.bAutoGenMipmap == true ) )
-	{
-		pLogFile->OutputString( "Device can auto generate mipmaps.\n" );
-		m_sD3DDev9.sFormatFlags.bCanAutoGenMipMaps = true;
-		m_sDevSetupParams.bAutoGenMipmap = true;
-	} else {
-		m_sD3DDev9.sFormatFlags.bCanAutoGenMipMaps = false; //Imago 7/10 #41
-		m_sDevSetupParams.bAutoGenMipmap = false;
-	}
-
-	// Initialise the caches.
-	InitialiseDeviceStateCache( &m_sD3DDev9.sDeviceStateCache );
-	InitialiseTransformCache( &m_sD3DDev9.sTransformCache );
-	InitialiseMaterialCache( &m_sD3DDev9.sMaterialCache );
-	InitialiseLightCache( &m_sD3DDev9.sLightCache );
-
-	// Setup stats.
-#ifdef EnablePerformanceCounters
-	m_pPerformanceCounters[eD9S_InitialTexMem] = (int)m_sD3DDev9.pD3DDevice->GetAvailableTextureMem();
-
-	if( m_sD3DDev9.bPureDevice == true )
-	{
-		sprintf_s( m_sDevSetupParams.szDevType, 64, "Pure HWVP" );
-	}
-	else if( m_sD3DDev9.bHardwareVP == true )
-	{
-		sprintf_s( m_sDevSetupParams.szDevType, 64, "HWVP" );
-	}
-	else
-	{
-		sprintf_s( m_sDevSetupParams.szDevType, 64, "SWVP" );
-	}
-
-	sprintf_s( m_sD3DDev9.pszDevSetupString, 256,
-		"%s [%s, %s]", m_sD3DDev9.d3dAdapterID.Description,
-		m_sDevSetupParams.szDevType,
-		m_sDevSetupParams.szAAType );
-#endif // EnablePerformanceCounters
-
-	return hr;
+	return BackendDX9::Get()->StartD3D( hParentWindow, GetStartSettings( ), *pLogFile );
 }
 
 
@@ -625,30 +129,7 @@ void CD3DDevice9::UpdateCurrentMode( )
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 void CD3DDevice9::CreateAADepthStencilBuffer()
 {
-	if( ( m_sDevSetupParams.bAntiAliased == true ) &&
-		( m_sD3DDev9.d3dPresParams.MultiSampleType != D3DMULTISAMPLE_NONE ) )
-	{
-		// Store the back buffer depth stencil surface.
-		HRESULT hr = m_sD3DDev9.pD3DDevice->GetDepthStencilSurface( &m_sD3DDev9.pBackBufferDepthStencilSurface );
-        ZAssert( hr == D3D_OK );
-		
-		// If these fire, need to look at how we create these.  Imago commented out, only supporting FSAA at this time
-        ZAssert( m_sDevSetupParams.sFullScreenMode.mode.Width >= m_sDevSetupParams.sWindowedMode.mode.Width );
-        ZAssert( m_sDevSetupParams.sFullScreenMode.mode.Height >= m_sDevSetupParams.sWindowedMode.mode.Height );
-        ZAssert( m_sDevSetupParams.sFullScreenMode.fmtDepthStencil == m_sDevSetupParams.sWindowedMode.fmtDepthStencil );
-
-		// Create the additional render target depthstencil surface.
-		hr = m_sD3DDev9.pD3DDevice->CreateDepthStencilSurface(
-			m_sDevSetupParams.sFullScreenMode.mode.Width,
-			m_sDevSetupParams.sFullScreenMode.mode.Height,
-			m_sDevSetupParams.sFullScreenMode.fmtDepthStencil,
-			D3DMULTISAMPLE_NONE,
-			0,
-			TRUE,
-			&m_sD3DDev9.pRTDepthStencilSurface,
-			NULL );
-        ZAssert( hr == D3D_OK );
-	}
+	BackendDX9::Get()->CreateTargetDepth( );
 }
 
 
@@ -662,184 +143,7 @@ HRESULT	CD3DDevice9::ResetDevice(	bool	bWindowed,
 									DWORD	dwHeight /*=0*/, 
 									int 	iRate) // =60 imago added iRate 7/1/09
 {
-	HRESULT hr				= D3D_OK;
-	bool bResetRequired		= false;
-
-	if( bWindowed == true )
-	{
-		m_sD3DDev9.pCurrentMode = &m_sDevSetupParams.sWindowedMode;
-	}
-	else
-	{
-		m_sD3DDev9.pCurrentMode = &m_sDevSetupParams.sFullScreenMode;
-	}
-
-	if( (BOOL)bWindowed != m_sD3DDev9.d3dPresParams.Windowed )
-	{
-		m_sD3DDev9.d3dPresParams.Windowed = bWindowed;
-		m_sD3DDev9.bIsWindowed = bWindowed;
-		bResetRequired = true;
-	}
-
-	// If both zero, we want to force a reset. Used to recover from lost devices.
-	if( ( dwWidth == 0 ) || ( dwHeight == 0 ) )
-	{
-		bResetRequired = true;
-		if( bWindowed == true )
-		{
-            //Imago - removed 1/10
-            //ZAssert( ( m_sD3DDev9.dwCurrentWindowedWidth != 0 ) && ( m_sD3DDev9.dwCurrentWindowedHeight != 0 ) );
-			dwWidth = m_sD3DDev9.dwCurrentWindowedWidth;
-			dwHeight = m_sD3DDev9.dwCurrentWindowedHeight; 
-		}
-		else
-		{   // Imago Removed - 1/10
-            //ZAssert( ( m_sD3DDev9.dwCurrentFullscreenWidth != 0 ) && ( m_sD3DDev9.dwCurrentFullscreenHeight != 0 ) );
-			dwWidth = m_sD3DDev9.dwCurrentFullscreenWidth;
-			dwHeight = m_sD3DDev9.dwCurrentFullscreenHeight;
-		}
-	}
-
-	// Configure the back buffer width setting.  Imago changed on 6/20/09 to look at height as well.
-	if( bWindowed == true )
-	{
-		if( m_sD3DDev9.d3dPresParams.BackBufferWidth != dwWidth || m_sD3DDev9.d3dPresParams.BackBufferHeight != dwHeight)
-		{
-			m_sD3DDev9.d3dPresParams.BackBufferWidth = dwWidth;
-			m_sD3DDev9.d3dPresParams.BackBufferHeight = dwHeight;
-			bResetRequired = true;
-		}
-		m_sD3DDev9.d3dPresParams.FullScreen_RefreshRateInHz = 0;		// Must set to 0 for windowed.
-		m_sD3DDev9.dwCurrentWindowedWidth = dwWidth;
-		m_sD3DDev9.dwCurrentWindowedHeight = dwHeight;
-	}
-	else
-	{
-		if( m_sD3DDev9.d3dPresParams.BackBufferWidth != dwWidth || m_sD3DDev9.d3dPresParams.BackBufferHeight != dwHeight)
-		{
-			m_sD3DDev9.d3dPresParams.BackBufferWidth = dwWidth;
-			m_sD3DDev9.d3dPresParams.BackBufferHeight = dwHeight;
-			m_sD3DDev9.d3dPresParams.FullScreen_RefreshRateInHz = iRate; //m_sD3DDev9.pCurrentMode->mode.RefreshRate; //imago made dynamic 7/1/09
-			bResetRequired = true;
-		}
-		m_sD3DDev9.dwCurrentFullscreenWidth = dwWidth;
-		m_sD3DDev9.dwCurrentFullscreenHeight = dwHeight;
-
-	}
-
-    {
-        char szBuffer[256];
-        sprintf_s(szBuffer, 256, "CD3DDevice9: switching to %s, size %d x %d @ %dHz\n", +bWindowed ? "windowed" : "fullscreen",
-            m_sD3DDev9.d3dPresParams.BackBufferWidth,
-            m_sD3DDev9.d3dPresParams.BackBufferHeight,
-            m_sD3DDev9.d3dPresParams.FullScreen_RefreshRateInHz);
-        g_pDebugLogger->Log(szBuffer);
-    }
-
-	if( bResetRequired == true || //mode changes
-		g_DX9Settings.m_dwAA != (DWORD)m_sD3DDev9.pCurrentMode->d3dMultiSampleSetting || //any multisample changes
-		g_DX9Settings.m_bAutoGenMipmaps != m_sDevSetupParams.bAutoGenMipmap || //any mip map changes
-		g_DX9Settings.m_bVSync != m_sDevSetupParams.bWaitForVSync || //Spunky #265 backing out //Imago 7/10
-		g_DX9Settings.m_iMaxTextureSize != (int)m_sDevSetupParams.maxTextureSize) //any texture size changes
-
-	{
-		// Prepare the d3dPresParams.
-		m_sD3DDev9.d3dPresParams.BackBufferFormat	= m_sD3DDev9.pCurrentMode->mode.Format;
-		m_sD3DDev9.d3dPresParams.MultiSampleType = (D3DMULTISAMPLE_TYPE)g_DX9Settings.m_dwAA;
-		m_sD3DDev9.d3dPresParams.AutoDepthStencilFormat = m_sD3DDev9.pCurrentMode->fmtDepthStencil;
-
-		ResetReferencedResources( );
-
-		// Currently, render targets and dynamic buffers reside in the the default pool.
-		CVRAMManager::Get()->EvictDefaultPoolResources( );
-		CVBIBManager::Get()->EvictDefaultPoolResources( );
-
-		if( m_sDevSetupParams.bAntiAliased == true )
-		{
-			// BT - 9/17 - Prevent crash on reset device with AA enabled.
-			if (m_sD3DDev9.pRTDepthStencilSurface != NULL)
-			{
-				m_sD3DDev9.pRTDepthStencilSurface->Release();
-				m_sD3DDev9.pRTDepthStencilSurface = NULL;
-			}
-
-			// BT - 9/17 - Prevent crash on reset device with AA enabled.
-			if (m_sD3DDev9.pBackBufferDepthStencilSurface != NULL)
-			{
-				// We also stored a pointer to the main back buffer.
-				m_sD3DDev9.pBackBufferDepthStencilSurface->Release();
-				m_sD3DDev9.pBackBufferDepthStencilSurface = NULL;
-			}
-		}
-
-		//Imago 7/19/09
-		if (g_DX9Settings.m_dwAA) {
-			m_sDevSetupParams.bAntiAliased = true;
-			m_sD3DDev9.pCurrentMode->d3dMultiSampleSetting = (D3DMULTISAMPLE_TYPE)g_DX9Settings.m_dwAA;
-			UpdateCurrentMode();
-		} else {
-			m_sDevSetupParams.bAntiAliased = false;
-			m_sD3DDev9.pCurrentMode->d3dMultiSampleSetting = D3DMULTISAMPLE_NONE;
-			UpdateCurrentMode();
-		}
-
-		if (m_sDevSetupParams.bAntiAliased == false) {
-			m_sD3DDev9.d3dPresParams.SwapEffect = D3DSWAPEFFECT_FLIP;
-			m_sD3DDev9.d3dPresParams.Flags	= D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL | D3DPRESENTFLAG_LOCKABLE_BACKBUFFER; //Imago 7/12/09 enabled  8/10 removed Clip #227
-		} else {
-			m_sD3DDev9.d3dPresParams.SwapEffect	= D3DSWAPEFFECT_DISCARD;
-			//m_sD3DDev9.d3dPresParams.Flags	= D3DPRESENTFLAG_DEVICECLIP; //Imago 7/12/09 enabled 8/10 disabled #227
-			m_sD3DDev9.d3dPresParams.Flags = 0; //Spunky #252
-		}
-
-		//imago 7/18/09
-		if (g_DX9Settings.m_bVSync) {
-			m_sDevSetupParams.bWaitForVSync = true;
-			m_sD3DDev9.d3dPresParams.PresentationInterval = D3DPRESENT_INTERVAL_ONE;
-		} else {
-			m_sDevSetupParams.bWaitForVSync = false;
-			m_sD3DDev9.d3dPresParams.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE; //Spunky #265 backing out //rendered useless 6/10 Imago
-		}
-
-		//Imago added m_sD3DDev9.sFormatFlags.bCanAutoGenMipMaps just to be sure 7/10 #41
-		if ((m_sD3DDev9.sD3DDevCaps.Caps2 & D3DCAPS2_CANAUTOGENMIPMAP ) && g_DX9Settings.m_bAutoGenMipmaps)
-		{
-			CVRAMManager::Get()->SetEnableMipMapGeneration(true);
-			m_sDevSetupParams.bAutoGenMipmap = true;
-			m_sD3DDev9.sFormatFlags.bCanAutoGenMipMaps = true; 
-		} else {
-			CVRAMManager::Get()->SetEnableMipMapGeneration(false);
-			m_sDevSetupParams.bAutoGenMipmap = false;
-			m_sD3DDev9.sFormatFlags.bCanAutoGenMipMaps = false; 
-		}
-
-		m_sDevSetupParams.dwMaxTextureSize = 256 << g_DX9Settings.m_iMaxTextureSize;
-		m_sDevSetupParams.maxTextureSize = (CD3DDevice9::EMaxTextureSize) g_DX9Settings.m_iMaxTextureSize;
-		//
-
-		// Perform the reset.
-		hr = m_sD3DDev9.pD3DDevice->Reset( &m_sD3DDev9.d3dPresParams ); //imago changed 6/29/09 to fall thru  //Fix memory leak -Imago 8/2/09
-
-		if(hr == D3D_OK ) {
-
-			// Initialise the caches.
-			InitialiseDeviceStateCache( &m_sD3DDev9.sDeviceStateCache );
-			InitialiseTransformCache( &m_sD3DDev9.sTransformCache );
-			InitialiseMaterialCache( &m_sD3DDev9.sMaterialCache );
-			InitialiseLightCache( &m_sD3DDev9.sLightCache );
-
-			// Recreate the AA depth stencil buffer, if required.
-			CreateAADepthStencilBuffer( );
-
-			// UIpdate this Imago 7/19/09
-			sprintf_s( m_sD3DDev9.pszDevSetupString, 256,
-				"%s [%s, %s]", m_sD3DDev9.d3dAdapterID.Description,
-				m_sDevSetupParams.szDevType,
-				m_sDevSetupParams.szAAType );
-		}
-	}
-
-	return hr;
+	return BackendDX9::Get()->ResizeD3D( GetResizeSettings( bWindowed, dwWidth, dwHeight, iRate ) );
 }
 
 
@@ -850,15 +154,7 @@ HRESULT	CD3DDevice9::ResetDevice(	bool	bWindowed,
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 HRESULT CD3DDevice9::ClearScreen( )
 {
-	HRESULT hr = D3D_OK;
-
-	hr = m_sD3DDev9.pD3DDevice->Clear(	0, 
-										NULL, 
-										D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,
-										0xFF000000,
-										1.0f,
-										0 );
-	return hr;
+	return BackendDX9::Get()->ClearD3DScreen( );
 }
 
 
@@ -869,7 +165,7 @@ HRESULT CD3DDevice9::ClearScreen( )
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 HRESULT CD3DDevice9::TestCooperativeLevel( )
 {
-	return m_sD3DDev9.pD3DDevice->TestCooperativeLevel();
+	return BackendDX9::Get()->TestD3D( );
 }
 
 
@@ -880,9 +176,93 @@ HRESULT CD3DDevice9::TestCooperativeLevel( )
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 HRESULT CD3DDevice9::RenderFinished( )
 {
-	HRESULT hr;
-	hr = m_sD3DDev9.pD3DDevice->Present( NULL, NULL, NULL, NULL );  //Fix memory leak -Imago 8/2/09
-	return hr;
+	return BackendDX9::Get()->ShowD3DFrame( );
+}
+
+
+
+////////////////////////////////////////////////////////////////////////////////////////////////////
+// LogCallsTo()
+// Every device made after this is used through a stand-in that logs its calls. See LoggingDevice9.h. NULL ends that.
+////////////////////////////////////////////////////////////////////////////////////////////////////
+bool CD3DDevice9::LogCallsTo( const char * szFile, unsigned int every )
+{
+	g_pdeviceLog.reset( );
+	if( szFile == NULL )
+	{
+		return true;
+	}
+	std::shared_ptr<DeviceLogOutput> poutput = CreateDeviceLogFile( szFile );
+	if( poutput == nullptr )
+	{
+		return false;
+	}
+	g_pdeviceLog.reset( new DeviceLog( poutput, every ) );
+	return true;
+}
+
+
+
+////////////////////////////////////////////////////////////////////////////////////////////////////
+// AddLog()
+// The device to use: the one given, or with -d3dlog a stand-in for it.
+////////////////////////////////////////////////////////////////////////////////////////////////////
+IDirect3DDevice9 * CD3DDevice9::AddLog( IDirect3DDevice9 * pDevice, const D3DPRESENT_PARAMETERS & params )
+{
+	if( ( g_pdeviceLog == nullptr ) || ( pDevice == NULL ) )
+	{
+		return pDevice;
+	}
+	return g_pdeviceLog->Wrap( pDevice, params );
+}
+
+
+
+////////////////////////////////////////////////////////////////////////////////////////////////////
+// SavePicturesTo()
+// Saves one frame in that many as <szStart><number>.bmp, just before it is shown. The numbers are those of the frames in the log.
+////////////////////////////////////////////////////////////////////////////////////////////////////
+void CD3DDevice9::SavePicturesTo( const char * szStart, unsigned int every )
+{
+	g_strPictures = szStart;
+	g_everyPicture = ( every != 0 ) ? every : 1;
+}
+
+
+
+////////////////////////////////////////////////////////////////////////////////////////////////////
+// SaveFramePicture()
+// With -d3dpictures, before each frame is shown.
+////////////////////////////////////////////////////////////////////////////////////////////////////
+void CD3DDevice9::SaveFramePicture( )
+{
+	if( g_strPictures.empty() )
+	{
+		return;
+	}
+	const unsigned int frame = g_framePicture++;
+	if( frame % g_everyPicture == 0 )
+	{
+		FrameCaptureResult result;
+		const std::string strFile = g_strPictures + std::to_string( frame ) + ".bmp";
+		if( SavePicture( strFile.c_str(), result ) == false )
+		{
+			debugf( "Picture %s not saved, as %s failed (0x%08x), format %d\n", strFile.c_str(), result.szCall, result.hr, result.desc.Format );
+		}
+	}
+}
+
+
+
+////////////////////////////////////////////////////////////////////////////////////////////////////
+// SavePicture()
+// What is in the back buffer. Its own calls don't go in the log.
+////////////////////////////////////////////////////////////////////////////////////////////////////
+bool CD3DDevice9::SavePicture( const char * szFile, FrameCaptureResult & result )
+{
+	DrawBatch::Finish();
+	Device();
+	return SaveBackBuffer( m_sD3DDev9.pRealDevice, szFile, result );
 }
 
 
@@ -1293,6 +673,10 @@ HRESULT	CD3DDevice9::SetRenderState( D3DRENDERSTATETYPE State, DWORD Value )
 	{
 		return D3D_OK;
 	}
+	if( DrawBatch::Needs( State ) )
+	{
+		DrawBatch::Finish();
+	}
 #ifdef EnablePerformanceCounters
 	m_pPerformanceCounters[ eD9S_NumStateChanges ] ++;
 #endif // EnablePerformanceCounters
@@ -1331,6 +715,10 @@ HRESULT	CD3DDevice9::SetTextureStageState( DWORD Stage, D3DTEXTURESTAGESTATETYPE
 	if( m_sD3DDev9.sDeviceStateCache.pTextureStageStates[Stage][Type] == Value )
 	{
 		return D3D_OK;
+	}
+	if( DrawBatch::Needs( Stage, Type ) )
+	{
+		DrawBatch::Finish();
 	}
 #ifdef EnablePerformanceCounters
 	m_pPerformanceCounters[ eD9S_NumStateChanges ] ++;
@@ -1372,6 +760,10 @@ HRESULT	CD3DDevice9::SetSamplerState( DWORD Sampler, D3DSAMPLERSTATETYPE Type, D
 	if( m_sD3DDev9.sDeviceStateCache.pSamplerState[Sampler][Type] == Value )
 	{
 		return D3D_OK;
+	}
+	if( DrawBatch::Needs( Sampler, Type ) )
+	{
+		DrawBatch::Finish();
 	}
 #ifdef EnablePerformanceCounters
 	m_pPerformanceCounters[ eD9S_NumStateChanges ] ++;
@@ -1657,6 +1049,14 @@ HRESULT	CD3DDevice9::SetViewport( CONST D3DVIEWPORT9 * pViewport )
 	return m_sD3DDev9.pD3DDevice->SetViewport( pViewport );
 }
 
+// Used while D3DRS_SCISSORTESTENABLE is TRUE
+HRESULT	CD3DDevice9::SetScissorRect( CONST RECT * pRect )
+{
+    ZAssert( m_sD3DDev9.bInitialised == true );
+    ZAssert( m_sD3DDev9.pD3DDevice != NULL );
+	return m_sD3DDev9.pD3DDevice->SetScissorRect( pRect );
+}
+
 
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1706,6 +1106,7 @@ HRESULT	CD3DDevice9::SetStreamSource( UINT StreamNumber, LPDIRECT3DVERTEXBUFFER9
 {
     ZAssert( m_sD3DDev9.bInitialised == true );
     ZAssert( m_sD3DDev9.pD3DDevice != NULL );
+	DrawBatch::Finish();		// it draws from a buffer of its own
 	return m_sD3DDev9.pD3DDevice->SetStreamSource( StreamNumber, pStreamData, OffsetInBytes, Stride );
 }
 
@@ -1730,23 +1131,7 @@ HRESULT	CD3DDevice9::GetStreamSource( UINT StreamNumber, LPDIRECT3DVERTEXBUFFER9
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 HRESULT CD3DDevice9::BeginScene()
 {
-	HRESULT hr;
-
-    ZAssert( m_sD3DDev9.bInScene == false );
-	hr = m_sD3DDev9.pD3DDevice->BeginScene();
-
-	if( hr == D3D_OK )
-	{
-		m_sD3DDev9.bInScene = true;
-	}
-
-#ifdef EnablePerformanceCounters
-	m_pPerformanceCounters[ eD9S_CurrentTexMem ] = (int)m_sD3DDev9.pD3DDevice->GetAvailableTextureMem();
-#endif // EnablePerformanceCounters
-
-
-    ZAssert( hr == D3D_OK );
-	return hr;
+	return BackendDX9::Get()->BeginD3DFrame( );
 }
 
 
@@ -1757,18 +1142,7 @@ HRESULT CD3DDevice9::BeginScene()
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 HRESULT CD3DDevice9::EndScene()
 {
-	HRESULT hr;
-
-    ZAssert( m_sD3DDev9.bInScene == true );
-	hr = m_sD3DDev9.pD3DDevice->EndScene();
-	
-	if( hr == D3D_OK )
-	{
-		m_sD3DDev9.bInScene = false;
-	}
-
-    ZAssert( hr == D3D_OK );
-	return hr;
+	return BackendDX9::Get()->EndD3DFrame( );
 }
 
 	
@@ -1783,6 +1157,8 @@ HRESULT CD3DDevice9::DrawPrimitive(	D3DPRIMITIVETYPE Type,
 {
     ZAssert( m_sD3DDev9.bInitialised == true );
     ZAssert( m_sD3DDev9.pD3DDevice != NULL );
+
+	DrawBatch::Finish();
 
 #ifdef EnablePerformanceCounters
 	m_pPerformanceCounters[ eD9S_NumDrawPrims ] ++;
@@ -1807,6 +1183,8 @@ HRESULT	CD3DDevice9::DrawIndexedPrimitive(	D3DPRIMITIVETYPE Type,
 {
     ZAssert( m_sD3DDev9.bInitialised == true );
     ZAssert( m_sD3DDev9.pD3DDevice != NULL );
+
+	DrawBatch::Finish();
 
 #ifdef EnablePerformanceCounters
 	m_pPerformanceCounters[ eD9S_NumDrawPrims ] ++;
@@ -1835,6 +1213,8 @@ HRESULT	CD3DDevice9::DrawIndexedPrimitiveUP( D3DPRIMITIVETYPE PrimitiveType,
     ZAssert( m_sD3DDev9.bInitialised == true );
     ZAssert( m_sD3DDev9.pD3DDevice != NULL );
 
+	DrawBatch::Finish();
+
 #ifdef EnablePerformanceCounters
 	m_pPerformanceCounters[ eD9S_NumDrawPrims ] ++;
 	m_pPerformanceCounters[ eD9S_NumPrimsRendered ] += (int)PrimitiveCount;
@@ -1859,6 +1239,8 @@ HRESULT CD3DDevice9::DrawPrimitiveUP(	D3DPRIMITIVETYPE PrimitiveType,
     ZAssert( m_sD3DDev9.bInitialised == true );
     ZAssert( m_sD3DDev9.pD3DDevice != NULL );
 
+	DrawBatch::Finish();
+
 #ifdef EnablePerformanceCounters
 	m_pPerformanceCounters[ eD9S_NumDrawPrims ] ++;
 	m_pPerformanceCounters[ eD9S_NumPrimsRendered ] += (int)PrimitiveCount;
@@ -1878,6 +1260,7 @@ HRESULT CD3DDevice9::ColorFill( LPDIRECT3DSURFACE9 pSurface, CONST RECT * pRect,
 {
     ZAssert( m_sD3DDev9.bInitialised == true );
     ZAssert( m_sD3DDev9.pD3DDevice != NULL );
+	DrawBatch::Finish();
 	return m_sD3DDev9.pD3DDevice->ColorFill( pSurface, pRect, color );
 }
 
@@ -1892,6 +1275,7 @@ HRESULT CD3DDevice9::Clear( DWORD Count, CONST D3DRECT * pRects, DWORD Flags,
 {
     ZAssert( m_sD3DDev9.bInitialised == true );
     ZAssert( m_sD3DDev9.pD3DDevice != NULL );
+	DrawBatch::Finish();
 	return m_sD3DDev9.pD3DDevice->Clear( Count, pRects, Flags, Color, Z, Stencil );
 }
 
@@ -1905,7 +1289,8 @@ void CD3DDevice9::SetGammaRamp( UINT iSwapChain, DWORD Flags, CONST D3DGAMMARAMP
 {
     ZAssert( m_sD3DDev9.bInitialised == true );
     ZAssert( m_sD3DDev9.pD3DDevice != NULL );
-	m_sD3DDev9.pD3DDevice->SetGammaRamp( iSwapChain, Flags, pRamp );
+    ZAssert( ( iSwapChain == 0 ) && ( Flags == D3DSGR_CALIBRATE ) );	// All that is ever used.
+	BackendDX9::Get()->SetBrightness( pRamp->red );
 }
 
 

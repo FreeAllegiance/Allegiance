@@ -1,4 +1,10 @@
 #include "pch.h"
+#include "keylist.h"
+#include "newpanels.h"
+#include "scriptvalue.h"
+#include "gamecontrols.h"
+#include "holdalt.h"
+#include "training.h"
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -28,6 +34,23 @@ const int ModifierControl = 2;
 const int ModifierAlt     = 4;
 const int ModifierAny     = 8;
 
+// Not in defaultinputmap.mdl: a program from before them would read past the end of its tables
+static const NewerKey c_newerKeys[] = {
+    { TK_LookHandOver, { 'M', VK_HOME, VK_OEM_7, VK_OEM_1 } },
+    { TK_NextShipView, { VK_F9, VK_HOME, VK_OEM_7, VK_OEM_1 } },
+    { TK_LookHere,     { VK_OEM_1, VK_OEM_7, VK_HOME, 'M' } },
+    { TK_NextSector,     { VK_RIGHT, VK_OEM_PERIOD } },
+    { TK_PreviousSector, { VK_LEFT, VK_OEM_COMMA } },
+};
+
+static void ReadControlNameSpace(INameSpace* pns, ControlMap& map);
+
+// A file from a newer program can have commands and keys that the tables here have no place for
+static bool IsKnownCommand(int tk)
+{
+    return tk >= 0 && tk < TK_Max;
+}
+
 class TrekInputImpl : public TrekInput {
 public:
     //
@@ -51,6 +74,7 @@ public:
     // Mouse mapping Imago 8/14/09 (special buttons / mouse wheel)
     TrekKey                                 m_wheeldownTK;
     TrekKey                                 m_wheelupTK;
+    TrekKey                                 m_rightclickTK;
     TrekKey                                 m_wheelclickTK;
     TrekKey                                 m_xbutton1TK;
     TrekKey                                 m_xbutton2TK;
@@ -63,6 +87,9 @@ public:
     //
 
     bool                                    m_bFocus;
+    bool                                    m_bLesson = false;
+    bool                                    m_bHoldAlt = false;
+    TRef<ModifiableBoolean>                 m_pboolHoldAlt = new ModifiableBoolean(false);
 
     TArray<TrekKey, keyMax>                 m_KeyMap;
     TArray<TrekKey, keyMax>                 m_ShiftKeyMap;
@@ -121,9 +148,11 @@ public:
         //
         // Initialize input mapping
         //
+        // The input engine has just looked for the joysticks when the window was created. Doing it again takes half a second.
+        //
 
-        if (!LoadMap(INPUTMAP_FILE)) {
-            LoadMap(DEFAULTINPUTMAP_FILE);
+        if (!LoadMap(INPUTMAP_FILE, false)) {
+            LoadMap(DEFAULTINPUTMAP_FILE, false);
         }
 
         Flush();
@@ -257,6 +286,13 @@ public:
         pnsCommands->AddMember("CommandDropMine"                 , new Number((float)TK_DropMine                 ));
         pnsCommands->AddMember("CommandRipcord"                  , new Number((float)TK_Ripcord                  ));
         pnsCommands->AddMember("CommandViewRearLeft"             , new Number((float)TK_ViewRearLeft             ));
+        pnsCommands->AddMember("CommandViewNext"                 , new Number((float)TK_ViewNext                 ));
+        pnsCommands->AddMember("CommandFreeLook"                 , new Number((float)TK_FreeLook                 ));
+        pnsCommands->AddMember("CommandLookHandOver"             , new Number((float)TK_LookHandOver             ));
+        pnsCommands->AddMember("CommandNextShipView"             , new Number((float)TK_NextShipView             ));
+        pnsCommands->AddMember("CommandLookHere"                 , new Number((float)TK_LookHere                 ));
+        pnsCommands->AddMember("CommandNextSector"               , new Number((float)TK_NextSector               ));
+        pnsCommands->AddMember("CommandPreviousSector"           , new Number((float)TK_PreviousSector           ));
         pnsCommands->AddMember("CommandViewRearRight"            , new Number((float)TK_ViewRearRight            ));
         pnsCommands->AddMember("CommandTargetSelf"               , new Number((float)TK_TargetSelf               ));
         pnsCommands->AddMember("CommandToggleCollisions"         , new Number((float)TK_ToggleCollisions         ));
@@ -414,6 +450,21 @@ public:
 
     bool LoadMap(const ZString& str)
     {
+        return LoadMap(str, true);
+    }
+
+    // In a lesson, the commands that it needs and the player has no key for work with a free one (lessonkeys.h)
+    void SetLesson(bool bLesson)
+    {
+        if (bLesson == m_bLesson)
+            return;
+        m_bLesson = bLesson;
+        if (!LoadMap(INPUTMAP_FILE, false))
+            LoadMap(DEFAULTINPUTMAP_FILE, false);
+    }
+
+    bool LoadMap(const ZString& str, bool bRedetectJoysticks)
+    {
         //
         // load the input map
         //
@@ -428,7 +479,9 @@ public:
         // Redetect the joysticks
         //
 
-        m_pinputEngine->EnumerateJoysticks();
+        if (bRedetectJoysticks) {
+            m_pinputEngine->EnumerateJoysticks();
+        }
 
         //
         // Initialize Joystick
@@ -460,6 +513,7 @@ public:
 
 		m_wheelupTK						   = -1; //Imago 8/15/09 //Turkey changed to -1 and moved down to LoadMap 8/10 #56
         m_wheeldownTK		  			   = -1;
+        m_rightclickTK					   = -1;
         m_wheelclickTK					   = -1;
         m_xbutton1TK				       = -1;
         m_xbutton2TK				       = -1;
@@ -480,6 +534,16 @@ public:
         // keyboard mapping
         //
 
+        // An Alt command can come after the plain key in the file.
+        ControlMap map;
+        ReadControlNameSpace(pns, map);
+        auto fnWithHeldAlt = [&](int vk, int modifiers, TRef<Boolean> plain, TRef<Boolean> withAlt) -> TRef<Boolean> {
+            bool altHasOwn = map.CommandOf(MakeKey(vk, modifiers | ModifierAlt)) != -1;
+            if (WorksWithHeldAlt(vk, altHasOwn))
+                return BooleanTransform::Or(plain, BooleanTransform::And(m_pboolHoldAlt, withAlt));
+            return plain;
+        };
+
         {
             TRef<IObjectList> plist = pns->FindList("keyCommandMap");
 
@@ -494,6 +558,11 @@ public:
                 int vk        = (int)GetNumber(ppair->GetNth(0)    );
                 int modifiers = (int)GetNumber(ppair->GetNth(1)    );
                 int tk        = (int)GetNumber(ppair->GetLastNth(2));
+
+                if (!IsKnownCommand(tk) || vk < 0 || vk >= keyMax) {
+                    plist->GetNext();
+                    continue;
+                }
 
                 TArray<TrekKey, keyMax>* pptk;
 
@@ -548,13 +617,13 @@ public:
                             if (modifiers & ModifierAlt) {
                                 pboolModifier = m_pboolJustControlShiftAlt;
                             } else {
-                                pboolModifier = m_pboolJustControlShift;
+                                pboolModifier = fnWithHeldAlt(vk, modifiers, m_pboolJustControlShift, m_pboolJustControlShiftAlt);
                             }
                         } else {
                             if (modifiers & ModifierAlt) {
                                 pboolModifier = m_pboolJustShiftAlt;
                             } else {
-                                pboolModifier = m_pboolJustShift;
+                                pboolModifier = fnWithHeldAlt(vk, modifiers, m_pboolJustShift, m_pboolJustShiftAlt);
                             }
                         }
                     } else {
@@ -562,13 +631,13 @@ public:
                             if (modifiers & ModifierAlt) {
                                 pboolModifier = m_pboolJustControlAlt;
                             } else {
-                                pboolModifier = m_pboolJustControl;
+                                pboolModifier = fnWithHeldAlt(vk, modifiers, m_pboolJustControl, m_pboolJustControlAlt);
                             }
                         } else {
                             if (modifiers & ModifierAlt) {
                                 pboolModifier = m_pboolJustAlt;
                             } else {
-                                pboolModifier = m_pboolNone;
+                                pboolModifier = fnWithHeldAlt(vk, modifiers, m_pboolNone, m_pboolJustAlt);
                             }
                         }
                     }
@@ -599,6 +668,31 @@ public:
         }
 
         //
+        // Commands that are newer than the file: the keys that the controls screen and the help show. In a lesson, also those that it gives
+        //
+
+        {
+            auto fnAddKeys = [&](int command) {
+                for (const ControlKey& key : map.KeysOf(command)) {
+                    if (key.device == c_deviceKeyboard && key.modifiers == 0 && m_KeyMap[key.code] == -1) {
+                        m_KeyMap[key.code] = command;
+                        TRef<Boolean> pbool = GetKeyDown(key.code);
+                        if (HasOtherWithModifiers(map, key.code))
+                            pbool = BooleanTransform::And(pbool, fnWithHeldAlt(key.code, ModifierNone, m_pboolNone, m_pboolJustAlt));
+                        m_pboolTrekKeyDown[command] = pbool;
+                    }
+                }
+            };
+            for (const NewerKey& each : c_newerKeys)
+                fnAddKeys(each.command);
+            if (m_bLesson) {
+                map = GetLessonControls(map, GetLessonKeys(), m_pinputEngine->GetJoystickCount());
+                for (const LessonKey& each : GetLessonKeys())
+                    fnAddKeys(each.commands[0]);
+            }
+        }
+
+        //
         // mouse button mapping
         //
 
@@ -612,9 +706,17 @@ public:
 
                     int index = (int)GetNumber(ppair->GetFirst() );
                     int tk    = (int)GetNumber(ppair->GetSecond());
-                    
+
+                    if (!IsKnownCommand(tk)) {
+                        plist->GetNext();
+                        continue;
+                    }
+
                     //Imago save special buttons for use outside virtual joystick 8/14/09
                     switch(index) {
+                        case 1:
+                            m_rightclickTK = tk;
+                            break;
                         case 2:
                             m_wheelclickTK = tk;
                             break;
@@ -685,6 +787,11 @@ public:
                 int indexJoystick = (int)GetNumber(ppair->GetNth(0)    );
                 int indexButton   = (int)GetNumber(ppair->GetNth(1)    );
                 int tk            = (int)GetNumber(ppair->GetLastNth(2));
+
+                if (!IsKnownCommand(tk)) {
+                    plist->GetNext();
+                    continue;
+                }
 
                 //
                 // Get the button
@@ -843,14 +950,27 @@ public:
         return bDown;
     }
 
+    static void SendButton(TrekInputSite* psite, TrekKey tk)
+    {
+        SendButtonPress(tk, &Training::RecordKeyPress, [psite](TrekKey command) { psite->OnTrekKey(command); });
+    }
+
     //Imago 8/16/09
 	//Turkey renamed and modified to use bool instead of Tref<boolean> 8/10 #56
     void SetMouseTrekKey(TrekKey tk, Boolean* pboolDown)
 	{
 		if (tk != TK_NoKeyMapping) {
 			m_boolMouseTrekKeyDown[tk] = pboolDown->GetValue();
-			if (pboolDown->GetValue()) m_psite->OnTrekKey(tk);
+			if (pboolDown->GetValue()) SendButton(m_psite, tk);
 		}
+    }
+
+    void SetHoldAlt(bool bHeld)
+    {
+        if (m_bHoldAlt == bHeld)
+            return;     // it's asked in every frame, and all of the keys hang on this value
+        m_bHoldAlt = bHeld;
+        m_pboolHoldAlt->SetValue(bHeld);
     }
 
     void SetFocus(bool bFocus)
@@ -865,6 +985,7 @@ public:
                     }
                 }
 
+                SetHoldAlt(false);
                 ClearButtonStates();
             }
         }
@@ -879,13 +1000,13 @@ public:
         if (ks.bShift) {
             if (ks.bControl) {
                 if (ks.bAlt) {
-                    return m_ControlShiftAltKeyMap[ks.vk];
+                    return KeyWithHeldAlt(ks.vk, m_ControlShiftAltKeyMap[ks.vk], m_ControlShiftKeyMap[ks.vk], m_bHoldAlt);
                 } else {
                     return m_ControlShiftKeyMap[ks.vk];
                 }
             } else {
                 if (ks.bAlt) {
-                    return m_ShiftAltKeyMap[ks.vk];
+                    return KeyWithHeldAlt(ks.vk, m_ShiftAltKeyMap[ks.vk], m_ShiftKeyMap[ks.vk], m_bHoldAlt);
                 } else {
                     return m_ShiftKeyMap[ks.vk];
                 }
@@ -893,13 +1014,13 @@ public:
         } else {
             if (ks.bControl) {
                 if (ks.bAlt) {
-                    return m_ControlAltKeyMap[ks.vk];
+                    return KeyWithHeldAlt(ks.vk, m_ControlAltKeyMap[ks.vk], m_ControlKeyMap[ks.vk], m_bHoldAlt);
                 } else {
                     return m_ControlKeyMap[ks.vk];
                 }
             } else {
                 if (ks.bAlt) {
-                    return m_AltKeyMap[ks.vk];
+                    return KeyWithHeldAlt(ks.vk, m_AltKeyMap[ks.vk], m_KeyMap[ks.vk], m_bHoldAlt);
                 } else {
                     return m_KeyMap[ks.vk];
                 }
@@ -1014,7 +1135,7 @@ public:
                 m_boolTrekKeyButtonDown[index] = m_ppboolTrekKeyButtonDown[index]->GetValue();
 
                 if (m_boolTrekKeyButtonDown[index]) {
-                    psite->OnTrekKey(index);
+                    SendButton(psite, index);
                 }
             }
         }        
@@ -1036,6 +1157,10 @@ public:
 
     TrekKey OnWheelUp() {
         return m_wheelupTK;
+    }
+
+   TrekKey OnRightClick() {
+        return m_rightclickTK;
     }
 
    TrekKey OnWheelClick() {
@@ -1464,6 +1589,11 @@ CommandInfo g_pCommandInfo[] =
 
     { TK_ZoomOut                         , "Zoom Out"                              },
     { TK_ZoomIn                          , "Zoom In"                               },
+    { TK_ViewNext                        , "Next View"                             },
+    { TK_FreeLook                        , "Free Look (Hold)"                      },
+    { TK_LookHandOver                    , "Mouse to Ship or Map"                  },
+    { TK_NextShipView                    , "Next Ship Window"                      },
+    { TK_LookHere                        , "Look Here (Show a Spot)"               },
     { TK_ViewFrontLeft                   , "View Front Left"                       },
     { TK_ViewFrontRight                  , "View Front Right"                      },
     { TK_ViewLeft                        , "View Left"                             },
@@ -1477,6 +1607,8 @@ CommandInfo g_pCommandInfo[] =
     { TK_ViewBase                        , "View Base"                             },
     { TK_ViewSector                      , "View Sector"                           },
     { TK_ViewCommand                     , "View Command"                          },
+    { TK_NextSector                      , "Look at Next Sector"                   },
+    { TK_PreviousSector                  , "Look at Previous Sector"               },
     { TK_ViewRear                        , "View Rear"                             },
     { TK_ViewRearLeft                    , "View Rear Left"                        },
     { TK_ViewRearRight                   , "View Rear Right"                       },
@@ -1984,11 +2116,13 @@ private:
     class EvaluateImage : public WrapImage {
     private:
         InputMapPopup* m_ppopup;
+        bool           m_bPressed;  // the image has had a press and not its release yet
 
     public:
         EvaluateImage(InputMapPopup* ppopup, Image* pimage, Number* ptime) :
             WrapImage(pimage, ptime),
-            m_ppopup(ppopup)
+            m_ppopup(ppopup),
+            m_bPressed(false)
         {
         }
 
@@ -2020,8 +2154,12 @@ private:
                 if (bDown) {
                     m_ppopup->Button(button);
                 }
-                return MouseResult();
+                // A double-click starts the editing at its press. In the new look that press holds the mouse until its release
+                if (bDown || !m_bPressed || !m_ppopup->IsNew()) {
+                    return MouseResult();
+                }
             }
+            m_bPressed = bDown;
             return WrapImage::Button(pprovider, point, button, bCaptured, bInside, bDown);
         }
     };
@@ -2034,6 +2172,8 @@ private:
 
     CommandMap                  m_pcommandMap[TK_Max];
     TArray<Axis, countAxis>     m_paxis;
+    int                         m_newestKnown = -1; // as in ControlMap
+    std::vector<int>            m_lines;            // of the list: places in g_pCommandInfo, and after those the axes
     TVector<float>              m_vvalue;
     TArray<bool, 256>           m_pbNoModifiers;
 
@@ -2057,6 +2197,24 @@ private:
     Color                       m_colorSelection;
     Color                       m_colorText;
     Color                       m_colorNoMapping;
+
+    // The look of the new screens. It has no list pane, and all of these are null or empty in the old look.
+    static const int            c_cVisibleRows = 16;
+    enum LineState { LineAtRest, LineSelected, LineWaits, LineInUse };
+    struct NewLine {
+        TRef<SimpleModifiableValue<ZString>> pkeys;
+        TRef<SimpleModifiableValue<float>>   pstate;    // a LineState
+    };
+    TRef<Image>                             m_pimageNew;
+    std::vector<KeyListGroup>               m_groups;
+    std::map<int, NewLine>                  m_newLines;         // by their place in the old list
+    int                                     m_group;
+    int                                     m_row;
+    TRef<SimpleModifiableValue<float>>      m_pgroup;
+    TRef<SimpleModifiableValue<float>>      m_pposition;        // of the scroll bar, from 0 to 1
+    TRef<SimpleModifiableValue<ZString>>    m_pmessage;
+    TRef<SimpleModifiableValue<float>>      m_pmessageState;    // as the selected line's
+    NextFrameCall                           m_nextFrame;
 
     bool                        m_bInternational;
     bool                        m_bEditing;
@@ -2096,12 +2254,18 @@ public:
         m_pfont(pfont),
         m_ptime(ptime),
         m_peventSource(new EventSourceImpl()),
+        m_group(0),
+        m_row(0),
         m_bEditing(false),
         m_bQuestion(false),
         m_bButton(false),
         m_bAxis(false)
     {
         m_bInternational = IsInternationalKeyboard();
+        for (int index = 0; index < g_nCommandInfo + m_paxis.GetCount(); index++) {
+            if (index >= g_nCommandInfo || IsListedCommand(g_pCommandInfo[index].m_tk))
+                m_lines.push_back(index);
+        }
 
         //
         // Exports
@@ -2110,6 +2274,18 @@ public:
         TRef<INameSpace> pnsTeamScreenData = GetModeler()->CreateNameSpace("inputmappanedata");
         pnsTeamScreenData->AddMember("text", m_pstringText = new ModifiableString(ZString()));
         SetMessage();
+
+        //
+        // The look of the new screens
+        //
+
+        if (UiEngine* puiEngine = GetWindow()->GetNewLook()) {
+            if (DrawNew(*puiEngine)) {
+                LoadCurrentMap();
+                SetMessage();
+                return;
+            }
+        }
 
         //
         // Imports
@@ -2165,8 +2341,145 @@ public:
         // Load the current mapping
         //
 
-        if (!LoadMap(INPUTMAP_FILE)) {
-            LoadMap(DEFAULTINPUTMAP_FILE);
+        LoadCurrentMap();
+    }
+
+    //////////////////////////////////////////////////////////////////////////////
+    //
+    // the look of the new screens
+    //
+    //////////////////////////////////////////////////////////////////////////////
+
+    static PCC GetLineName(int index)
+    {
+        return index < g_nCommandInfo ? g_pCommandInfo[index].m_pcc : g_ppccAxisDescription[index - g_nCommandInfo];
+    }
+
+    // False if the script failed, and then the old one shows
+    bool DrawNew(UiEngine& uiEngine)
+    {
+        std::vector<KeyListEntry> entries;
+        for (int index : m_lines)
+            entries.push_back({ GetLineName(index), index >= g_nCommandInfo || g_pCommandInfo[index].m_tk != TK_NoKeyMapping });
+        m_groups = GroupKeyList(entries);
+        for (KeyListGroup& group : m_groups)
+            for (int& line : group.lines)
+                line = line == c_emptyKeyLine ? line : m_lines[line];
+
+        typedef std::map<std::string, std::shared_ptr<Exposer>> ScriptValues;
+        auto fnNumber = [](int value) { return TypeExposer<float>::Create((float)value); };
+        auto fnText = [](const std::string& value) { return TypeExposer<std::string>::Create(value); };
+        auto fnAction = [](std::function<void()> fn) {
+            return TypeExposer<TRef<IEventSink>>::Create(new CallbackSink([fn]() { fn(); return true; }));
+        };
+
+        TRef<ContainerList> plistGroups = new ContainerList({});
+        for (int group = 0; group < (int)m_groups.size(); group++) {
+            TRef<ContainerList> plistLines = new ContainerList({});
+            for (int row = 0; row < (int)m_groups[group].lines.size(); row++) {
+                const int index = m_groups[group].lines[row];
+                if (index == c_emptyKeyLine)
+                    continue;
+                NewLine& line = m_newLines[index];
+                line.pkeys = new SimpleModifiableValue<ZString>("");
+                line.pstate = new SimpleModifiableValue<float>(LineAtRest);
+                ScriptValues values;
+                values["Row"] = fnNumber(row);
+                values["Name"] = fnText(GetLineName(index));
+                values["Keys"] = Expose<ZString>(line.pkeys);
+                values["State"] = Expose<float>(line.pstate);
+                values["choose"] = fnAction([this, row]() { Select(m_group, row); });
+                values["edit"] = fnAction([this, row]() { Select(m_group, row); EditSelection(); });
+                plistLines->InsertAtEnd(new UiObjectContainer(values));
+            }
+            ScriptValues values;
+            values["Index"] = fnNumber(group);
+            values["Name"] = fnText(m_groups[group].strName);
+            values["Lines"] = TypeExposer<TRef<ContainerList>>::Create(plistLines);
+            values["choose"] = fnAction([this, group]() { Select(group, 0); });
+            plistGroups->InsertAtEnd(new UiObjectContainer(values));
+        }
+
+        m_pgroup = new SimpleModifiableValue<float>(0.0f);
+        m_pposition = new SimpleModifiableValue<float>(0.0f);
+        m_pmessage = new SimpleModifiableValue<ZString>("");
+        m_pmessageState = new SimpleModifiableValue<float>(LineSelected);
+        ScriptValues map;
+        map["Groups"] = TypeExposer<TRef<ContainerList>>::Create(plistGroups);
+        map["Group"] = Expose<float>(m_pgroup);
+        map["Visible rows"] = fnNumber(c_cVisibleRows);
+        map["Position"] = TypeExposer<TRef<SimpleModifiableValue<float>>>::Create(m_pposition); // the script changes it too
+        map["Message"] = Expose<ZString>(m_pmessage);
+        map["Message state"] = Expose<float>(m_pmessageState);
+
+        const std::map<std::string, std::function<bool()>> actions = {
+            { "add", [this]() { EditSelection(); return true; } },
+            { "remove", [this]() { DeleteMapping(); return true; } },
+            { "defaults", [this]() { return OnButtonRestore(); } },
+            { "save", m_nextFrame.For([this]() { OnButtonOK(); }) },
+            { "cancel", m_nextFrame.For([this]() { OnButtonCancel(); }) },
+        };
+        m_pimageNew = uiEngine.LoadImageFromLua(UiScreenConfiguration::Create("global/keylist.lua", actions, map));
+        m_pimageNew->Update();
+        if (m_pimageNew->GetBounds().GetRect().IsEmpty()) {
+            debugf("Key list: global/keylist.lua failed, see lua.log. The old one shows.\n");
+            m_pimageNew = NULL;
+            return false;
+        }
+        return true;
+    }
+
+    bool IsNew()
+    {
+        return m_pimageNew != NULL;
+    }
+
+    // Brings what the script shows up to date
+    void UpdateNew()
+    {
+        // without a joystick, LoadMap doesn't read the axes
+        JoystickInputStream* pjoystick = m_pinputEngine->GetJoystick(0);
+        const bool bAxes = pjoystick && pjoystick->GetValueCount();
+
+        for (auto& line : m_newLines) {
+            const bool bSelected = line.first == GetSelectionIndex();
+            SetIfChanged<ZString>(line.second.pkeys, line.first < g_nCommandInfo || bAxes ? GetMappingString(line.first) : ZString("No joystick"));
+            SetIfChanged<float>(line.second.pstate, (float)(bSelected ? GetSelectionState() : LineAtRest));
+        }
+        SetIfChanged<float>(m_pmessageState, (float)GetSelectionState());
+    }
+
+    LineState GetSelectionState()
+    {
+        return m_bQuestion ? LineInUse : m_bEditing ? LineWaits : LineSelected;
+    }
+
+    void Select(int group, int row)
+    {
+        if (group != m_group)
+            m_pposition->SetValue(0.0f);
+        m_group = group;
+        m_row = row;
+        SetIfChanged<float>(m_pgroup, (float)group);
+        SetIfChanged<float>(m_pposition, ScrollToKeyRow(m_pposition->GetValue(), row, (int)m_groups[group].lines.size(), c_cVisibleRows));
+        UpdateNew();
+    }
+
+    void OnNewListKey(int vk)
+    {
+        const int cGroups = (int)m_groups.size();
+        const int cRows = (int)m_groups[m_group].lines.size();
+        auto fnMove = [this](int move) { Select(m_group, MoveInKeyGroup(m_groups[m_group], m_row, move)); };
+
+        switch (vk) {
+            case VK_UP:     fnMove(-1);                             break;
+            case VK_DOWN:   fnMove(1);                              break;
+            case VK_PRIOR:  fnMove(1 - c_cVisibleRows);             break;
+            case VK_NEXT:   fnMove(c_cVisibleRows - 1);             break;
+            case VK_HOME:   fnMove(-cRows);                         break;
+            case VK_END:    fnMove(cRows);                          break;
+            case VK_LEFT:   Select((m_group + cGroups - 1) % cGroups, 0); break;
+            case VK_RIGHT:  Select((m_group + 1) % cGroups, 0);     break;
         }
     }
 
@@ -2176,6 +2489,13 @@ public:
     //
     //////////////////////////////////////////////////////////////////////////////
 
+    void LoadCurrentMap()
+    {
+        if (!LoadMap(INPUTMAP_FILE)) {
+            LoadMap(DEFAULTINPUTMAP_FILE);
+        }
+    }
+
     void SetMessage(const ZString& str = ZString())
     {
         if (str.IsEmpty()) {
@@ -2183,11 +2503,20 @@ public:
         } else {
             m_pstringText->SetValue(str);
         }
+
+        if (m_pimageNew) {
+            SetIfChanged<ZString>(m_pmessage, str.IsEmpty() ? ZString("Double-click a line or press Enter to add a key to it. Delete removes its keys.") : str);
+            UpdateNew();
+        }
     }
 
     void Changed()
     {
         m_peventSource->Trigger();
+
+        if (m_pimageNew) {
+            UpdateNew();
+        }
     }
 
     bool LoadMap(const ZString& str)
@@ -2236,9 +2565,26 @@ public:
                 int modifiers = (int)GetNumber(ppair->GetNth(1)    );
                 int tk        = (int)GetNumber(ppair->GetLastNth(2));
 
-                m_pcommandMap[tk].AddKeyMapping(vk, modifiers);
+                if (IsKnownCommand(tk) && vk >= 0 && vk < keyMax)
+                    m_pcommandMap[tk].AddKeyMapping(vk, modifiers);
 
                 plist->GetNext();
+            }
+        }
+
+        //
+        // Commands that are newer than the file
+        //
+
+        {
+            ControlMap map;
+            ReadControlNameSpace(pns, map);
+            m_newestKnown = map.newestKnown;
+            for (const NewerKey& each : c_newerKeys) {
+                for (const ControlKey& key : map.KeysOf(each.command)) {
+                    if (key.device == c_deviceKeyboard && !m_pcommandMap[each.command].HasKeyMapping(key.code, key.modifiers))
+                        m_pcommandMap[each.command].AddKeyMapping(key.code, key.modifiers);
+                }
             }
         }
 
@@ -2257,7 +2603,8 @@ public:
                     int index = (int)GetNumber(ppair->GetFirst() );
                     int tk    = (int)GetNumber(ppair->GetSecond());
 
-                    m_pcommandMap[tk].AddButtonMapping(-1, index);
+                    if (IsKnownCommand(tk))
+                        m_pcommandMap[tk].AddButtonMapping(-1, index);
 
                     plist->GetNext();
                 }
@@ -2280,7 +2627,8 @@ public:
                 int indexButton   = (int)GetNumber(ppair->GetNth(1)    );
                 int tk            = (int)GetNumber(ppair->GetLastNth(2));
 
-                m_pcommandMap[tk].AddButtonMapping(indexJoystick, indexButton);
+                if (IsKnownCommand(tk))
+                    m_pcommandMap[tk].AddButtonMapping(indexJoystick, indexButton);
 
                 plist->GetNext();
             }
@@ -2432,6 +2780,10 @@ public:
         }
 
         pfile->Write(ZString("    ];\n"         ));
+
+        if (m_newestKnown >= 0) {
+            pfile->Write(ZString("knownCommands =\n    [\n        (0, ") + ZString(m_newestKnown) + ZString(")\n    ];\n"));
+        }
     }
 
     void Close()
@@ -2439,8 +2791,10 @@ public:
         if (!m_ptrekInput->LoadMap(INPUTMAP_FILE)) {
             m_ptrekInput->LoadMap(DEFAULTINPUTMAP_FILE);
         }
-        m_plistPane->SetList(NULL);
-        m_plistPane->SetItemPainter(NULL);
+        if (m_plistPane) {
+            m_plistPane->SetList(NULL);
+            m_plistPane->SetItemPainter(NULL);
+        }
         ClosePopup(this);
     }
 
@@ -2472,7 +2826,11 @@ public:
 
     int GetSelectionIndex()
     {
-        return GetIndex(m_plistPane->GetSelection());
+        if (m_pimageNew) {
+            return m_groups[m_group].lines[m_row];
+        }
+
+        return GetLine(GetIndex(m_plistPane->GetSelection()));
     }
 
     bool IsAxisSelection()
@@ -2817,7 +3175,12 @@ public:
 
     int GetCount()
     {
-        return g_nCommandInfo + m_paxis.GetCount();
+        return (int)m_lines.size();
+    }
+
+    int GetLine(int row)
+    {
+        return row < 0 ? row : m_lines[row];
     }
 
     ItemID GetItem(int index)
@@ -2862,17 +3225,13 @@ public:
         return m_pfont->GetHeight();
     }
 
-    void Paint(ItemID itemID, Surface* psurface, bool bSelected, bool bFocus)
+    // The keys of a line, as text
+    ZString GetMappingString(int index)
     {
-        ZString strCommand;
         ZString strMapping;
-        int index = GetIndex(itemID);
-        bool bNoMapping = false;
 
         if (index >= g_nCommandInfo) {
             int indexAxis = index - g_nCommandInfo;
-
-            strCommand = g_ppccAxisDescription[indexAxis];
 
             if (m_paxis[indexAxis].m_indexJoystick != -1) {
                 JoystickInputStream* pjoystick = m_pinputEngine->GetJoystick(m_paxis[indexAxis].m_indexJoystick);
@@ -2895,15 +3254,22 @@ public:
                 }
             }
         } else {
-            strCommand = g_pCommandInfo[index].m_pcc;
             TrekKey tk = g_pCommandInfo[index].m_tk;
 
             if (tk != TK_NoKeyMapping) {
                 strMapping = m_pcommandMap[tk].GetString(m_pinputEngine, m_bInternational);
-            } else {
-                bNoMapping = true;
             }
         }
+
+        return strMapping;
+    }
+
+    void Paint(ItemID itemID, Surface* psurface, bool bSelected, bool bFocus)
+    {
+        int index = GetLine(GetIndex(itemID));
+        bool bNoMapping = index < g_nCommandInfo && g_pCommandInfo[index].m_tk == TK_NoKeyMapping;
+        ZString strCommand = GetLineName(index);
+        ZString strMapping = GetMappingString(index);
 
         if (m_bEditing && index == GetSelectionIndex()) {
             if (m_bQuestion) {
@@ -2940,12 +3306,23 @@ public:
         return m_ppane;
     }
 
+    bool FillsWindow() override
+    {
+        return m_pimageNew != NULL;
+    }
+
+    void OnClose() override
+    {
+        m_nextFrame.Forget();
+        IPopup::OnClose();
+    }
+
     TRef<Image> GetImage(Engine* pengine)
     {
         return 
             new EvaluateImage(
                 this,
-                CreatePaneImage(pengine, true, GetPane()),
+                m_pimageNew ? m_pimageNew : CreatePaneImage(pengine, true, GetPane()),
                 m_ptime
             );
     }
@@ -3027,7 +3404,11 @@ public:
                         break;
 
                     default:
-                        m_plistPane->OnKey(pprovider, ks, fForceTranslate);
+                        if (m_pimageNew) {
+                            OnNewListKey(ks.vk);
+                        } else {
+                            m_plistPane->OnKey(pprovider, ks, fForceTranslate);
+                        }
                         break;
                 }
             }
@@ -3052,4 +3433,79 @@ TRef<IPopup> CreateInputMapPopup(
             pfont,
             ptime
         );
+}
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// For the new controls screen, controlspanel.cpp
+//
+//////////////////////////////////////////////////////////////////////////////
+
+std::vector<ControlCommand> GetControlCommands()
+{
+    std::vector<ControlCommand> commands;
+    std::string strGroup;
+    for (int index = 0; index < g_nCommandInfo; index++) {
+        const CommandInfo& info = g_pCommandInfo[index];
+        if (info.m_tk != TK_NoKeyMapping)
+            commands.push_back({ info.m_tk, info.m_pcc, strGroup });
+        else if (info.m_pcc[0] != 0)
+            strGroup = info.m_pcc;
+    }
+    return commands;
+}
+
+static std::vector<std::vector<int>> ReadControlRows(INameSpace* pns, const char* szList, int cColumns)
+{
+    std::vector<std::vector<int>> rows;
+    TRef<IObjectList> plist = pns->FindList(szList);
+    if (!plist)
+        return rows;
+    for (plist->GetFirst(); plist->GetCurrent() != NULL; plist->GetNext()) {
+        TRef<IObjectPair> ppair; CastTo(ppair, plist->GetCurrent());
+        if (cColumns == 2)
+            rows.push_back({ (int)GetNumber(ppair->GetFirst()), (int)GetNumber(ppair->GetSecond()) });
+        else
+            rows.push_back({ (int)GetNumber(ppair->GetNth(0)), (int)GetNumber(ppair->GetNth(1)), (int)GetNumber(ppair->GetLastNth(2)) });
+    }
+    return rows;
+}
+
+void GiveNewerKeys(ControlMap& map)
+{
+    AddNewerKeys(map, c_newerKeys);
+}
+
+bool IsListedCommand(int command)
+{
+    return (command != TK_LookHandOver && command != TK_NextShipView) || GetWindow()->HasLooks();
+}
+
+static void ReadControlNameSpace(INameSpace* pns, ControlMap& map)
+{
+    map = ControlMap();
+    for (const std::vector<int>& row : ReadControlRows(pns, "keyCommandMap", 3))
+        AddFromFile(map, TK_Max, c_deviceKeyboard, row[0], row[1], row[2]);
+    for (const std::vector<int>& row : ReadControlRows(pns, "mouseButtonCommandMap", 2))
+        AddFromFile(map, TK_Max, c_deviceMouse, row[0], 0, row[1]);
+    for (const std::vector<int>& row : ReadControlRows(pns, "buttonCommandMap", 3))
+        if (row[0] >= 0)
+            AddFromFile(map, TK_Max, row[0], row[1], 0, row[2]);
+    std::vector<std::vector<int>> axes = ReadControlRows(pns, "numericValuesNew", 2);
+    for (int i = 0; i < (int)axes.size(); i++)
+        SetAxisFromFile(map, i, axes[i][0], axes[i][1]);
+    for (const std::vector<int>& row : ReadControlRows(pns, "knownCommands", 2))
+        SetKnownFromFile(map, TK_Max, row[1]);
+    GiveNewerKeys(map);
+}
+
+bool ReadGameControls(const char* szFile, ControlMap& map)
+{
+    map = ControlMap();
+    TRef<INameSpace> pns = GetModeler()->GetNameSpace(szFile, false);
+    if (pns == NULL)
+        return false;
+    ReadControlNameSpace(pns, map);
+    GetModeler()->UnloadNameSpace(pns);
+    return !map.commands.empty();
 }

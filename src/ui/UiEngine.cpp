@@ -1,12 +1,14 @@
 
 #include "ui.h"
 #include "items.hpp"
+#include "uicolors.h"
 
 #include "ns_math.hpp"
 #include "ns_string.hpp"
 #include "ns_color.hpp"
 #include "ns_event.hpp"
 #include "ns_image.hpp"
+#include "ns_gauge.hpp"
 #include "ns_file.hpp"
 #include "ns_font.hpp"
 #include "ns_point.hpp"
@@ -28,19 +30,46 @@ void WriteLog(const std::string &text)
     log_file << text << std::endl;
 }
 
+static TRef<Number> g_pnumSoundGain;
+
+void UiEngine::SetSoundGain(Number* pnumGain)
+{
+    g_pnumSoundGain = pnumGain;
+}
+
+float UiEngine::GetSoundGain()
+{
+    return g_pnumSoundGain ? g_pnumSoundGain->GetValue() : 0.0f;
+}
+
 std::shared_ptr<IFileLoader> UiEngine::m_fileLoader;
 void UiEngine::SetGlobalFileLoader(const std::shared_ptr<IFileLoader>& pLoader)
 {
     m_fileLoader = pLoader;
 }
 
+bool UiEngine::m_bOriginalColors = false;
+void UiEngine::SetOriginalColors(bool bOriginalColors)
+{
+    m_bOriginalColors = bOriginalColors;
+}
+
+bool UiEngine::IsOriginalColors()
+{
+    return m_bOriginalColors;
+}
+
 class UiScreenConfigurationImpl : public UiScreenConfiguration {
 
+    typedef std::map<std::string, TRef<IEventSink>> Actions;
+
     std::string m_strPath;
+    Actions     m_actions;  // apart from the values: a switch can have a value and an action with the same name
 
 public:
-    UiScreenConfigurationImpl(std::string path, std::map<std::string, std::shared_ptr<Exposer>> map) :
-        UiScreenConfiguration(map)
+    UiScreenConfigurationImpl(std::string path, const Actions& actions, std::map<std::string, std::shared_ptr<Exposer>> map) :
+        UiScreenConfiguration(map),
+        m_actions(actions)
     {
         m_strPath = path;
     }
@@ -50,6 +79,9 @@ public:
     }
 
     IEventSink& GetEventSink(std::string name) {
+        auto found = m_actions.find(name);
+        if (found != m_actions.end())
+            return *found->second;
         return *UiObjectContainer::Get<TRef<IEventSink>>(name);
     }
 
@@ -57,13 +89,15 @@ public:
 
 std::shared_ptr<UiScreenConfiguration> UiScreenConfiguration::Create(std::string path, std::map<std::string, std::function<bool()>> event_listeners, std::map<std::string, std::shared_ptr<Exposer>> map) {
     
-    std::for_each(event_listeners.begin(), event_listeners.end(),
-        [&map](auto& p) {
-        std::shared_ptr<Exposer> tmp = std::shared_ptr<Exposer>(new TypeExposer<TRef<IEventSink>>(new CallbackSink(p.second)));
-        map[p.first] = tmp;
-    });
+    std::map<std::string, TRef<IEventSink>> actions;
+    for (const auto& listener : event_listeners) {
+        TRef<IEventSink> psink = new CallbackSink(listener.second);
+        actions[listener.first] = psink;
+        // Screen.Get finds an action too, unless a value has its name. The action in the value's place would be read as that value.
+        map.emplace(listener.first, std::make_shared<TypeExposer<TRef<IEventSink>>>(psink));
+    }
 
-    return std::make_shared<UiScreenConfigurationImpl>(path, map);
+    return std::make_shared<UiScreenConfigurationImpl>(path, actions, map);
 }
 
 Loader::Loader(sol::state& lua, Engine* pEngine, const std::shared_ptr<IFileLoader>& pFileLoader)
@@ -87,6 +121,7 @@ void Loader::InitNamespaces(LuaScriptContext& context) {
     });
 
     ImageNamespace::AddNamespace(context);
+    GaugeNamespace::AddNamespace(context);
     EventNamespace::AddNamespace(pLua);
 
     NumberNamespace::AddNamespace(pLua);
@@ -112,6 +147,10 @@ void Loader::InitNamespaces(LuaScriptContext& context) {
 }
 
 sol::function Loader::LoadScript(std::string subpath) {
+    const std::string strChosen = GetScriptForColors(UiEngine::IsOriginalColors(), subpath);
+    if (strChosen != subpath && m_pFileLoader->HasFile(strChosen.c_str()))
+        subpath = strChosen; // an Artwork folder without it stays cyan
+
     if (m_pFileLoader->HasFile(subpath.c_str()) == false) {
         throw std::runtime_error("File not found: " + subpath);
     }
@@ -169,7 +208,8 @@ T Executor::Execute(sol::function script, TArgs ... args) {
         if (!object || object.value().is<T>() == false) {
             throw std::runtime_error("Expected return value to be of a specific type");
         }
-        T result = function_result;
+        // get<T>, not a conversion: for a TRef that goes through a temporary that is gone before it is copied (warning C4172)
+        T result = function_result.get<T>();
         Initialize<T>(result);
 
         m_countInScriptLevel -= 1;
@@ -270,7 +310,7 @@ std::function<T(TArgs...)> LuaScriptContext::WrapCallback(sol::function callback
 }
 
 IEventSink& LuaScriptContext::GetExternalEventSink(std::string name) {
-    return *m_pConfiguration->Get<TRef<IEventSink>>(name);
+    return m_pConfiguration->GetEventSink(name);
 }
 
 UiObjectContainer& LuaScriptContext::GetScreenGlobals() {
@@ -367,7 +407,7 @@ public:
 
         void Render(Context* pcontext) override {
             pcontext->SetYAxisInversion(false);
-            WrapImage::Render(pcontext);
+            GetImage()->RenderKept(pcontext, true);
             pcontext->SetYAxisInversion(true); //not part of the state, so revert manually
         }
 
@@ -484,6 +524,34 @@ public:
         }
 
     };
+
+    std::map<std::string, Color> ReadColors() override {
+        const std::string path = "global/colors.lua";
+        std::map<std::string, Color> colors;
+        LuaScriptContext context(m_pWindow, m_pEngine, m_pSoundEngine, m_fileLoader, UiScreenConfiguration::Create(path, {}, {}), m_funcOpenWebsite);
+        try {
+            sol::function script = context.LoadScript(path);
+            sol::function_result result = script.call();
+            if (!result.valid()) {
+                sol::error error = result;
+                throw std::runtime_error(error.what());
+            }
+            sol::table table = result;
+            table.for_each([&colors](sol::object key, sol::object value) {
+                // the script also returns a function that makes colors
+                if (value.is<TRef<ColorValue>>()) {
+                    TRef<ColorValue> pcolor = value.as<TRef<ColorValue>>();
+                    pcolor->Update();
+                    colors[key.as<std::string>()] = pcolor->GetValue();
+                }
+            });
+        }
+        catch (const std::exception& e) {
+            WriteLog(path + ": ERROR " + e.what());
+            colors.clear();
+        }
+        return colors;
+    }
 
     TRef<Image> LoadImageFromLua(const std::shared_ptr<UiScreenConfiguration>& screenConfiguration) {
         auto path = screenConfiguration->GetPath();

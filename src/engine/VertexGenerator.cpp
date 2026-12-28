@@ -82,7 +82,7 @@ void CVertexGenerator::Initialise( )
 // GenerateUITexturedVertices()
 //
 ////////////////////////////////////////////////////////////////////////////////////////////////////
-void CVertexGenerator::GenerateUITexturedVertices( 	const TEXHANDLE hTexture,
+bool CVertexGenerator::GenerateUITexturedVertices( 	const TEXHANDLE hTexture,
 													const WinRect & rectToDraw,
 													const bool bSetStream )
 {
@@ -102,7 +102,7 @@ void CVertexGenerator::GenerateUITexturedVertices( 	const TEXHANDLE hTexture,
 	{
 		// Failed to lock the vertex buffer.
 		ZAssert( false );
-		return;
+		return false;
 	}
 
 	// 2d texturing, adjust the vertex positions slightly.
@@ -158,6 +158,7 @@ void CVertexGenerator::GenerateUITexturedVertices( 	const TEXHANDLE hTexture,
 	{
 		CVBIBManager::Get()->SetVertexStream( &m_sVGState.hPredefinedDynBuffers[ePDBT_UITexVB] );
 	}
+	return true;
 }
 
 
@@ -166,13 +167,13 @@ void CVertexGenerator::GenerateUITexturedVertices( 	const TEXHANDLE hTexture,
 // GenerateFillVertices()
 //
 ////////////////////////////////////////////////////////////////////////////////////////////////////
-void CVertexGenerator::GenerateFillVertices( const WinRect & rectToFill, const bool bSetStream, Color fillColour )
+bool CVertexGenerator::GenerateFillVertices( const WinRect & rectToFill, const bool bSetStream, Color fillColour )
 {
 	D3DCOLOR d3dColor = D3DCOLOR_RGBA(	(DWORD) (fillColour.R() * 255),
 										(DWORD) (fillColour.G() * 255),
 										(DWORD) (fillColour.B() * 255),
 										255 );
-	GenerateFillVerticesD3DColor( rectToFill, bSetStream, d3dColor );
+	return GenerateFillVerticesD3DColor( rectToFill, bSetStream, d3dColor );
 }
 
 
@@ -181,7 +182,7 @@ void CVertexGenerator::GenerateFillVertices( const WinRect & rectToFill, const b
 // GenerateFillVerticesD3DColor()
 //
 ////////////////////////////////////////////////////////////////////////////////////////////////////
-void CVertexGenerator::GenerateFillVerticesD3DColor( const WinRect & rectToFill, const bool bSetStream, D3DCOLOR d3dColor )
+bool CVertexGenerator::GenerateFillVerticesD3DColor( const WinRect & rectToFill, const bool bSetStream, D3DCOLOR d3dColor )
 {
 	UICOLOURFILLVERTEX * pVertArray;
 	if( CVBIBManager::Get()->LockDynamicVertexBuffer( 
@@ -191,7 +192,7 @@ void CVertexGenerator::GenerateFillVerticesD3DColor( const WinRect & rectToFill,
 	{
 		// Failed to lock the vertex buffer.
 		ZAssert( false );
-		return;
+		return false;
 	}
 	// 2d texturing, adjust the vertex positions slightly.
 	float fMinX, fMinY, fMaxX, fMaxY;
@@ -231,4 +232,5 @@ void CVertexGenerator::GenerateFillVerticesD3DColor( const WinRect & rectToFill,
 	{
 		CVBIBManager::Get()->SetVertexStream( &m_sVGState.hPredefinedDynBuffers[ePDBT_UIFillVB] );
 	}
+	return true;
 }

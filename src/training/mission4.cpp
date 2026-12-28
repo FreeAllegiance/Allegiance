@@ -237,9 +237,9 @@ namespace Training
 		// press ENTER again to send it.
         {
             Goal*   pGoal = new Goal (new GetChatCondition (CHAT_EVERYONE));
-            pGoal->AddStartAction (new MessageAction ("Press the ENTER key to begin a chat."));
+            pGoal->AddStartAction (new MessageAction ("Press {chat} to begin a chat."));
             pGoal->AddStartAction (new MessageAction ("Press the TAB key to select 'All'."));
-            pGoal->AddStartAction (new MessageAction ("Press the ENTER key again to send the chat."));
+            pGoal->AddStartAction (new MessageAction ("Press the ENTER key to send the chat."));
             pGoal->AddStartAction (new PlaySoundAction (tm_4_03rSound));
             pGoal->AddConstraintCondition (CreateTooLongCondition (30.0f, tm_4_03rSound));
             pGoalList->AddGoal (pGoal);
@@ -289,7 +289,7 @@ namespace Training
 		// SPACEBAR when you are comfortable with them.
         {
             Goal*   pGoal = CreatePlaySoundGoal (tm_4_06Sound);
-            pGoal->AddStartAction (new MessageAction ("Press the TILDE (~) key to activate the quickcomm menu."));
+            pGoal->AddStartAction (new MessageAction ("Press {quick chat} to activate the quickcomm menu."));
             pGoalList->AddGoal (pGoal);
         }
 
@@ -346,7 +346,7 @@ namespace Training
 		// Press the INSERT key to accept this objective. 
         {
             Goal*   pGoal = new Goal (new GetCommandCondition (trekClient.GetShip (), c_cidGoto));
-            pGoal->AddStartAction (new MessageAction ("Press the INSERT or '[' key to accept the command."));
+            pGoal->AddStartAction (new MessageAction ("Press {accept} to accept the command."));
             pGoal->AddStartAction (new PlaySoundAction (tm_4_08rSound));
             pGoal->AddConstraintCondition (CreateTooLongCondition (30.0f, tm_4_08rSound));
             pGoalList->AddGoal (pGoal);
@@ -447,7 +447,7 @@ namespace Training
         {
             Goal*   pGoal = new Goal (new GetCommandCondition (trekClient.GetShip (), c_cidGoto));
             pGoal->AddStartAction (new SetCommandAction (trekClient.GetShip (), c_cmdQueued, OT_warp, 1030, c_cidGoto));
-            pGoal->AddStartAction (new MessageAction ("Press the INSERT or '[' key to accept the command."));
+            pGoal->AddStartAction (new MessageAction ("Press {accept} to accept the command."));
             pGoal->AddStartAction (new PlaySoundAction (tm_4_15Sound));
             pGoal->AddConstraintCondition (CreateTooLongCondition (30.0f, tm_4_15Sound));
             pGoalList->AddGoal (pGoal);
@@ -719,7 +719,7 @@ namespace Training
 		    // Press the K key now to activate your cloak.
             {
                 Goal*   pGoal = new Goal (new ProxyCondition (pGetKeyCondition));
-                pGoal->AddStartAction (new MessageAction ("Press the G key to activate your cloak."));
+                pGoal->AddStartAction (new MessageAction ("Press {cloak} to activate your cloak."));
                 pGoal->AddStartAction(new SetHUDOverlayAction(CloakTrainingOverlay));
                 pGoal->AddStartAction (new PlaySoundAction (tm_4_26rSound));
                 pGoal->AddConstraintCondition (CreateTooLongCondition (30.0f, tm_4_26rSound));
@@ -797,7 +797,7 @@ namespace Training
             //Goal*                           pGoal = new Goal (new AndCondition (new GetKeyCondition (TK_TargetEnemy), new SoundFinishedCondition (pPlaySoundAction)));
             Goal*                           pGoal = new Goal (new GetKeyCondition (TK_TargetEnemy)); // pkk - Let's start  before sound is finished
             pGoal->AddStartAction (pPlaySoundAction);
-            pGoal->AddStartAction (new MessageAction ("Target an enemy miner with the F key, and destroy it if you can."));
+            pGoal->AddStartAction (new MessageAction ("Target an enemy miner with {enemy}, and destroy it if you can."));
             pGoal->AddConstraintCondition (CreateTooLongCondition (20.0f, tm_4_29Sound));
             pGoalList->AddGoal (pGoal);
         }
@@ -901,7 +901,7 @@ namespace Training
         {
             Goal*               pGoal = new Goal (new GetCommandCondition (trekClient.GetShip (), c_cidGoto));
             pGoal->AddStartAction (new SetCommandAction (trekClient.GetShip (), c_cmdQueued, OT_ship, m_builderID, c_cidGoto));
-            pGoal->AddStartAction (new MessageAction ("Press the INSERT key to accept the command."));
+            pGoal->AddStartAction (new MessageAction ("Press {accept} to accept the command."));
             pGoal->AddStartAction (new PlaySoundAction (tm_4_32Sound));
             pGoal->AddConstraintCondition (CreateTooLongCondition (30.0f, tm_4_08rSound));
             pGoalList->AddGoal (pGoal);
@@ -929,7 +929,7 @@ namespace Training
             pGoal->AddStartAction (new SetCommandAction(m_builderID, c_cmdCurrent, NA, NA, c_cidDoNothing));
             pGoal->AddStartAction (new SetCommandAction(m_builderID, c_cmdAccepted, NA, NA, c_cidDoNothing));
             pGoal->AddStartAction (new SetCommandAction (trekClient.GetShip (), c_cmdQueued, OT_ship, m_enemyScoutID, c_cidAttack));
-            pGoal->AddStartAction (new MessageAction ("Press the INSERT key to accept the command."));
+            pGoal->AddStartAction (new MessageAction ("Press {accept} to accept the command."));
             pGoal->AddStartAction (new PlaySoundAction (tm_4_33Sound));
             pGoal->AddConstraintCondition(CreateTooLongCondition(30.0f, tm_4_33Sound));
             pGoalList->AddGoal (pGoal);
@@ -988,7 +988,7 @@ namespace Training
         {
             Goal*   pGoal = CreatePlaySoundGoal (tm_4_34Sound);
             pGoal->AddStartAction (new SetCommandAction (trekClient.GetShip (), c_cmdQueued, OT_ship, m_builderID, c_cidGoto));
-            pGoal->AddStartAction (new MessageAction ("Press the INSERT key to accept the command."));
+            pGoal->AddStartAction (new MessageAction ("Press {accept} to accept the command."));
             pGoalList->AddGoal (pGoal);
         }
 
@@ -1000,8 +1000,7 @@ namespace Training
             pGoalList->AddGoal(pGoal);
         }
 
-        // (Wait for command acceptance)
-        pGoalList->AddGoal (new Goal (new GetCommandCondition (trekClient.GetShip (), c_cidGoto)));
+        // No wait for the command here: the constructor is gone now, and the command with it. The player would never hear where to land.
 
         // wait a few seconds
         {

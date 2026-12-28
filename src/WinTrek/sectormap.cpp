@@ -1,14 +1,25 @@
 #include "pch.h"
 #include "trekmdl.h"
+#include "teamcolor.h"
 #include "trekctrls.h"
-
-const int   c_iClusterHasNoRipcord = 0;
-const int   c_iClusterHasStationRipcord = 1;
-const int   c_iClusterHasShipRipcord = 2;
+#include "sectormap.h"
+#include "symbolpictures.h"
+#include "drawshape.h"
+#include "teleportpane.h"
+#include <baselook.h>
+#include <mapclick.h>
+#include <sectoricons.h>
+#include <sectorlook.h>
 
 const Color c_rgColorNeutral(0.5f, 0.5f, 0.5f);
 
-static void GetClusterOwners(IclusterIGC*    pcluster, SideID& sideOwner, SideID& sideSecondaryOwner)
+//Xynth #208 The colour a marked sector flashes in on the minimap
+static Color GetHighlightColor(ClusterHighlight ch)
+{
+    return (ch == c_chDanger) ? Color::Red() : Color::Cyan();
+}
+
+void GetClusterOwners(IclusterIGC*    pcluster, SideID& sideOwner, SideID& sideSecondaryOwner)
 {
     assert (c_cSidesMax == 6);
     int nStations[c_cSidesMax] = {0, 0, 0, 0, 0, 0};
@@ -48,7 +59,7 @@ static void GetClusterOwners(IclusterIGC*    pcluster, SideID& sideOwner, SideID
     }
 }
 
-static int GetClusterPopulation(IclusterIGC*   pcluster, IsideIGC*  pside)
+int GetClusterPopulation(IclusterIGC*   pcluster, IsideIGC*  pside)
 {
     int n = 0;
 
@@ -77,65 +88,678 @@ static int GetClusterPopulation(IclusterIGC*   pcluster, IsideIGC*  pside)
     return n;
 }
 
+bool IsClusterKnown(IclusterIGC* pcluster)
+{
+    return pcluster->GetModels()->n() != 0;
+}
+
+bool IsClusterOnMaps(IclusterIGC* pcluster)
+{
+    SectorLookFacts facts;
+    facts.bMatchRunning = trekClient.MyMission() && trekClient.MyMission()->GetStage() == STAGE_STARTED;
+    facts.bOnTeam = trekClient.GetSideID() >= 0;
+    facts.bSectorExists = true;
+    return ShowsSectorOnMaps(GetWindow()->ShowsOtherSectors(), facts, IsClusterKnown(pcluster));
+}
+
+bool HasFoundNothing(IclusterIGC* pcluster)
+{
+    if (!GetWindow()->ShowsOtherSectors())
+        return false; // then only sectors that our team knows are on the maps, and orders work as they always did
+
+    // An order makes a buoy where it goes, also one that was typed, so a buoy doesn't mean that anybody was there
+    for (ModelLinkIGC* plink = pcluster->GetModels()->first(); plink != NULL; plink = plink->next())
+        if (plink->data()->GetObjectType() != OT_buoy)
+            return false;
+    return true;
+}
+
+// The object of a teammate far away still has the hull that we last saw it with. The server tells us the one it has now.
+static IhullTypeIGC* GetHullNow(IshipIGC* pship)
+{
+    if (pship == trekClient.GetShip())
+        return pship->GetBaseHullType();
+    PlayerInfo* ppi = (PlayerInfo*)(pship->GetPrivateData());
+    return ppi ? trekClient.m_pCoreIGC->GetHullType(ppi->LastSeenShipType()) : NULL;
+}
+
+// The sectors with a ship that this one can ripcord to
+static std::vector<IclusterIGC*> GetSectorsWithRipcordShip(IshipIGC* pshipSource)
+{
+    std::vector<IclusterIGC*> clusters;
+    IhullTypeIGC* phtSource = GetHullNow(pshipSource);
+    const HullAbilityBitMask habm = (phtSource && phtSource->HasCapability(c_habmCanLtRipcord))
+        ? (c_habmIsRipcordTarget | c_habmIsLtRipcordTarget)
+        : c_habmIsRipcordTarget;
+
+    IsideIGC* pside = trekClient.GetSide();
+    const bool bAllies = trekClient.MyMission()->GetMissionParams().bAllowAlliedRip;
+    const ShipListIGC* pships = bAllies ? trekClient.m_pCoreIGC->GetShips() : pside->GetShips();
+    for (ShipLinkIGC* psl = pships->first(); psl != NULL; psl = psl->next())
+    {
+        IshipIGC* pship = psl->data();
+        if (pship == pshipSource || (bAllies && !pship->GetSide()->AlliedSides(pside, pship->GetSide())))
+            continue;
+        IclusterIGC* pcluster = trekClient.GetRipcordCluster(pship, habm);
+        if (pcluster)
+            clusters.push_back(pcluster);
+    }
+    return clusters;
+}
+
+bool HasNoWay(IclusterIGC* pcluster, IshipIGC* pship)
+{
+    if (!HasFoundNothing(pcluster))
+        return false;
+
+    // As CshipIGC::bShouldUseRipcord has it. A miner never ripcords to a ship.
+    if (pship->GetPilotType() < c_ptPlayer || pship->GetFlag() != NA)
+        return true;
+    IshipIGC* pshipSource = pship->GetSourceShip();
+    IhullTypeIGC* pht = GetHullNow(pshipSource);
+    if (pht && pht->HasCapability(c_habmNoRipcord))
+        return true;
+    const std::vector<IclusterIGC*> clusters = GetSectorsWithRipcordShip(pshipSource);
+    return std::find(clusters.begin(), clusters.end(), pcluster) == clusters.end();
+}
+
+void TellNoWay(IclusterIGC* pcluster)
+{
+    debugf("Map: no way to %s\n", pcluster->GetName());
+    trekClient.PostText(false, "%s.", GetNoWayText(pcluster->GetName()).c_str());
+    trekClient.PlaySoundEffect(errorSound);
+}
+
+ClusterWarning GetClusterWarning(IclusterIGC* pcluster)
+{
+    return GetClusterWarning(pcluster->GetClusterSite()->GetClusterAssetMask(),
+        trekClient.MyMission()->GetMissionParams().bInvulnerableStations);
+}
+
+bool IsClusterWarningMarked(ClusterWarning cw)
+{
+    return cw >= c_cwCombatInCluster;
+}
+
+WarningMark GetWarningMark(ClusterWarning cw)
+{
+    return cw >= c_cwStationThreatened ? WarningMark::Station
+        : cw >= c_cwCapitalInCluster ? WarningMark::Capital
+        : cw >= c_cwBomberInCluster ? WarningMark::Bomber
+        : cw >= c_cwMinerThreatened ? WarningMark::Miner
+        : cw >= c_cwCombatInCluster ? WarningMark::Combat
+        : WarningMark::None;
+}
+
+std::vector<ClusterAsset> GetClusterAssets(IclusterIGC* pcluster)
+{
+    std::vector<ClusterAsset> assets;
+
+    for (StationLinkIGC*    psl = pcluster->GetStations()->first(); (psl != NULL); psl = psl->next())
+    {
+        IstationIGC*    pstation = psl->data();
+        if (!pstation->GetStationType()->HasCapability(c_sabmPedestal))
+            assets.push_back({ pstation->GetIcon(), pstation->GetName(), pstation->GetSide(), true, NA });
+    }
+
+    SectorID    sid = pcluster->GetObjectID();
+    for (ShipLinkIGC*       psl = trekClient.m_pCoreIGC->GetShips()->first(); (psl != NULL); psl = psl->next())
+    {
+        PlayerInfo* ppi = (PlayerInfo*)(psl->data()->GetPrivateData());
+        if (ppi &&
+            ppi->StatusIsCurrent() &&
+            (ppi->LastSeenState() == c_ssFlying) &&
+            (ppi->LastSeenSector() == sid))
+        {
+            HullID          hid = ppi->LastSeenShipType();
+            IhullTypeIGC*   pht = trekClient.m_pCoreIGC->GetHullType(hid);
+            if (pht)
+                assets.push_back({ pht->GetIcon(), pht->GetName(), psl->data()->GetSide(), false, hid });
+        }
+    }
+
+    return assets;
+}
+
+std::vector<ClusterIcon> GetClusterIcons(IclusterIGC* pcluster, bool bNewRow)
+{
+    std::vector<ClusterIcon> icons;
+    IsideIGC* psideMe = trekClient.GetSide();
+    for (const ClusterAsset& asset : GetClusterAssets(pcluster))
+    {
+        AddMapIcon(icons, (Surface*)asset.picon, asset.pside, GetMapIconOrder(
+            bNewRow, asset.bStation, asset.pside == psideMe, asset.pside->GetObjectID(), c_cSidesMax, asset.sortOrder));
+    }
+    return icons;
+}
+
+std::vector<SpecialAsteroids> GetSpecialAsteroids(IclusterIGC* pcluster)
+{
+    // the highest capabilities first
+    std::map<AsteroidAbilityBitMask, SpecialAsteroids, std::greater<AsteroidAbilityBitMask>> kinds;
+    for (AsteroidLinkIGC* plink = pcluster->GetAsteroids()->first(); plink != NULL; plink = plink->next())
+    {
+        const AsteroidAbilityBitMask aabm = plink->data()->GetCapabilities();
+
+        // if this asteroid has any special capabilities besides being buildable
+        if ((aabm & ~c_aabmBuildable) != 0)
+        {
+            SpecialAsteroids& asteroids = kinds[aabm];
+            ++asteroids.count;
+            asteroids.psurfaceIcon = (Surface*)plink->data()->GetIcon();
+            asteroids.bHelium = (aabm & (c_aabmMineHe3 | c_aabmMineLotsHe3)) != 0;
+        }
+    }
+
+    std::vector<SpecialAsteroids> result;
+    for (const auto& kind : kinds)
+        result.push_back(kind.second);
+    return result;
+}
+
+int GetProbesInCluster(IclusterIGC* pcluster)
+{
+    int probeCount = 0;
+    for (ProbeLinkIGC*  ppl = pcluster->GetProbes()->first(); (ppl != NULL); ppl = ppl->next())
+    {
+        IprobeIGC*  pprobe = ppl->data();
+        if (pprobe->GetSide() == trekClient.GetShip()->GetSide() &&
+            (pprobe->GetProbeType()->GetCapabilities() == 0 || pprobe->GetProbeType()->GetCapabilities() >= c_eabmRescue)) //Imago 8/10
+            probeCount++;
+    }
+    return probeCount;
+}
+
+float GetHeliumInCluster(IclusterIGC* pcluster)
+{
+    float fOre = 0;
+    IsideIGC*   psideMine = trekClient.GetShip()->GetSide();
+    for (AsteroidLinkIGC* asteriodLink = pcluster->GetAsteroids()->first();
+        asteriodLink != NULL; asteriodLink = asteriodLink->next())
+    {
+        AsteroidAbilityBitMask aabm = asteriodLink->data()->GetCapabilities();
+
+        // if we can mine helium at this asteroid
+        if ((aabm & c_aabmMineHe3) != 0)
+        {
+            // count it.
+            //Xynth #100 7/2010
+            //fOre += asteriodLink->data()->GetOre();
+            fOre += asteriodLink->data()->GetOreSeenBySide(psideMine);
+        }
+    }
+
+    return fOre;
+}
+
+bool HasOtherBase(IclusterIGC* pcluster)
+{
+    // a lesson has no server that moves us
+    IstationIGC* pstation = trekClient.m_fm.IsConnected() ? trekClient.GetShip()->GetStation() : NULL;
+    return pstation != NULL && pstation->GetCluster() != pcluster && FindLaunchBase(pcluster) != NULL;
+}
+
+static bool HasBuildableAsteroid(IclusterIGC*           pcluster,
+                                 AsteroidAbilityBitMask aabm1,
+                                 AsteroidAbilityBitMask aabm2)
+{
+    AsteroidAbilityBitMask  aabm = (aabm1 != 0) ? aabm1 : aabm2;
+    if ((aabm & ~c_aabmBuildable) != 0)
+    {
+        aabm &= ~c_aabmBuildable;
+        for (AsteroidLinkIGC*   pal = pcluster->GetAsteroids()->first(); (pal != NULL); pal = pal->next())
+        {
+            if (pal->data()->HasCapability(aabm))
+                return true;
+        }
+    }
+    else if (aabm == c_aabmBuildable)
+    {
+        for (AsteroidLinkIGC*   pal = pcluster->GetAsteroids()->first(); (pal != NULL); pal = pal->next())
+        {
+            if (pal->data()->HasCapability(aabm))
+                return true;
+        }
+    }
+
+    return false;
+}
+
+bool IsClusterPickable(IclusterIGC* pcluster)
+{
+    if ((GetWindow()->GetOverlayFlags() & ofTeleportPane) && !(c_bBaseLooks && trekClient.GetShip()->GetStation()))
+    {
+        return HasOtherBase(pcluster);
+    }
+
+    return HasBuildableAsteroid(pcluster,
+                                GetWindow()->GetCommandAsteroid(),
+                                GetWindow()->GetInvestAsteroid());
+}
+
+// A base or a probe there that we can ripcord to
+static bool HasRipcordStation(IclusterIGC* pcluster, IsideIGC* pside)
+{
+    const bool bAllies = trekClient.MyMission()->GetMissionParams().bAllowAlliedRip;
+    auto fnIsFriendly = [pside, bAllies](IsideIGC* psideOther) {
+        return psideOther == pside || (bAllies && psideOther->AlliedSides(pside, psideOther));
+    };
+
+    for (StationLinkIGC* psl = pcluster->GetStations()->first(); psl != NULL; psl = psl->next())
+    {
+        IstationIGC* pstation = psl->data();
+        if (pstation->GetStationType()->HasCapability(c_sabmRipcord) && fnIsFriendly(pstation->GetSide()))
+            return true;
+    }
+
+    IshipIGC* pshipSource = trekClient.GetShip()->GetSourceShip();
+    const float ripcordSpeed = pshipSource->GetBaseHullType() ? pshipSource->GetHullType()->GetRipcordSpeed() : -1.0f;
+    for (ProbeLinkIGC* ppl = pcluster->GetProbes()->first(); ppl != NULL; ppl = ppl->next())
+    {
+        IprobeIGC* pprobe = ppl->data();
+        if (fnIsFriendly(pprobe->GetSide()) && pprobe->GetCanRipcord(ripcordSpeed))
+            return true;
+    }
+    return false;
+}
+
+RipcordMarks::RipcordMarks() :
+    m_pmodel(trekClient.GetShip()->GetRipcordModel())
+{
+    if (!m_pmodel)
+        return;
+
+    m_clustersWithShip = GetSectorsWithRipcordShip(trekClient.GetShip()->GetSourceShip());
+    m_pclusterGoal = m_pmodel->GetCluster();
+    if ((m_pclusterGoal == NULL) && (m_pmodel->GetObjectType() == OT_ship))
+    {
+        PlayerInfo* ppi = (PlayerInfo*)(((IshipIGC*)m_pmodel)->GetPrivateData());
+        if (ppi->StatusIsCurrent())
+            m_pclusterGoal = trekClient.m_pCoreIGC->GetCluster(ppi->LastSeenSector());
+    }
+}
+
+RipcordMark RipcordMarks::Get(IclusterIGC* pcluster) const
+{
+    if (!m_pmodel)
+        return IsClusterPickable(pcluster) ? RipcordMark::CanShip : RipcordMark::None;
+    if (pcluster == m_pclusterGoal)
+        return m_pmodel->GetObjectType() == OT_ship ? RipcordMark::ToShip : RipcordMark::ToBase;
+    if (HasRipcordStation(pcluster, trekClient.GetSide()))
+        return RipcordMark::CanBase;
+    return std::find(m_clustersWithShip.begin(), m_clustersWithShip.end(), pcluster) != m_clustersWithShip.end()
+        ? RipcordMark::CanShip : RipcordMark::None;
+}
+
+bool HasCommandTarget(IclusterIGC* pCluster, Command cmd)
+{
+    ImodelIGC* ptarget = trekClient.GetShip()->GetCommandTarget(cmd);
+
+    if (ptarget)
+    {
+        if (ptarget->GetCluster() == pCluster)
+            return true;
+        else if (ptarget->GetObjectType() == OT_ship)
+        {
+            IshipIGC*   pship = (IshipIGC*)ptarget;
+            PlayerInfo* ppi = (PlayerInfo*)(pship->GetPrivateData());
+            if (ppi->LastSeenSector() == pCluster->GetObjectID())
+                return true;
+        }
+    }
+
+    return false;
+}
+
+static void AttemptTeleportTo(IclusterIGC* pcluster)
+{
+    // try teleporting to that station
+    IstationIGC* pstation = FindLaunchBase(pcluster);
+
+    if (NULL == trekClient.GetShip()->GetStation())
+    {
+        // race condition?
+    }
+    else if (!trekClient.m_fm.IsConnected())
+    {
+        // nobody would answer, and the player would stay locked down
+        trekClient.PostText(false, "You can't teleport in a lesson.");
+        trekClient.PlaySoundEffect(errorSound);
+    }
+    else if (trekClient.GetShip()->GetStation()->GetCluster() == pcluster)
+    {
+        trekClient.PostText(false, "You are already in this cluster.");
+        trekClient.PlaySoundEffect(errorSound);
+    }
+    else if (pstation == NULL)
+    {
+        trekClient.PostText(false, "You do not have an appropriate station in this cluster.");
+        trekClient.PlaySoundEffect(errorSound);
+    }
+    else if (trekClient.GetShip()->GetParentShip() != NULL)
+    {
+        trekClient.DisembarkAndTeleport(pstation);
+
+        GetWindow()->TurnOffOverlayFlags(ofTeleportPane);
+    }
+    else
+    {
+        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+        BEGIN_PFM_CREATE(trekClient.m_fm, pfmDocked, C, DOCKED)
+        END_PFM_CREATE
+
+        pfmDocked->stationID = pstation->GetObjectID();
+
+        trekClient.StartLockDown(
+            "Teleporting to " + ZString(pstation->GetName()) + "....",
+            BaseClient::lockdownTeleporting);
+
+        GetWindow()->TurnOffOverlayFlags(ofTeleportPane);
+    }
+}
+
+// The sector is the one under the mouse, or null
+FlightMapFacts GetFlightMapFacts(IclusterIGC* pcluster)
+{
+    IshipIGC* pship = trekClient.GetShip();
+    FlightMapFacts facts;
+    facts.bLooks = (GetWindow()->GetViewMode() == TrekWindow::vmCommand || GetWindow()->IsMapInWindow()) && GetWindow()->ShowsOtherSectors();
+    facts.bAwake = pship->GetCluster() || pship->GetStation();
+    facts.bRipcording = pship->fRipcordActive() && !pship->GetAutopilot();
+    facts.bOwnSector = pcluster && pcluster == pship->GetCluster();
+    facts.bNoWay = pcluster && pship->GetCluster() && HasNoWay(pcluster, pship);
+    return facts;
+}
+
+const char* GetClusterCursor(IclusterIGC* pcluster)
+{
+    ConsoleData* pconsole = GetWindow()->GetConsoleImage()->GetConsoleData();
+    if (pconsole->IsComposingCommand() ? pconsole->HasOrderNoWay(pcluster) : HasNoWay(pcluster, trekClient.GetShip()))
+        return AWF_CURSOR_DEFAULT;
+
+    // In F3 in flight a click only looks, so the pointer says nothing about flying there
+    if (GetFlightMapFacts(NULL).bLooks && !trekClient.GetShip()->GetStation() && !pconsole->IsComposingCommand())
+        return AWF_CURSOR_DEFAULT;
+
+    if (trekClient.GetShip()->fRipcordActive()
+            || (GetWindow()->GetOverlayFlags() & ofTeleportPane))
+        return AWF_CURSOR_DEFAULT;
+    else if (pconsole->IsComposingCommand() || trekClient.GetShip()->GetCluster() != NULL)
+        return "goto";
+    else
+        return AWF_CURSOR_DEFAULT;
+}
+
+void MarkCluster(IclusterIGC* pcluster)
+{
+	SideID sidMe = trekClient.GetSideID();
+
+	if (trekClient.GetPlayerInfo()->IsTeamLeader())
+	{  //commanders cycle none -> important -> danger and forward to team
+		ClusterHighlight newHighlight =
+			(ClusterHighlight)((pcluster->GetHighlight(sidMe) + 1) % c_chMax);
+		pcluster->SetHighlight(sidMe, newHighlight);
+
+		trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+		BEGIN_PFM_CREATE(trekClient.m_fm, pfmhighlight, CS, HIGHLIGHT_CLUSTER)
+		END_PFM_CREATE
+		pfmhighlight->clusterID = pcluster->GetObjectID();
+		pfmhighlight->highlight = newHighlight;
+
+	}
+	else
+		pcluster->SetHighlight(sidMe, c_chNone);  //Only let players turn off highlight
+}
+
+// bBaseThere: whether there is a base to move to
+static DockedMapClick GetDockedClick(bool bBaseThere)
+{
+    IshipIGC* pship = trekClient.GetShip();
+    DockedMapFacts facts;
+    facts.bBaseThere = bBaseThere;
+    facts.bConnected = trekClient.m_fm.IsConnected();
+    facts.bAboard = pship->GetParentShip() != NULL;
+    facts.bNoLivesLeft = pship->IsGhost();
+    facts.bPickingRock = GetWindow()->GetInvestAsteroid() || GetWindow()->GetCommandAsteroid();
+    facts.bInCommand = GetWindow()->GetViewMode() == TrekWindow::vmCommand;
+    facts.bLockedDown = trekClient.IsLockedDown();
+    return GetDockedMapClick(facts);
+}
+
+IstationIGC* GetClickedBase(IclusterIGC* pcluster)
+{
+    return !c_bBaseLooks && trekClient.GetShip()->GetStation() && GetDockedClick(HasOtherBase(pcluster)) == DockedMapClick::Move
+        ? FindLaunchBase(pcluster) : NULL;
+}
+
+ZString GetClickProblem(IclusterIGC* pcluster)
+{
+    if (c_bBaseLooks && trekClient.GetShip()->GetStation())
+        return ZString();
+    const bool bWouldMove = (GetWindow()->GetOverlayFlags() & ofTeleportPane) || GetDockedClick(true) != DockedMapClick::Look;
+    return trekClient.GetShip()->GetStation() && bWouldMove ? GetNoLaunchText(pcluster) : ZString();
+}
+
+// The same as with the Teleport list open
+static void MoveToBaseIn(IclusterIGC* pcluster)
+{
+    debugf("Map: a click moves us to our base in %s\n", pcluster->GetName());
+
+    // that list opens over the hangar too. The loadout is about the base we leave
+    if (GetWindow()->GetViewMode() == TrekWindow::vmLoadout)
+        GetWindow()->SetViewMode(TrekWindow::vmHangar);
+    AttemptTeleportTo(pcluster);
+}
+
+// Shows a docked player the sector, behind the live hangar or else in the command view. The problem is why we don't move there, or empty
+static void LookAt(IclusterIGC* pcluster, const ZString& strProblem)
+{
+    if (!strProblem.IsEmpty())
+        trekClient.PostText(false, "%s. This only shows you %s.", (PCC)strProblem, pcluster->GetName());
+    if (GetWindow()->LookFromBase(pcluster))
+        return;
+    trekClient.RequestViewCluster(pcluster);
+    GetWindow()->SetViewMode(TrekWindow::vmCommand);
+}
+
+void ChooseCluster(IclusterIGC* pcluster, bool order)
+{
+    FlightMapFacts facts = GetFlightMapFacts(pcluster);
+    if (order && trekClient.GetShip()->GetCluster())
+        facts.bLooks = false;
+    if (!facts.bAwake)
+        return; // our ship was destroyed, and there is no base to look from yet
+    IstationIGC* pstation = trekClient.GetShip()->GetStation();
+    const BaseMapUse use = GetBaseMapUse(pstation != NULL, trekClient.IsLockedDown(), pstation && pstation->GetCluster() == pcluster);
+    if (use == BaseMapUse::Ignore)
+        return;
+    if (use == BaseMapUse::Home || use == BaseMapUse::Look)
+    {
+        LookAt(pcluster, ZString());
+        return;
+    }
+
+    if (GetFlightMapClick(facts) == FlightMapClick::NoWay)
+    {
+        TellNoWay(pcluster);
+        return;
+    }
+
+    // if we are ripcording, set the target ripcord cluster
+    if (trekClient.GetShip()->fRipcordActive() && !trekClient.GetShip()->GetAutopilot())
+    {
+        trekClient.RequestRipcord(trekClient.GetShip(), pcluster);
+    }
+    // if we are teleporting, try to teleport to a station in
+    // the selected station.
+    else if (GetWindow()->GetOverlayFlags() & ofTeleportPane)
+    {
+        const ZString strProblem = GetClickProblem(pcluster);
+        if (strProblem.IsEmpty())
+            AttemptTeleportTo(pcluster);
+        else
+        {
+            GetWindow()->TurnOffOverlayFlags(ofTeleportPane);
+            LookAt(pcluster, strProblem);
+        }
+    }
+    else
+    {
+        // if we are in a station, move to our base there, or else change the view cluster
+        if (trekClient.GetShip()->GetCluster() == NULL)
+        {
+            ZAssert(trekClient.GetShip()->GetStation() != NULL);
+            const DockedMapClick click = GetDockedClick(HasOtherBase(pcluster));
+            if (click == DockedMapClick::Move)
+            {
+                MoveToBaseIn(pcluster);
+            }
+            else if (click == DockedMapClick::Look)
+            {
+                LookAt(pcluster, GetClickProblem(pcluster));
+            }
+        }
+        else if (GetFlightMapClick(facts) == FlightMapClick::Home)
+        {
+            trekClient.LookAtSector(NULL);
+        }
+        else if (GetFlightMapClick(facts) == FlightMapClick::Look)
+        {
+            // the ship flies on, and whatever flies it goes on doing that
+            debugf("Map: looking at %s\n", pcluster->GetName());
+            trekClient.LookAtSector(pcluster);
+        }
+        else if (pcluster == trekClient.GetShip()->GetCluster())
+        {
+            // do nothing - users find anything else confusing.
+        }
+        else if (true)//!TrekWindow::CommandCamera(GetWindow()->GetCameraMode()))
+        {
+            // give the player a command to goto that sector
+            DataBuoyIGC db;
+
+            db.position = Vector(0, 0, 0);
+            db.clusterID = pcluster->GetObjectID();
+            db.type = c_buoyCluster;
+            db.buoyID = trekClient.m_pCoreIGC->GenerateProvisionalBuoyID();  //The server stamps the real one
+
+            IbuoyIGC*   b = (IbuoyIGC*)(trekClient.m_pCoreIGC->CreateObject(trekClient.m_now, OT_buoy, &db, sizeof(db)));
+            assert (b);
+            b->AddConsumer();
+
+            trekClient.SendChat(trekClient.GetShip(),
+                CHAT_INDIVIDUAL, trekClient.GetShipID(),
+                NA, NULL,
+                c_cidGoto, OT_buoy, b->GetObjectID(), b);
+
+            b->ReleaseConsumer();
+            b->Release();
+        }
+    }
+}
+
+void PickCluster(IclusterIGC* pcluster)
+{
+    TrekWindow* pWindow = GetWindow ();
+    pWindow->GetConsoleImage()->GetConsoleData()->PickCluster(pcluster, 1);
+    pWindow->GetInput ()->SetFocus (false);
+}
+
+// The sector that the older map marks. In F3 in flight it can be another one than our own, or there is none: then our ship was destroyed.
+static IclusterIGC* GetMarkedCluster()
+{
+    if (GetWindow()->IsLooking())
+        return trekClient.GetLookCluster();
+    return !(trekClient.GetShip()->GetCluster() || trekClient.GetShip()->GetStation())
+        ? GetWindow()->GetSceneCluster() : trekClient.GetChatCluster();
+}
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// SectorMapView
+//
+//////////////////////////////////////////////////////////////////////////////
+
+void SectorMapView::Fit(const std::vector<Point>& sectors, float fDesiredAspectRatio, float fMaxStretch)
+{
+    if (sectors.empty())
+        return;
+
+    m_pointClusterMin = m_pointClusterMax = sectors[0];
+    for (const Point& point : sectors)
+    {
+        m_pointClusterMin = Point(std::min(m_pointClusterMin.X(), point.X()), std::min(m_pointClusterMin.Y(), point.Y()));
+        m_pointClusterMax = Point(std::max(m_pointClusterMax.X(), point.X()), std::max(m_pointClusterMax.Y(), point.Y()));
+    }
+
+    const Point pointRange = m_pointClusterMax - m_pointClusterMin;
+    const float c_bfr = 0.1f * std::max(0.0001f, std::max(pointRange.X(), pointRange.Y()));
+    m_pointClusterMin = m_pointClusterMin - Point(c_bfr, c_bfr);
+    m_pointClusterMax = m_pointClusterMax + Point(c_bfr, c_bfr);
+
+    // figure out the minimum and maximum screen coordinates
+    float xMin = m_pointClusterMin.X();
+    float xMax = m_pointClusterMax.X();
+    float yMin = m_pointClusterMin.Y();
+    float yMax = m_pointClusterMax.Y();
+
+    // scale it so that a map with height 2 will fit exactly
+    const float fMapmakerHeight = 2.2f; // 10% fudge factor
+    const float fMaxHeight = fMapmakerHeight;
+    const float fMaxWidth = fMaxHeight * fDesiredAspectRatio;
+
+    // if the map is bigger than we want to display, clip the view to the max size
+    m_bCanDrag = xMax - xMin > fMaxWidth || yMax - yMin > fMaxHeight;
+    if (m_bCanDrag)
+    {
+        xMax = xMin + std::min(xMax - xMin, fMaxWidth);
+        yMax = yMin + std::min(yMax - yMin, fMaxHeight);
+    }
+
+    //Preserve the aspect ratio, except for the stretch
+    const float fAspectRatio = (xMax - xMin) / (yMax - yMin);
+
+    if (fAspectRatio < fDesiredAspectRatio)
+    {
+        // grow the X size to correct the aspect ratio
+        const float fXGrowth = (std::max(1.0f, fDesiredAspectRatio / fAspectRatio / fMaxStretch) - 1) * (xMax - xMin);
+        xMax += fXGrowth / 2;
+        xMin -= fXGrowth / 2;
+    }
+    else if (fAspectRatio > fDesiredAspectRatio)
+    {
+        // grow the Y size to correct the aspect ratio
+        const float fYGrowth = (std::max(1.0f, fAspectRatio / fDesiredAspectRatio / fMaxStretch) - 1) * (yMax - yMin);
+        yMax += fYGrowth / 2;
+        yMin -= fYGrowth / 2;
+    }
+
+    // translate by the current drag offset
+    m_pointMin = Point(xMin, yMin) + m_pointDrag;
+    m_pointMax = Point(xMax, yMax) + m_pointDrag;
+}
+
+Point SectorMapView::GetFraction(const Point& point) const
+{
+    const Point pointSize = GetSize();
+    return Point((point.X() - m_pointMin.X()) / pointSize.X(), (point.Y() - m_pointMin.Y()) / pointSize.Y());
+}
+
+void SectorMapView::Drag(const Point& pointDelta)
+{
+    // make sure we don't drag the map off of the screen
+    const Point pointHidden = m_pointClusterMax - m_pointClusterMin - GetSize();
+    m_pointDrag = Point(
+        std::max(std::min(pointHidden.X(), m_pointDrag.X() + pointDelta.X()), 0.0f),
+        std::max(std::min(pointHidden.Y(), m_pointDrag.Y() + pointDelta.Y()), 0.0f)
+    );
+}
+
 //////////////////////////////////////////////////////////////////////////////
 //
 // SectorInfoPane
 //
 //////////////////////////////////////////////////////////////////////////////
-struct  StoredIcon
-{
-    Surface*    psurfaceIcon;
-    IsideIGC*   pside;
-    int         count;
-    int         sortOrder;
-
-
-    StoredIcon(void)
-    :
-        count(1)
-    {
-    }
-};
-
-typedef Slist_utl<StoredIcon>   IconList;
-typedef Slink_utl<StoredIcon>   IconLink;
-
-static void AddIcon(IObject*    psurfaceIcon,
-                    IsideIGC*   pside,
-                    int         sortOrder,
-                    int         sideID,
-                    IconList*   picons)
-{
-    for (IconLink*  pil = picons->first(); (pil != NULL); pil = pil->next())
-    {
-        if ((pil->data().psurfaceIcon == (Surface*)psurfaceIcon) &&
-            (pil->data().pside == pside))  //ALLYTD? VISIBILITY change this if we want allied assets shown in the sector info pane
-        {
-            pil->data().count++;
-            return;
-        }
-    }
-
-    IconLink*   p = new IconLink;
-    p->data().psurfaceIcon = (Surface*)psurfaceIcon;
-    p->data().pside = pside;
-
-    //Hash in the side ID
-    p->data().sortOrder = sortOrder += ((int)sideID) * 0x10000;
-    {
-        //Walk the list till we find the proper spot
-        for (IconLink*  pil = picons->first(); (pil != NULL); pil = pil->next())
-        {
-            if (sortOrder < pil->data().sortOrder)
-            {
-                pil->txen(p);
-                return;
-            }
-        }
-    }
-    picons->last(p);
-}
-
 class SectorInfoPane : public Image
 {
 private:
@@ -253,7 +877,7 @@ public:
 
                 if (ptNext.X() < GetButtonOffset().X())
                 {
-                    pcontext->DrawImage3D(psurfaceIcon, pstation->GetSide()->GetColor(), false, ptNext);
+                    pcontext->DrawImage3D(psurfaceIcon, GetTeamColor(pstation->GetSide()), false, ptNext);
                     ptNext += Point(psurfaceIcon->GetSize().X(), 0);
                 }
             }
@@ -282,60 +906,23 @@ public:
     {
         Point ptNext = ptAsteroids;
 
-        // Count the asteroids
-
-        TMap<AsteroidAbilityBitMask, int> mapSpecialAsteroids;
-        TMap<AsteroidAbilityBitMask, Surface*> mapSpecialAsteroidIcons;
-
-        for (AsteroidLinkIGC* asteroidLink = pcluster->GetAsteroids()->first();
-            asteroidLink != NULL; asteroidLink = asteroidLink->next())
+        for (const SpecialAsteroids& asteroids : GetSpecialAsteroids(pcluster))
         {
-            AsteroidAbilityBitMask aabm = asteroidLink->data()->GetCapabilities();
-
-            // if this asteroid has any special capabilities besides being buildable
-            if ((aabm & ~c_aabmBuildable) != 0)
-            {
-                // let it stand up and be counted.
-
-                int nCount = 0;
-
-                mapSpecialAsteroids.Find(aabm, nCount);
-                mapSpecialAsteroids.Set(aabm, nCount+1);
-                mapSpecialAsteroidIcons.Set(aabm, (Surface*)asteroidLink->data()->GetIcon());
-            }
-        }
-
-        // draw the asteroids
-
-        TMap<AsteroidAbilityBitMask, int>::Iterator iterCount(mapSpecialAsteroids);
-        TMap<AsteroidAbilityBitMask, Surface*>::Iterator iterIcon(mapSpecialAsteroidIcons);
-
-        while (!iterCount.End())
-        {
-            pcontext->DrawImage3D(iterIcon.Value(), Color::White(), false, ptNext);
+            pcontext->DrawImage3D(asteroids.psurfaceIcon, Color::White(), false, ptNext);
             pcontext->DrawString(
                 pfont,
                 Color::White(),
-                ptNext + Point(iterIcon.Value()->GetSize().X() + 4, 0),
-                ZString(iterCount.Value())
+                ptNext + Point(asteroids.psurfaceIcon->GetSize().X() + 4, 0),
+                ZString(asteroids.count)
             );
 
-            ptNext = ptNext - Point(0, iterIcon.Value()->GetSize().Y());
-            iterCount.Next();
-            iterIcon.Next();
+            ptNext = ptNext - Point(0, asteroids.psurfaceIcon->GetSize().Y());
         }
 
 		//Xynth #129 7/2010 Number of probes in sector
-		int probeCount = 0;
-		for (ProbeLinkIGC*  ppl = pcluster->GetProbes()->first(); (ppl != NULL); ppl = ppl->next())
-        {
-            IprobeIGC*  pprobe = ppl->data();
-            if (pprobe->GetSide() == trekClient.GetShip()->GetSide() &&
-				(pprobe->GetProbeType()->GetCapabilities() == 0 || pprobe->GetProbeType()->GetCapabilities() >= c_eabmRescue)) //Imago 8/10
-				probeCount++;
-		}
+		int probeCount = GetProbesInCluster(pcluster);
 		//Imago 8/10
-		pcontext->DrawImage3D(m_pprobeIcon, trekClient.GetSide()->GetColor(), false, ptNext);
+		pcontext->DrawImage3D(m_pprobeIcon, GetTeamColor(trekClient.GetSide()), false, ptNext);
 		pcontext->DrawString(
                 pfont,
                 Color::White(),
@@ -346,28 +933,6 @@ public:
 
     }
 
-
-    float GetHeliumInCluster(IclusterIGC* pcluster)
-    {
-        float fOre = 0;
-		IsideIGC*   psideMine = trekClient.GetShip()->GetSide();
-        for (AsteroidLinkIGC* asteriodLink = pcluster->GetAsteroids()->first();
-            asteriodLink != NULL; asteriodLink = asteriodLink->next())
-        {
-            AsteroidAbilityBitMask aabm = asteriodLink->data()->GetCapabilities();
-
-            // if we can mine helium at this asteroid
-            if ((aabm & c_aabmMineHe3) != 0)
-            {
-                // count it.
-                //Xynth #100 7/2010
-				//fOre += asteriodLink->data()->GetOre();
-				fOre += asteriodLink->data()->GetOreSeenBySide(psideMine);
-            }
-        }
-
-        return fOre;
-    }
 
 	//Xynth #104 7/2010  Returns true if at least one He3 is eyed
 	bool HeliumAsteroidVisibileInCluster(IclusterIGC* pcluster)
@@ -423,65 +988,33 @@ public:
 
             // draw station icons c_cSidesMax
             {
-                IconList    icons;
-                IsideIGC*   psideMe = trekClient.GetSide();
+                Point ptNext = ptStations;
+
+                for (const ClusterIcon& icon : GetClusterIcons(m_pClusterSel, false)) //ALLYTD? VISIBILITY
                 {
-                    for (StationLinkIGC*    psl = m_pClusterSel->GetStations()->first(); (psl != NULL); psl = psl->next())
+                    if (ptNext.X() < GetButtonOffset().X())
                     {
-                        if (!psl->data()->GetStationType()->HasCapability(c_sabmPedestal))
+                        // The old drawings with sharp edges, in the size of the old picture
+                        const RadarSymbolInfo mark = GetFleetSymbolFor(icon.picture);
+                        if (mark.symbol != RadarSymbol::None)
                         {
-                            IsideIGC*   pside = psl->data()->GetSide();
-                            AddIcon(psl->data()->GetIcon(), pside, NA,
-                                    (pside == psideMe) ? (c_cSidesMax * 2) : (c_cSidesMax + pside->GetObjectID()), &icons);  //ALLYTD? VISIBILITY Y change this if we want allied assets shown in the sector info pane
+                            const float width = float(icon.picture->GetSize().X()), height = float(icon.picture->GetSize().Y());
+                            DrawShape(pcontext, RadarSymbolShape::Make(mark, std::fmin(width, height), MakeShapeColor(GetTeamColor(icon.side)),
+                                ShapeColor{ 0.0f, 0.0f, 0.0f, 0.6f }), ptNext + Point(width / 2, height / 2));
                         }
-                    }
-                }
-                {
-                    SectorID    sid = m_pClusterSel->GetObjectID();
-                    for (ShipLinkIGC*       psl = trekClient.m_pCoreIGC->GetShips()->first(); (psl != NULL); psl = psl->next())
-                    {
-                        PlayerInfo* ppi = (PlayerInfo*)(psl->data()->GetPrivateData());
-                        if (ppi &&
-                            ppi->StatusIsCurrent() &&
-                            (ppi->LastSeenState() == c_ssFlying) &&
-                            (ppi->LastSeenSector() == sid))
+                        else
+                            pcontext->DrawImage3D(icon.picture, GetTeamColor(icon.side), false, ptNext);
+                        ptNext += Point(icon.picture->GetSize().X(), 0);
+
+                        if (icon.count > 1)
                         {
-                            HullID          hid = ppi->LastSeenShipType();
-                            IhullTypeIGC*   pht = trekClient.m_pCoreIGC->GetHullType(hid);
-                            if (pht)
-                            {
-                                IsideIGC*   pside = psl->data()->GetSide();
-
-                                AddIcon(pht->GetIcon(), pside, hid,
-                                    (pside == psideMe) ? c_cSidesMax : pside->GetObjectID(), &icons); //ALLYTD? VISIBLITY
-                            }
-                        }
-                    }
-                }
-
-                {
-                    Point ptNext = ptStations;
-
-                    for (IconLink*  pil = icons.first(); (pil != NULL); pil = pil->next())
-                    {
-                        if (ptNext.X() < GetButtonOffset().X())
-                        {
-                            const Color&  color = pil->data().pside->GetColor();
-                            pcontext->DrawImage3D(pil->data().psurfaceIcon,
-                                                  color,
-                                                  false, ptNext);
-                            ptNext += Point(pil->data().psurfaceIcon->GetSize().X(), 0);
-
-                            if (pil->data().count > 1)
-                            {
-                                TRef<IEngineFont> pfont = TrekResources::SmallFont();
-                                ZString strCount = pil->data().count;
-                                WinPoint pt = pfont->GetTextExtent(strCount);
-                                pcontext->DrawString(pfont, Color::White(),
-                                    ptNext + Point(0, (pil->data().psurfaceIcon->GetSize().Y() - pt.Y())/2),
-                                    strCount);
-                                ptNext += Point(pt.X() + 2, 0);
-                            }
+                            TRef<IEngineFont> pfont = TrekResources::SmallFont();
+                            ZString strCount = icon.count;
+                            WinPoint pt = pfont->GetTextExtent(strCount);
+                            pcontext->DrawString(pfont, Color::White(),
+                                ptNext + Point(0, (icon.picture->GetSize().Y() - pt.Y())/2),
+                                strCount);
+                            ptNext += Point(pt.X() + 2, 0);
                         }
                     }
                 }
@@ -519,9 +1052,7 @@ public:
                 assert(m_pClusterMouseOver == m_pClusterSel);
 
                 // draw the cluster warning
-                AssetMask am = m_pClusterMouseOver->GetClusterSite()->GetClusterAssetMask();
-                ClusterWarning cw = GetClusterWarning(am,
-                    trekClient.MyMission()->GetMissionParams().bInvulnerableStations);
+                ClusterWarning cw = GetClusterWarning(m_pClusterMouseOver);
 
                 if (cw > c_cwNoThreat)
                 {
@@ -574,27 +1105,17 @@ private:
     TRef<IclusterIGC>       m_pClusterSel;
     TRef<IEventSink>        m_peventSinkTimer;
     TRef<SectorInfoPane>    m_pSectorInfoPane;
-    float                   m_xMin;
-    float                   m_xMax;
-    float                   m_yMin;
-    float                   m_yMax;
-
-    float                   m_xClusterMin;
-    float                   m_xClusterMax;
-    float                   m_yClusterMin;
-    float                   m_yClusterMax;
+    SectorMapView           m_view;
 
     bool                    m_bVisible;
     int                     m_nMaskModeActive;
-    float                   m_xDrag;
-    float                   m_yDrag;
     bool                    m_bDragging;
     bool                    m_bHovering;
-    bool                    m_bCanDrag;
     Point                   m_pointLastDrag;
     WinRect                 m_rectMap;
 
     bool                    m_bFlashFrame;
+    ReadyShapes             m_marks;
 
 public:
 
@@ -605,11 +1126,8 @@ public:
         m_nMaskModeActive(nMaskModeActive),
         m_pSectorInfoPane(pSectorInfoPane),
         m_bVisible(false),
-        m_xDrag(0),
-        m_yDrag(0),
         m_bDragging(false),
         m_bHovering(false),
-        m_bCanDrag(false),
         m_bFlashFrame(true)
     {
         pvalueMode->Update();
@@ -712,7 +1230,7 @@ public:
             {
                 GetWindow()->GetTimer()->AddSink(m_peventSinkTimer, 0.2f);
 
-                SelectCluster(trekClient.GetChatCluster());
+                SelectCluster(GetMarkedCluster());
                 m_pSectorInfoPane->SelectMouseOverCluster(NULL);
             }
             else
@@ -742,198 +1260,15 @@ public:
 
     void CalculateScreenMinAndMax()
     {
-        // map the sector data
-        bool    bFirstCluster = true;
+        std::vector<Point> sectors;
         const ClusterListIGC* clusters = trekClient.m_pCoreIGC->GetClusters();
         for (ClusterLinkIGC* cLink = clusters->first(); cLink != NULL; cLink = cLink->next())
         {
-            IclusterIGC* pCluster = cLink->data();
-            if (pCluster->GetModels()->n() != 0)
-            {
-                float   x = pCluster->GetScreenX();
-                float   y = pCluster->GetScreenY();
-                if (bFirstCluster)
-                {
-                    bFirstCluster = false;
-
-                    m_xClusterMin = m_xClusterMax = x;
-                    m_yClusterMin = m_yClusterMax = y;
-                }
-                else
-                {
-                    if (x < m_xClusterMin)
-                        m_xClusterMin = x;
-                    else if (x > m_xClusterMax)
-                        m_xClusterMax = x;
-
-                    if (y < m_yClusterMin)
-                        m_yClusterMin = y;
-                    else if (y > m_yClusterMax)
-                        m_yClusterMax = y;
-                }
-            }
+            if (IsClusterKnown(cLink->data()))
+                sectors.push_back(Point(cLink->data()->GetScreenX(), cLink->data()->GetScreenY()));
         }
 
-        const   float   c_bfr = 0.1f *
-            std::max(0.0001f, std::max(m_xClusterMax - m_xClusterMin,
-                m_yClusterMax - m_yClusterMin));
-        m_xClusterMin -= c_bfr;
-        m_xClusterMax += c_bfr;
-        m_yClusterMin -= c_bfr;
-        m_yClusterMax += c_bfr;
-
-        // figure out the minimum and maximum screen coordinates
-        m_xMin = m_xClusterMin;
-        m_xMax = m_xClusterMax;
-        m_yMin = m_yClusterMin;
-        m_yMax = m_yClusterMax;
-
-        float fDesiredAspectRatio = float(m_rectMap.XSize() - 2*c_nXBorder)/(m_rectMap.YSize() - 2*c_nYBorder);
-
-        // scale it so that a map with height 2 will fit exactly
-        const float fMapmakerHeight = 2.2f; // 10% fudge factor
-        const float fMaxHeight = fMapmakerHeight;
-        const float fMaxWidth = fMaxHeight * fDesiredAspectRatio;
-
-        // if the map is bigger than we want to display, clip the view to the max size
-        if (m_xMax - m_xMin > fMaxWidth || m_yMax - m_yMin > fMaxHeight)
-        {
-            m_bCanDrag = true;
-            m_xMax = m_xMin + std::min(m_xMax - m_xMin, fMaxWidth);
-            m_yMax = m_yMin + std::min(m_yMax - m_yMin, fMaxHeight);
-        }
-        else
-        {
-            m_bCanDrag = false;
-        }
-
-        //Preserve the aspect ratio
-        float fAspectRatio = (m_xMax - m_xMin) / (m_yMax - m_yMin);
-
-        if (fAspectRatio < fDesiredAspectRatio)
-        {
-            // grow the X size to correct the aspect ratio
-            float fXGrowth = (fDesiredAspectRatio / fAspectRatio - 1) * (m_xMax - m_xMin);
-            m_xMax += fXGrowth / 2;
-            m_xMin -= fXGrowth / 2;
-        }
-        else if (fAspectRatio > fDesiredAspectRatio)
-        {
-            // grow the Y size to correct the aspect ratio
-            float fYGrowth = (fAspectRatio / fDesiredAspectRatio - 1) * (m_yMax - m_yMin);
-            m_yMax += fYGrowth / 2;
-            m_yMin -= fYGrowth / 2;
-        }
-
-        // translate by the current drag offset
-        m_xMin += m_xDrag;
-        m_xMax += m_xDrag;
-        m_yMin += m_yDrag;
-        m_yMax += m_yDrag;
-    }
-
-    int ClusterHasFriendlyRipcord(IclusterIGC* pcluster, IsideIGC* pside, const ClusterListIGC&    clustersRipcord)
-    {
-        const StationListIGC* stationList = pcluster->GetStations();
-
-        for (StationLinkIGC* stationLink = stationList->first();
-            stationLink; stationLink=stationLink->next())
-        {
-            IstationIGC* pstation = stationLink->data();
-
-            if (pstation->GetStationType()->HasCapability(c_sabmRipcord) &&
-                ( (pstation->GetSide() == pside) ||
-					(pstation->GetSide()->AlliedSides(pside,pstation->GetSide()) && trekClient.MyMission()->GetMissionParams().bAllowAlliedRip) ) ) //ALLY allow rip to allies 7/7/09 imago
-
-            {
-                return c_iClusterHasStationRipcord;
-            }
-        }
-
-        float   ripcordSpeed;
-        {
-            IshipIGC*   pss = trekClient.GetShip()->GetSourceShip();
-            if (pss->GetBaseHullType())
-                ripcordSpeed = pss->GetHullType()->GetRipcordSpeed();
-            else
-                ripcordSpeed = -1.0f;
-        }
-        for (ProbeLinkIGC*  ppl = pcluster->GetProbes()->first(); (ppl != NULL); ppl = ppl->next())
-        {
-            IprobeIGC*  pprobe = ppl->data();
-            if ( ( (pprobe->GetSide() == pside) || (pprobe->GetSide()->AlliedSides(pside,pprobe->GetSide()) && trekClient.MyMission()->GetMissionParams().bAllowAlliedRip) ) &&
-				pprobe->GetCanRipcord(ripcordSpeed)) //ALLY allow rip to ally TP via. sector map imago 7/9/09
-                return c_iClusterHasStationRipcord;
-        }
-
-        return clustersRipcord.find(pcluster) != NULL ? c_iClusterHasShipRipcord : c_iClusterHasNoRipcord;
-    }
-
-    IstationIGC* FindFriendlyStation(IclusterIGC* pcluster, IsideIGC* pside)
-    {
-        const StationListIGC* stationList = pcluster->GetStations();
-
-        for (StationLinkIGC* stationLink = stationList->first();
-            stationLink; stationLink=stationLink->next())
-        {
-            IstationIGC* pstation = stationLink->data();
-
-            if (pstation->GetStationType()->HasCapability(c_sabmRestart) &&
-                (pstation->GetSide() == pside)) //|| (pstation->GetSide()->AlliedSides(pside,pstation->GetSide()) && trekClient.MyMission()->GetMissionParams().bAllowAlliedRip)) ) //ALLY rip 7/9/09 imago
-            {
-                return pstation;
-            }
-
-
-        }
-
-        return NULL;
-    }
-
-    bool    HasBuildableAsteroid(IclusterIGC*           pcluster,
-                                 AsteroidAbilityBitMask aabm1,
-                                 AsteroidAbilityBitMask aabm2)
-    {
-        AsteroidAbilityBitMask  aabm = (aabm1 != 0) ? aabm1 : aabm2;
-        if ((aabm & ~c_aabmBuildable) != 0)
-        {
-            aabm &= ~c_aabmBuildable;
-            for (AsteroidLinkIGC*   pal = pcluster->GetAsteroids()->first(); (pal != NULL); pal = pal->next())
-            {
-                if (pal->data()->HasCapability(aabm))
-                    return true;
-            }
-        }
-        else if (aabm == c_aabmBuildable)
-        {
-            for (AsteroidLinkIGC*   pal = pcluster->GetAsteroids()->first(); (pal != NULL); pal = pal->next())
-            {
-                if (pal->data()->HasCapability(aabm))
-                    return true;
-            }
-        }
-
-        return false;
-    }
-
-    bool HasCommandTarget(IclusterIGC* pCluster, Command cmd)
-    {
-        ImodelIGC* ptarget = trekClient.GetShip()->GetCommandTarget(cmd);
-
-        if (ptarget)
-        {
-            if (ptarget->GetCluster() == pCluster)
-                return true;
-            else if (ptarget->GetObjectType() == OT_ship)
-            {
-                IshipIGC*   pship = (IshipIGC*)ptarget;
-                PlayerInfo* ppi = (PlayerInfo*)(pship->GetPrivateData());
-                if (ppi->LastSeenSector() == pCluster->GetObjectID())
-                    return true;
-            }
-        }
-
-        return false;
+        m_view.Fit(sectors, float(m_rectMap.XSize() - 2*c_nXBorder)/(m_rectMap.YSize() - 2*c_nYBorder));
     }
 
     void Render(Context* pcontext)
@@ -984,65 +1319,55 @@ public:
             }
         }
 
-        ImodelIGC*      pmodelRipcord = trekClient.GetShip()->GetRipcordModel();
-        IclusterIGC*    pclusterRipcord;
-        IsideIGC*       pside = trekClient.GetSide();
-        ClusterListIGC  clustersRipcord;
-
-        if (pmodelRipcord)
-        {
-            {
-                IshipIGC*       pshipSource = trekClient.GetShip()->GetSourceShip();
-                IhullTypeIGC*   phtSource = pshipSource->GetBaseHullType();
-                HullAbilityBitMask  habm = (phtSource && phtSource->HasCapability(c_habmCanLtRipcord))
-                                           ? (c_habmIsRipcordTarget | c_habmIsLtRipcordTarget)
-                                           : c_habmIsRipcordTarget;
-				if (trekClient.MyMission()->GetMissionParams().bAllowAlliedRip) {
-	                for (ShipLinkIGC*   psl = trekClient.m_pCoreIGC->GetShips()->first(); (psl != NULL); psl = psl->next())  //ALLY RIPCORD 7/10/09
-					{
-	                    IshipIGC*   pship = psl->data();
-	                    if (pship != pshipSource && pship->GetSide()->AlliedSides(pside,pship->GetSide()))
-	                    {
-	                        IclusterIGC*    pc = trekClient.GetRipcordCluster(pship, habm);
-	                        if (pc)
-	                            clustersRipcord.last(pc);
-	                    }
-	                }
-				} else {
-	                for (ShipLinkIGC*   psl = pside->GetShips()->first(); (psl != NULL); psl = psl->next())  //not ally ripcord
-					{
-	                    IshipIGC*   pship = psl->data();
-	                    if (pship != pshipSource)
-	                    {
-	                        IclusterIGC*    pc = trekClient.GetRipcordCluster(pship, habm);
-	                        if (pc)
-	                            clustersRipcord.last(pc);
-	                    }
-	                }
-				}
-            }
-
-            pclusterRipcord = pmodelRipcord->GetCluster();
-            if ((pclusterRipcord == NULL) && (pmodelRipcord->GetObjectType() == OT_ship))
-            {
-                PlayerInfo* ppi = (PlayerInfo*)(((IshipIGC*)pmodelRipcord)->GetPrivateData());
-                if (ppi->StatusIsCurrent())
-                    pclusterRipcord = trekClient.m_pCoreIGC->GetCluster(ppi->LastSeenSector());
-            }
-        }
+        const RipcordMarks marksRipcord;
 
         // draw the data for each sector
         const ClusterListIGC* clusters = trekClient.m_pCoreIGC->GetClusters();
         for (ClusterLinkIGC* cLink = clusters->first(); cLink != NULL; cLink = cLink->next())
         {
             IclusterIGC* pCluster = cLink->data();
-            if (pCluster->GetModels()->n() != 0)
+            if (IsClusterKnown(pCluster))
             {
                 Point    xy = Point::Cast(GetClusterPoint(pCluster));
 
-                // draw the sector outline Xynth #208 Draw in flashing Cyan if highlighted
-				if (pCluster->GetHighlight() && !m_bFlashFrame)
-					pcontext->DrawImage3D(m_pimageSectorEmpty->GetSurface(), Color::Cyan(), true, xy);
+                // Draw the sector outline. A marked sector flashes instead: cyan if it is
+                // marked important, red if it is marked dangerous.
+				ClusterHighlight highlight = pCluster->GetHighlight(trekClient.GetSideID());
+
+				if (c_bSharpSectorIcons) {
+					const auto paint = [&](int id, const Color& color) {
+						if (id)
+							DrawShape(pcontext, m_marks.Get({ (float)id, color.R(), color.G(), color.B(), color.A() },
+								[&]() { return GetSectorShape(id, 1.0f, MakeShapeColor(color)); }), xy);
+					};
+					const bool lit = highlight != c_chNone && !m_bFlashFrame;
+					const Color white = Color::White();
+					paint(1, lit ? GetHighlightColor(highlight) : white);
+					paint(GetSectorWarningId(int(GetWarningMark(GetClusterWarning(pCluster))), m_bFlashFrame), white);
+					if (GetMarkedCluster() == pCluster)
+						paint(GetWindow()->IsLooking() ? 3 : 2, white);
+					else if (GetWindow()->IsLooking() && trekClient.GetShip()->GetCluster() == pCluster)
+						paint(2, white);
+					else if (m_pClusterSel == pCluster)
+						paint(3, white);
+					if (HasCommandTarget(pCluster, c_cmdAccepted))
+						paint(4, white);
+					else if (HasCommandTarget(pCluster, c_cmdQueued))
+						paint(5, white);
+					paint(GetSectorRipId(int(marksRipcord.Get(pCluster)), m_bFlashFrame), white);
+					SideID first, second;
+					GetClusterOwners(pCluster, first, second);
+					if (first != NA)
+						paint(15, GetTeamColor(trekClient.GetCore()->GetSide(first)));
+					if (second != NA)
+						paint(16, GetTeamColor(trekClient.GetCore()->GetSide(second)));
+					if (HasQuestionMark(pCluster))
+						paint(17, white);
+					if (lit)
+						paint(16, GetHighlightColor(highlight));
+				} else {
+				if ((highlight != c_chNone) && !m_bFlashFrame)
+					pcontext->DrawImage3D(m_pimageSectorEmpty->GetSurface(), GetHighlightColor(highlight), true, xy);
 				else
 					pcontext->DrawImage3D(m_pimageSectorEmpty->GetSurface(), Color::White(), true, xy);
 
@@ -1052,35 +1377,20 @@ public:
                 GetClusterOwners(pCluster, sideOwner, sideSecondaryOwner);
 
                 // draw the conflict state
-                AssetMask am = pCluster->GetClusterSite()->GetClusterAssetMask();
-                ClusterWarning warn = GetClusterWarning(am,
-                    trekClient.MyMission()->GetMissionParams().bInvulnerableStations);
+                ClusterWarning warn = GetClusterWarning(pCluster);
 
-                if (warn >= c_cwStationThreatened)
+                Image* pimageWarning = NULL;
+                switch (GetWarningMark(warn))
                 {
-                    if (m_bFlashFrame)
-                        pcontext->DrawImage3D(m_pimageSectorWarning->GetSurface(), Color::White(), true, xy);
+                case WarningMark::Station:  pimageWarning = m_pimageSectorWarning; break;
+                case WarningMark::Capital:  pimageWarning = m_pimageCapitalWarning; break;
+                case WarningMark::Bomber:   pimageWarning = m_pimageBomberWarning; break;
+                case WarningMark::Miner:    pimageWarning = m_pimageSectorMiner; break;
+                case WarningMark::Combat:   pimageWarning = m_pimageSectorCombat; break;
+                default:                    break;
                 }
-                else if (warn >= c_cwCapitalInCluster)
-                {
-                    if (m_bFlashFrame)
-                        pcontext->DrawImage3D(m_pimageCapitalWarning->GetSurface(), Color::White(), true, xy);
-                }
-                else if (warn >= c_cwBomberInCluster)
-                {
-                    if (m_bFlashFrame)
-                        pcontext->DrawImage3D(m_pimageBomberWarning->GetSurface(), Color::White(), true, xy);
-                }
-                else if (warn >= c_cwMinerThreatened)
-                {
-                    if (m_bFlashFrame)
-                        pcontext->DrawImage3D(m_pimageSectorMiner->GetSurface(), Color::White(), true, xy);
-                }
-                else if (warn >= c_cwCombatInCluster)
-                {
-                    if (m_bFlashFrame)
-                        pcontext->DrawImage3D(m_pimageSectorCombat->GetSurface(), Color::White(), true, xy);
-                }
+                if (pimageWarning && m_bFlashFrame)
+                    pcontext->DrawImage3D(pimageWarning->GetSurface(), Color::White(), true, xy);
                 /*
                 else if (warn >= c_cwEnemyMinerInCluster)
                 {
@@ -1093,8 +1403,10 @@ public:
                 */
 
                 // highlight it if it is ours
-                if (trekClient.GetChatCluster() == pCluster)
+                if (GetMarkedCluster() == pCluster)
                     pcontext->DrawImage3D(m_pimageSectorHighlight->GetSurface(), Color::White(), true, xy);
+                else if (GetWindow()->IsLooking() && trekClient.GetShip()->GetCluster() == pCluster)
+                    pcontext->DrawImage3D(m_pimageSectorHighlight->GetSurface(), Color(0.0f, 0.7f, 0.7f), true, xy); // our ship is there
                 else if (m_pClusterSel == pCluster)
                     pcontext->DrawImage3D(m_pimageSectorSel->GetSurface(), Color::White(), true, xy);
 
@@ -1107,73 +1419,24 @@ public:
                 else if (bHasQueuedCommand)
                     pcontext->DrawImage3D(m_pimageSectorQueued->GetSurface(), Color::White(), true, xy);
 
-                // overlay the ripcord info if we are ripcording
-                if (pmodelRipcord)
+                // overlay the ripcord info if we are ripcording. The goal flashes
+                Image* pimageRipcord = NULL;
+                switch (marksRipcord.Get(pCluster))
                 {
-                    if (pmodelRipcord->GetObjectType() == OT_ship)
-                    {
-                        if (pCluster == pclusterRipcord)
-                        {
-                            if (m_bFlashFrame)
-                                pcontext->DrawImage3D(m_pimageSectorPickTarget->GetSurface(), Color::White(), true, xy);
-                            else
-                                pcontext->DrawImage3D(m_pimageSectorPickable->GetSurface(), Color::White(), true, xy);
-                        }
-                        else
-                        {
-                            int cfr = ClusterHasFriendlyRipcord(pCluster, pside, clustersRipcord);
-                            if (cfr != c_iClusterHasNoRipcord)
-                            {
-                                pcontext->DrawImage3D(cfr == c_iClusterHasStationRipcord
-                                                      ? m_pimageSectorPickableStation->GetSurface()
-                                                      : m_pimageSectorPickable->GetSurface(),
-                                                      Color::White(), true, xy);
-                            }
-                        }
-                    }
-                    else
-                    {
-                        if (pCluster == pclusterRipcord)
-                        {
-                            if (m_bFlashFrame)
-                                pcontext->DrawImage3D(m_pimageSectorPickStationTarget->GetSurface(), Color::White(), true, xy);
-                            else
-                                pcontext->DrawImage3D(m_pimageSectorPickableStation->GetSurface(), Color::White(), true, xy);
-                        }
-                        else
-                        {
-                            int cfr = ClusterHasFriendlyRipcord(pCluster, pside, clustersRipcord);
-                            if (cfr != c_iClusterHasNoRipcord)
-                            {
-                                pcontext->DrawImage3D(cfr == c_iClusterHasStationRipcord
-                                                      ? m_pimageSectorPickableStation->GetSurface()
-                                                      : m_pimageSectorPickable->GetSurface(),
-                                                      Color::White(), true, xy);
-                            }
-                        }
-                    }
+                case RipcordMark::ToShip:   pimageRipcord = m_bFlashFrame ? m_pimageSectorPickTarget : m_pimageSectorPickable; break;
+                case RipcordMark::ToBase:   pimageRipcord = m_bFlashFrame ? m_pimageSectorPickStationTarget : m_pimageSectorPickableStation; break;
+                case RipcordMark::CanShip:  pimageRipcord = m_pimageSectorPickable; break;
+                case RipcordMark::CanBase:  pimageRipcord = m_pimageSectorPickableStation; break;
+                default:                    break;
                 }
-                else if (GetWindow()->GetOverlayFlags() & ofTeleportPane)
-                {
-                    IstationIGC*    pstation = trekClient.GetShip()->GetStation();
-                    if (pstation && (pstation->GetCluster() != pCluster) &&
-                        (FindFriendlyStation(pCluster, pside) != NULL))
-                    {
-                        pcontext->DrawImage3D(m_pimageSectorPickable->GetSurface(), Color::White(), true, xy);
-                    }
-                }
-                else if (HasBuildableAsteroid(pCluster,
-                                              GetWindow()->GetCommandAsteroid(),
-                                              GetWindow()->GetInvestAsteroid()))
-                {
-                    pcontext->DrawImage3D(m_pimageSectorPickable->GetSurface(), Color::White(), true, xy);
-                }
+                if (pimageRipcord)
+                    pcontext->DrawImage3D(pimageRipcord->GetSurface(), Color::White(), true, xy);
 
                 if (sideOwner != NA)
                 {
                     pcontext->DrawImage3D(
                         m_pimageOwnerHighlight->GetSurface(),
-                        trekClient.GetCore()->GetSide(sideOwner)->GetColor(),
+                        GetTeamColor(trekClient.GetCore()->GetSide(sideOwner)),
                         true,
                         xy
                     );
@@ -1183,20 +1446,30 @@ public:
                 {
                     pcontext->DrawImage3D(
                         m_pimageSecondaryOwnerHighlight->GetSurface(),
-                        trekClient.GetCore()->GetSide(sideSecondaryOwner)->GetColor(),
+                        GetTeamColor(trekClient.GetCore()->GetSide(sideSecondaryOwner)),
                         true,
                         xy
                     );
                 }
 
-				if (pCluster->GetHighlight() && !m_bFlashFrame)  //Xynth #208 8/2010
-				{  //Color center of circle cyan for highlight effect
+                // nobody of our team was there yet
+                if (HasQuestionMark(pCluster))
+                {
+                    TRef<IEngineFont> pfont = TrekResources::SmallFont();
+                    const WinPoint size = pfont->GetTextExtent("?");
+                    pcontext->DrawString(pfont, Color::White(), Point(float(int(xy.X()) - size.X() / 2), float(int(xy.Y()) - size.Y() / 2)), "?");
+                }
+
+				if ((highlight != c_chNone) && !m_bFlashFrame)  //Xynth #208 8/2010
+				{  //Color center of circle for highlight effect
 					pcontext->DrawImage3D(
                         m_pimageSecondaryOwnerHighlight->GetSurface(),
-                        Color::Cyan(),
+                        GetHighlightColor(highlight),
                         true,
                         xy
                     );
+				}
+
 				}
 
                 // draw the dots for the ships
@@ -1252,7 +1525,7 @@ public:
                                             nX + nDotPopulation * nShipWidth,
                                             nY + nDotHeight
                                         ),
-                                        psl->data()->GetColor()
+                                        GetTeamColor(psl->data())
                                     );
 
                                     nX += nDotWidth + nDotPitch;
@@ -1292,7 +1565,7 @@ public:
                                     nX + nBarWidth,
                                     xy.Y() - nMaxBarHeight/2 + nBarHeight
                                 ),
-                                pside->GetColor()
+                                GetTeamColor(pside)
                             );
 
                             nX += nBarWidth + 1;
@@ -1309,9 +1582,10 @@ private:
 
     WinPoint GetClusterPoint(IclusterIGC* pcluster)
     {
+        const Point pointFraction = m_view.GetFraction(Point(pcluster->GetScreenX(), pcluster->GetScreenY()));
         WinPoint pt = WinPoint(
-            (int)(m_rectMap.XMin() + ((pcluster->GetScreenX() - m_xMin)/(m_xMax - m_xMin))*(m_rectMap.XSize() - 2*c_nXBorder) + c_nXBorder),
-            (int)(m_rectMap.YMin() + ((pcluster->GetScreenY() - m_yMin)/(m_yMax - m_yMin))*(m_rectMap.YSize() - 2*c_nYBorder) + c_nYBorder)
+            (int)(m_rectMap.XMin() + pointFraction.X()*(m_rectMap.XSize() - 2*c_nXBorder) + c_nXBorder),
+            (int)(m_rectMap.YMin() + pointFraction.Y()*(m_rectMap.YSize() - 2*c_nYBorder) + c_nYBorder)
             );
 
         return pt;
@@ -1328,7 +1602,7 @@ private:
             IclusterIGC* pCluster = cLink->data();
 
             // if we know about this cluster...
-            if (pCluster->GetModels()->n() != 0)
+            if (IsClusterKnown(pCluster))
             {
                 WinPoint    xy = GetClusterPoint(pCluster);
 
@@ -1347,47 +1621,6 @@ private:
         return pClusterFound;
     }
 
-    void AttemptTeleportTo(IclusterIGC* pcluster)
-    {
-        // try teleporting to that station
-        IstationIGC* pstation = FindFriendlyStation(pcluster, trekClient.GetSide());
-
-        if (NULL == trekClient.GetShip()->GetStation())
-        {
-            // race condition?
-        }
-        else if (trekClient.GetShip()->GetStation()->GetCluster() == pcluster)
-        {
-            trekClient.PostText(false, "You are already in this cluster.");
-            trekClient.PlaySoundEffect(errorSound);
-        }
-        else if (pstation == NULL)
-        {
-            trekClient.PostText(false, "You do not have an appropriate station in this cluster.");
-            trekClient.PlaySoundEffect(errorSound);
-        }
-        else if (trekClient.GetShip()->GetParentShip() != NULL)
-        {
-            trekClient.DisembarkAndTeleport(pstation);
-
-            GetWindow()->TurnOffOverlayFlags(ofTeleportPane);
-        }
-        else
-        {
-            trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
-            BEGIN_PFM_CREATE(trekClient.m_fm, pfmDocked, C, DOCKED)
-            END_PFM_CREATE
-
-            pfmDocked->stationID = pstation->GetObjectID();
-
-            trekClient.StartLockDown(
-                "Teleporting to " + ZString(pstation->GetName()) + "....",
-                BaseClient::lockdownTeleporting);
-
-            GetWindow()->TurnOffOverlayFlags(ofTeleportPane);
-        }
-    }
-
     void ChildChanged(Value* pvalue, Value* pvalueNew)
     {
         ZAssert(NULL == pvalueNew);
@@ -1397,32 +1630,15 @@ private:
             SetVisible((((int)Number::Cast(pvalue)->GetValue()) & m_nMaskModeActive) != 0);
     }
 
-    const char* GetClusterCursor()
-    {
-        if (trekClient.GetShip()->fRipcordActive()
-                || (GetWindow()->GetOverlayFlags() & ofTeleportPane))
-            return AWF_CURSOR_DEFAULT;
-        else if (GetWindow()->GetConsoleImage()->GetConsoleData()->IsComposingCommand()
-                || trekClient.GetShip()->GetCluster() != NULL)
-            return "goto";
-        else
-            return AWF_CURSOR_DEFAULT;
-    }
-
     void MouseMove(IInputProvider* pprovider, const Point& point, bool bCaptured, bool bInside)
     {
         if (bCaptured)
         {
-            ZAssert(m_bDragging && m_bCanDrag);
+            ZAssert(m_bDragging && m_view.CanDrag());
 
-            float fScale = (m_xMax - m_xMin)/m_rectMap.XSize();
+            float fScale = m_view.GetSize().X()/m_rectMap.XSize();
 
-            float fDeltaX = fScale * (m_pointLastDrag.X() - point.X());
-            float fDeltaY = fScale * (m_pointLastDrag.Y() - point.Y());
-
-            // make sure we don't drag the map off of the screen
-            m_xDrag = std::max(std::min((m_xClusterMax - m_xClusterMin) - (m_xMax - m_xMin), m_xDrag + fDeltaX), 0.0f);
-            m_yDrag = std::max(std::min((m_yClusterMax - m_yClusterMin) - (m_yMax - m_yMin), m_yDrag + fDeltaY), 0.0f);
+            m_view.Drag(Point(fScale * (m_pointLastDrag.X() - point.X()), fScale * (m_pointLastDrag.Y() - point.Y())));
 
             m_pointLastDrag = point;
             GetWindow()->SetCursor(AWF_CURSOR_DRAG);
@@ -1442,7 +1658,7 @@ private:
                     trekClient.PlaySoundEffect(mouseoverSound);
 
                 SelectCluster(pClusterFound);
-                GetWindow()->SetCursor(GetClusterCursor());
+                GetWindow()->SetCursor(GetClusterCursor(pClusterFound));
 
                 /*
                 AssetMask am = pClusterFound->GetClusterSite()->GetClusterAssetMask();
@@ -1454,9 +1670,9 @@ private:
             else
             {
                 m_bHovering = false;
-                SelectCluster(trekClient.GetChatCluster());
+                SelectCluster(GetMarkedCluster());
 
-                if (m_bCanDrag)
+                if (m_view.CanDrag())
                 {
                     GetWindow()->SetCursor(AWF_CURSOR_DRAG);
                 }
@@ -1473,7 +1689,7 @@ private:
     virtual void MouseLeave(IInputProvider* pprovider)
     {
         m_bHovering = false;
-        SelectCluster(trekClient.GetChatCluster());
+        SelectCluster(GetMarkedCluster());
         m_pSectorInfoPane->SelectMouseOverCluster(NULL);
 
         if (!m_bDragging)
@@ -1492,23 +1708,7 @@ private:
 			{
 				if (pClusterFound)
 				{
-					if (trekClient.GetPlayerInfo()->IsTeamLeader())
-					{  //commanders toggle and forward to team
-						pClusterFound->SetHighlight(!pClusterFound->GetHighlight());
-
-						bool newHighlight;
-						newHighlight = pClusterFound->GetHighlight();
-
-						trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
-						BEGIN_PFM_CREATE(trekClient.m_fm, pfmhighlight, CS, HIGHLIGHT_CLUSTER)
-						END_PFM_CREATE
-						pfmhighlight->clusterID = pClusterFound->GetObjectID();
-						pfmhighlight->highlight = newHighlight;
-
-					}
-					else
-						pClusterFound->SetHighlight(false);  //Only let players turn off highlight
-
+					MarkCluster(pClusterFound);
 				}
 			}
             else if (0 == button)
@@ -1523,54 +1723,9 @@ private:
                     trekClient.PlaySoundEffect(mouseclickSound);
                     SelectCluster(pClusterFound);
 
-                    // if we are ripcording, set the target ripcord cluster
-                    if (trekClient.GetShip()->fRipcordActive() && !trekClient.GetShip()->GetAutopilot())
-                    {
-                        trekClient.RequestRipcord(trekClient.GetShip(), pClusterFound);
-                    }
-                    // if we are teleporting, try to teleport to a station in
-                    // the selected station.
-                    else if (GetWindow()->GetOverlayFlags() & ofTeleportPane)
-                    {
-                        AttemptTeleportTo(pClusterFound);
-                    }
-                    else
-                    {
-                        // if we are in a station, change the view cluster
-                        if (trekClient.GetShip()->GetCluster() == NULL)
-                        {
-                            ZAssert(trekClient.GetShip()->GetStation() != NULL);
-                            trekClient.RequestViewCluster(pClusterFound);
-                            GetWindow()->SetViewMode(TrekWindow::vmCommand);
-                        }
-                        else if (pClusterFound == trekClient.GetShip()->GetCluster())
-                        {
-                            // do nothing - users find anything else confusing.
-                        }
-                        else if (true)//!TrekWindow::CommandCamera(GetWindow()->GetCameraMode()))
-                        {
-                            // give the player a command to goto that sector
-                            DataBuoyIGC db;
-
-                            db.position = Vector(0, 0, 0);
-                            db.clusterID = pClusterFound->GetObjectID();
-                            db.type = c_buoyCluster;
-
-                            IbuoyIGC*   b = (IbuoyIGC*)(trekClient.m_pCoreIGC->CreateObject(trekClient.m_now, OT_buoy, &db, sizeof(db)));
-                            assert (b);
-                            b->AddConsumer();
-
-                            trekClient.SendChat(trekClient.GetShip(),
-                                CHAT_INDIVIDUAL, trekClient.GetShipID(),
-                                NA, NULL,
-                                c_cidGoto, OT_buoy, b->GetObjectID(), b);
-
-                            b->ReleaseConsumer();
-                            b->Release();
-                        }
-                    }
+                    ChooseCluster(pClusterFound);
                 }
-                else if (m_bCanDrag)
+                else if (m_view.CanDrag())
                 {
                     // start a drag
                     m_bDragging = true;
@@ -1580,13 +1735,11 @@ private:
                     return MouseResultCapture();
                 }
             }
-            else if (1 == button && pClusterFound)
+            else if (1 == button && pClusterFound && GetFlightMapFacts(pClusterFound).bAwake)
             {
                 // let the console handle this
                 trekClient.PlaySoundEffect(mouseclickSound);
-                TrekWindow* pWindow = GetWindow ();
-                pWindow->GetConsoleImage()->GetConsoleData()->PickCluster(pClusterFound, button);
-                pWindow->GetInput ()->SetFocus (false);
+                PickCluster(pClusterFound);
             }
         }
         else
@@ -1597,7 +1750,7 @@ private:
 
                 if (pClusterFound)
                 {
-                    GetWindow()->SetCursor(GetClusterCursor());
+                    GetWindow()->SetCursor(GetClusterCursor(pClusterFound));
                 }
                 else if (!bInside)
                 {

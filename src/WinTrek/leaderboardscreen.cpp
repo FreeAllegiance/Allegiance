@@ -788,7 +788,13 @@ public:
                 ZAssert(pfmLeaderBoardList->cEntries > 0 
                     && pfmLeaderBoardList->cEntries <= cLinesPerScreen * 3);
                 
+                if (pfmLeaderBoardList->cEntries <= 0 || pfmLeaderBoardList->cEntries > cLinesPerScreen * 3
+                    || pfmLeaderBoardList->cbventryPlayers < pfmLeaderBoardList->cEntries * sizeof(LeaderBoardEntry))
+                    break;
+
                 LeaderBoardEntry* vEntriesNew = (LeaderBoardEntry*)FM_VAR_REF(pfmLeaderBoardList, ventryPlayers);
+                for (int i = 0; i < pfmLeaderBoardList->cEntries; i++)
+                    EndText(vEntriesNew[i].CharacterName);
 
                 int indexBasis;
 

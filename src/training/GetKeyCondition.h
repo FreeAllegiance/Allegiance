@@ -30,10 +30,12 @@ namespace Training
             virtual bool                Start (void);
             virtual bool                Evaluate (void);
                     void                KeyPressed (TrekKey key);
+                    bool                IsWaitingFor (TrekKey key) const { return m_waiting && key == m_key; }
 
         protected:
                     TrekKey             m_key;
                     bool                m_pressed;
+                    bool                m_waiting = false;  // from its start until its key was pressed
     };
 
     //------------------------------------------------------------------------------

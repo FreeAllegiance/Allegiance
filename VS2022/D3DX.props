@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Microsoft's D3DX9, from the NuGet package pinned in packages.config beside this file. Only EngineTests uses it, to compare the
+     game's picture loader with. Everything else of DirectX comes from the Windows SDK. The package's own targets file
+     isn't used: it also links and copies D3DX10 and D3DX11. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <D3DXPackage>$(MSBuildThisFileDirectory)packages\Microsoft.DXSDK.D3DX.9.29.952.8\build\native\</D3DXPackage>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(D3DXPackage)include</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>%(AdditionalLibraryDirectories);$(D3DXPackage)release\lib\x86</AdditionalLibraryDirectories>
+    </Link>
+  </ItemDefinitionGroup>
+  <Target Name="CheckD3DXPackage" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(D3DXPackage)include\d3dx9.h')" Text="The D3DX package is missing. Build with /restore /p:RestorePackagesConfig=true, or restore NuGet packages in Visual Studio." />
+  </Target>
+  <!-- The tests need the DLL beside them. -->
+  <Target Name="CopyD3DX" AfterTargets="Link" Condition="'$(ConfigurationType)' == 'Application'">
+    <Copy SourceFiles="$(D3DXPackage)release\bin\x86\D3DX9_43.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

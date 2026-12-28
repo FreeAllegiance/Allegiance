@@ -9,6 +9,8 @@
  *-----------------------------------------------------------------------*/
 
 #include "pch.h"
+#include "looktest.h"
+#include "serverrules.h"
 
 
 // Statics
@@ -174,10 +176,15 @@ void CFSShip::Reset(bool bFull)
  */
 void CFSShip::Launch(IstationIGC* pstation)
 {
+  LaunchBy(pstation, c_nextDoor);
+}
+
+void CFSShip::LaunchBy(IstationIGC* pstation, int door)
+{
   assert (pstation);
   assert (m_pShip->GetBaseHullType());
 
-  pstation->Launch(m_pShip);
+  pstation->Launch(m_pShip, door);
 
   // let our side know we've left
   ShipStatusLaunched();
@@ -507,6 +514,36 @@ void          CFSShip::ShipStatusWarped(IwarpIGC*   pwarp)
     } 
 }
 
+//Whether a ship of pside is flying to pmodel - either of the two slots a client is told
+//about and then kept up to date on - and that ship or the buoy is in pcluster. Those are the
+//buoys a player of pside entering pcluster has to be given: the ship update naming one has
+//to find it on the client, and a waypoint of their own side in the sector is one they are
+//about to see.
+//
+//Buoys have no side of their own. A waypoint belongs to whoever is using it, and only that
+//side is ever told about it (chat and ORDER_CHANGE both go to the side), so an enemy's
+//waypoint must never be handed over here: the enemy ships' updates would name it, and the
+//client would draw it.
+static bool IsSideCommandTargetIn(ImodelIGC* pmodel, IsideIGC* pside, IclusterIGC* pcluster)
+{
+    if (pside == NULL)
+        return false;
+
+    bool    bModelHere = (pmodel->GetCluster() == pcluster);
+
+    for (ShipLinkIGC* psl = pside->GetShips()->first(); (psl != NULL); psl = psl->next())
+    {
+        IshipIGC*   pship = psl->data();
+
+        if ((bModelHere || (pship->GetCluster() == pcluster)) &&
+            ((pship->GetCommandTarget(c_cmdAccepted) == pmodel) ||
+             (pship->GetCommandTarget(c_cmdPlan) == pmodel)))
+            return true;
+    }
+
+    return false;
+}
+
 //This should only be called from the ChangeCluster() callback.
 void CFSShip::SetCluster(IclusterIGC * pcluster, bool   bViewOnly)
 {
@@ -514,8 +551,64 @@ void CFSShip::SetCluster(IclusterIGC * pcluster, bool   bViewOnly)
     {
         IshipIGC* pshipParent = m_pShip->GetParentShip();
 
+        // if this is a drone that has arrived in a sector to which it was told
+        // to go, clear its objective.
+        //
+        //Before the snapshot below, not after: the snapshot is broadcast to everyone flying
+        //here, and clearing afterwards would have told them the drone is still flying to the
+        //buoy it has just reached. The side is put right by the ORDER_CHANGE that clearing
+        //raises, but an allied or sector-only client never sees that one and would hold the
+        //stale plan - and a consumer reference on a waypoint that should be gone - for as
+        //long as the drone stayed in the sector.
+        if (!IsPlayer())
+        {
+            for (Command i = 0; i < c_cmdMax; i++)
+            {
+                ImodelIGC* ptarget = m_pShip->GetCommandTarget(i);
+
+                // if this command has a cluster buoy in this cluster...
+                if (ptarget && ptarget->GetObjectType() == OT_buoy 
+                    && ((IbuoyIGC*)ptarget)->GetBuoyType() == c_buoyCluster
+                    && ((IbuoyIGC*)ptarget)->GetCluster() == pcluster)
+                {
+                    // clear the command
+                    m_pShip->SetCommand(i, NULL, c_cidNone);
+                }
+            }
+        }
+
         if ((pshipParent == NULL) && !bViewOnly)
         {
+            //A buoy named in the snapshot below has to exist on the client before the
+            //snapshot naming it arrives, or the order is dropped on the floor and the route
+            //with it. One in this sector everybody here already has; one in a sector further
+            //on - the ordinary case for a plan - is only known to those who saw the
+            //ORDER_CHANGE that set it, which leaves out anyone who joined since. Send it
+            //again here, scoped the way ORDER_CHANGE is: to the ship's own side, who are the
+            //ones told about these two slots at all.
+            {
+                CFSSide*    pfsSide = CFSSide::FromIGC(m_pShip->GetSide());
+                CFMGroup*   pgrpSide = pfsSide ? pfsSide->GetGroup() : NULL;
+                ImodelIGC*  ptargetSent = NULL;     //The two slots usually name the same buoy
+
+                for (int i = 0; (pgrpSide != NULL) && (i < 2); i++)
+                {
+                    ImodelIGC*  ptarget = m_pShip->GetCommandTarget((i == 0) ? c_cmdAccepted
+                                                                             : c_cmdPlan);
+
+                    if (ptarget && (ptarget != ptargetSent) &&
+                        (ptarget->GetObjectType() == OT_buoy) &&
+                        (((IbuoyIGC*)ptarget)->GetCluster() != pcluster))
+                    {
+                        g.fm.SetDefaultRecipient(pgrpSide, FM_GUARANTEED);
+                        ExportObj(ptarget, OT_buoy, NULL);
+                        g.fm.SendMessages(pgrpSide, FM_GUARANTEED, FM_FLUSH);
+
+                        ptargetSent = ptarget;
+                    }
+                }
+            }
+
             //Everyone already in the sector now knows about the player's ship
             //(assuming the player is not in a turret)
             QueueLoadoutChange();
@@ -526,43 +619,58 @@ void CFSShip::SetCluster(IclusterIGC * pcluster, bool   bViewOnly)
             m_pShip->ExportShipUpdate(&(pfmSSU->shipupdate));
 
             {
-                ImodelIGC*  pmodelTarget = m_pShip->GetCommandTarget(c_cmdCurrent);
-                if (pmodelTarget)
-                {
-                    pfmSSU->otTarget = pmodelTarget->GetObjectType();
-                    pfmSSU->oidTarget = pmodelTarget->GetObjectID();
-                }
-                else
-                {
-                    pfmSSU->otTarget = NA;
-                    pfmSSU->oidTarget = NA;
-                }                    
+                //Send all three slots the client reads. c_cmdCurrent is what the ship is doing
+                //right now; the client uses it to tell who is shooting at whom. c_cmdAccepted
+                //is the standing order, and c_cmdPlan is what the ship is actually flying,
+                //which is what the command view draws a route for. Those two are the slots
+                //whose changes are broadcast to the side as ORDER_CHANGE, so they are the ones
+                //a client can hold a buoy consumer reference for and expect to be told to let
+                //go; c_cmdCurrent is not, which is why the client drops a buoy named there.
+                ImodelIGC*  pmodelCurrent = m_pShip->GetCommandTarget(c_cmdCurrent);
+                pfmSSU->otTarget  = pmodelCurrent ? pmodelCurrent->GetObjectType() : NA;
+                pfmSSU->oidTarget = pmodelCurrent ? pmodelCurrent->GetObjectID()   : NA;
+
+                ImodelIGC*  pmodelAccepted = m_pShip->GetCommandTarget(c_cmdAccepted);
+                pfmSSU->otAccepted  = pmodelAccepted ? pmodelAccepted->GetObjectType() : NA;
+                pfmSSU->oidAccepted = pmodelAccepted ? pmodelAccepted->GetObjectID()   : NA;
+                pfmSSU->cidAccepted = m_pShip->GetCommandID(c_cmdAccepted);
+
+                //And the plan, which is the slot the ship is actually flying.
+                ImodelIGC*  pmodelPlan = m_pShip->GetCommandTarget(c_cmdPlan);
+                pfmSSU->otPlan  = pmodelPlan ? pmodelPlan->GetObjectType() : NA;
+                pfmSSU->oidPlan = pmodelPlan ? pmodelPlan->GetObjectID()   : NA;
+                pfmSSU->cidPlan = m_pShip->GetCommandID(c_cmdPlan);
+
+                IwarpIGC*   pwarpWaypoint = m_pShip->GetWaypointWarp();
+                pfmSSU->oidWaypointWarp = pwarpWaypoint ? pwarpWaypoint->GetObjectID() : NA;
             }
 
             pfmSSU->bIsRipcording = m_pShip->fRipcordActive();
+
+            //And what it is ripping to, so a client that never saw the RIPCORD_ACTIVATE can
+            //still draw the route out of the teleport it is about to arrive at.
+            ImodelIGC*  pmodelRipcord = m_pShip->fRipcordActive() ? m_pShip->GetRipcordModel() : NULL;
+            pfmSSU->otRipcord  = pmodelRipcord ? pmodelRipcord->GetObjectType() : NA;
+            pfmSSU->oidRipcord = pmodelRipcord ? pmodelRipcord->GetObjectID()   : NA;
 
             g.fm.SendMessages(GetGroupSectorFlying(pcluster), FM_GUARANTEED, FM_FLUSH);
 
             SetDeviation(0.0f);
         }
 
-        // if this is a drone that has arrived in a sector to which it was told
-        // to go, clear its objective.
-        if (!IsPlayer())
+    }
+    else if (!bViewOnly)
+    {
+        //The ship has left the sector for nowhere - docked, or dead. Drop any buoy it was
+        //holding: SetCommand releases the consumer reference, and a buoy with no consumers
+        //left terminates itself, which is what takes the waypoint off everyone's map.
+        //No cluster test here: CshipIGC::SetCluster raises ChangeCluster after the ship's
+        //cluster is already the new one, so asking for it would only ever return NULL.
+        for (Command i = 0; i < c_cmdMax; i++)
         {
-            for (Command i = 0; i < c_cmdMax; i++)
-            {
-                ImodelIGC* ptarget = m_pShip->GetCommandTarget(i);
-                
-                // if this command has a cluster buoy in this cluster...
-                if (ptarget && ptarget->GetObjectType() == OT_buoy 
-                    && ((IbuoyIGC*)ptarget)->GetBuoyType() == c_buoyCluster
-                    && ((IbuoyIGC*)ptarget)->GetCluster() == pcluster)
-                {
-                    // clear the command
-                    m_pShip->SetCommand(i, NULL, c_cidNone);
-                }
-            }
+            ImodelIGC* ptarget = m_pShip->GetCommandTarget(i);
+            if (ptarget && ptarget->GetObjectType() == OT_buoy)
+                m_pShip->SetCommand(i, NULL, c_cidNone);
         }
     }
 }
@@ -574,7 +682,7 @@ void CFSShip::SetCluster(IclusterIGC * pcluster, bool   bViewOnly)
  * Purpose:
  *    Handle a station being captured by a ship
  */
-void CFSShip::CaptureStation(IstationIGC * pstation)
+void CFSShip::CaptureStation(IstationIGC* pstation)
 {
   {
     //Fudge the hitpoints of the station
@@ -741,6 +849,12 @@ void CFSShip::QueueLoadoutChange(bool bForce)
 //This should only be called from the ChangeCluster() callback.
 void CFSPlayer::SetCluster(IclusterIGC* pcluster, bool bViewOnly)
 {
+  if (pcluster && !bViewOnly && pcluster->GetObjectID() != m_sectorNow)
+  {
+    m_sectorBefore = m_sectorNow;
+    m_sectorNow = pcluster->GetObjectID();
+  }
+
   CFSShip::SetCluster(pcluster, bViewOnly);
 
   if (pcluster)
@@ -768,6 +882,46 @@ void CFSPlayer::SetCluster(IclusterIGC* pcluster, bool bViewOnly)
         }
 
         {
+            // Let's build up a list of station updates so we can batch 'em down
+            IsideIGC* pside = GetIGCShip()->GetSide();
+
+            //Send the buoys first: the SINGLE_SHIP_UPDATEs below can name them as command
+            //targets, and a client that cannot look a target up drops the order.
+            {
+                ImissionIGC* pMission = GetIGCShip()->GetMission();
+                if (pMission)
+                {
+                    const BuoyListIGC * pboylist = pMission->GetBuoys();
+                    for (BuoyLinkIGC* pboylink = pboylist->first(); pboylink; pboylink = pboylink->next())
+                    {
+                        IbuoyIGC * pbuoy = pboylink->data();
+                        
+                        // A buoy our side is using in this cluster is one we are about to
+                        // see. Any buoy one of our ships here is flying to has to go as well,
+                        // wherever it is and whether or not it is visible, because the
+                        // SINGLE_SHIP_UPDATE below names it. A waypoint in the next sector
+                        // over is the ordinary case; a drone's invisible investigate or chase
+                        // buoy is the other. Never another side's: see IsSideCommandTargetIn.
+                        if (IsSideCommandTargetIn(pbuoy, pside, pcluster))
+                        {
+                            // Send this buoy to the client
+                            int cbExport = pbuoy->Export(NULL);
+                            BEGIN_PFM_CREATE(g.fm, pfmExport, S, EXPORT)
+                                FM_VAR_PARM(NULL, cbExport)
+                            END_PFM_CREATE
+                            pfmExport->objecttype = OT_buoy;
+                            pbuoy->Export(FM_VAR_REF(pfmExport, exportData));
+                            
+                            g.fm.SendMessages(GetConnection(), FM_GUARANTEED, FM_DONT_FLUSH);
+                            
+                            // NOTE: Do NOT increment consumer here - SetCommand will do it when
+                            // the ship's command is updated to reference this buoy
+                        }
+                    }
+                }
+            }
+
+            // NOW send existing ships with their command targets (buoys are already on client)
             for (ShipLinkIGC*   pshiplink = pcluster->GetShips()->first(); pshiplink; pshiplink = pshiplink->next())
             {
                 IshipIGC * pshipExist = pshiplink->data();
@@ -792,27 +946,37 @@ void CFSPlayer::SetCluster(IclusterIGC* pcluster, bool bViewOnly)
                     pshipExist->ExportShipUpdate(&(pfmSSU->shipupdate));
 
                     {
-                        ImodelIGC*  pmodelTarget = pshipExist->GetCommandTarget(c_cmdCurrent);
-                        if (pmodelTarget)
-                        {
-                            pfmSSU->otTarget = pmodelTarget->GetObjectType();
-                            pfmSSU->oidTarget = pmodelTarget->GetObjectID();
-                        }
-                        else
-                        {
-                            pfmSSU->otTarget = NA;
-                            pfmSSU->oidTarget = NA;
-                        }                    
+                        //All three slots, as above. A player entering or re-viewing the sector
+                        //has missed every ORDER_CHANGE issued before they arrived, so this is
+                        //their only chance to learn what the ships already here are doing.
+                        ImodelIGC*  pmodelCurrent = pshipExist->GetCommandTarget(c_cmdCurrent);
+                        pfmSSU->otTarget  = pmodelCurrent ? pmodelCurrent->GetObjectType() : NA;
+                        pfmSSU->oidTarget = pmodelCurrent ? pmodelCurrent->GetObjectID()   : NA;
+
+                        ImodelIGC*  pmodelAccepted = pshipExist->GetCommandTarget(c_cmdAccepted);
+                        pfmSSU->otAccepted  = pmodelAccepted ? pmodelAccepted->GetObjectType() : NA;
+                        pfmSSU->oidAccepted = pmodelAccepted ? pmodelAccepted->GetObjectID()   : NA;
+                        pfmSSU->cidAccepted = pshipExist->GetCommandID(c_cmdAccepted);
+
+                        //And the plan, which is the slot the ship is actually flying.
+                        ImodelIGC*  pmodelPlan = pshipExist->GetCommandTarget(c_cmdPlan);
+                        pfmSSU->otPlan  = pmodelPlan ? pmodelPlan->GetObjectType() : NA;
+                        pfmSSU->oidPlan = pmodelPlan ? pmodelPlan->GetObjectID()   : NA;
+                        pfmSSU->cidPlan = pshipExist->GetCommandID(c_cmdPlan);
+
+                        IwarpIGC*   pwarpWaypoint = pshipExist->GetWaypointWarp();
+                        pfmSSU->oidWaypointWarp = pwarpWaypoint ? pwarpWaypoint->GetObjectID() : NA;
                     }
                     pfmSSU->bIsRipcording = pshipExist->fRipcordActive();
+
+                    //As above: the activation went out once, before this player was here.
+                    ImodelIGC*  pmodelRipcord = pshipExist->fRipcordActive()
+                                                ? pshipExist->GetRipcordModel() : NULL;
+                    pfmSSU->otRipcord  = pmodelRipcord ? pmodelRipcord->GetObjectType() : NA;
+                    pfmSSU->oidRipcord = pmodelRipcord ? pmodelRipcord->GetObjectID()   : NA;
                   }
                 }
             }
-        }
-
-        {
-            // Let's build up a list of station updates so we can batch 'em down
-            IsideIGC* pside = GetIGCShip()->GetSide();
 
             {
                 const StationListIGC * pstnlist = pcluster->GetStations();
@@ -1020,7 +1184,9 @@ void CFSPlayer::Launch(IstationIGC* pstation)
   assert (GetIGCShip()->GetBaseHullType() != NULL);
 
   SetWarpState();
-  CFSShip::Launch(pstation);
+  const int door = m_door;
+  m_door = c_nextDoor;
+  LaunchBy(pstation, door);
 }
 
 
@@ -1181,6 +1347,7 @@ void CFSPlayer::SetShipUpdate(const ClientShipUpdate& su)
 
             m_su = su;
             m_timeUpdate = su.time;
+            LookTest::LogFlight(this, su);
 
             if (m_warpState == warpNoUpdate)
             {
@@ -1290,6 +1457,231 @@ void CFSPlayer::SetReady(bool fReady)
   GetMission()->PlayerReadyChange(this);
 }
 
+// Every Cash: line ends with the game it is about
+#define LogCash(format, ...) debugf("Cash: " format ", mission=%x\n", __VA_ARGS__, GetMission() ? GetMission()->GetCookie() : 0)
+
+void CFSPlayer::SendCash(CashEvent event, Money amount, ShipID sidBanked, const CashTally& tally)
+{
+  BEGIN_PFM_CREATE(g.fm, pfmHold, S, CASH_HOLD)
+  END_PFM_CREATE
+  for (int i = 0; i < c_cCashSlots; i++)
+    pfmHold->rgCash[i] = GetIGCShip()->GetCash(i);
+  pfmHold->event = (char)event;
+  pfmHold->amount = amount;
+  pfmHold->sidBanked = sidBanked;
+  for (int i = 0; i < c_cCashSources; i++)
+  {
+    pfmHold->rgcFrom[i] = tally.rgcFrom[i];
+    pfmHold->rgAmountFrom[i] = tally.rgAmountFrom[i];
+  }
+  g.fm.SendMessages(GetConnection(), FM_GUARANTEED, FM_FLUSH);
+}
+
+// How the log names a slot
+static const char* GetCashSlotName(int slot)
+{
+  static char sz[32];
+  sprintf(sz, slot < c_cCashOnlyMax ? "cash-only slot %d" : "cargo slot %d", slot < c_cCashOnlyMax ? slot + 1 : slot - c_cCashOnlyMax + 1);
+  return sz;
+}
+
+bool CFSPlayer::PickUpCash(ItreasureIGC* ptreasure)
+{
+  IshipIGC* pship = GetIGCShip();
+  const TreasureID treasure = ptreasure->GetObjectID();
+  const short amount = ptreasure->GetAmount();
+  const bool bPod = pship->GetBaseHullType()->HasCapability(c_habmLifepod);
+  const int slot = bPod ? NA : pship->FindCashSlot();
+  if (slot == NA)
+  {
+    if (treasure != m_treasureRefused || g.timeNow - m_timeRefused >= 5.0f)
+    {
+      m_treasureRefused = treasure;
+      m_timeRefused = g.timeNow;
+      LogCash("%s of %s %s, so $%d stays in space, treasure=%d", pship->GetName(), pship->GetSide()->GetName(),
+        bPod ? "is in a pod" : "has no free slot", amount, treasure);
+      if (!bPod)
+        SendCash(c_ceNoRoom, amount);
+    }
+    return false;
+  }
+
+  pship->SetCash(slot, amount, ptreasure->GetCashSource());
+  LogCash("%s of %s picked up $%d into %s and has $%d aboard, treasure=%d", pship->GetName(), pship->GetSide()->GetName(),
+    amount, GetCashSlotName(slot), pship->GetCashAboard(), treasure);
+  GetMission()->CountPlaytestCash(pship->GetSide(), CFSMission::c_pcPickedUp, amount);
+  SendCash(c_cePickedUp, amount);
+  return true;
+}
+
+void CFSPlayer::ThrowOutCash(int slot)
+{
+  IshipIGC* pship = GetIGCShip();
+  const short amount = pship->GetCash(slot);
+  const CashSource source = pship->GetCashSource(slot);
+  pship->SetCash(slot, 0);
+  ItreasureIGC* ptreasure = CreateCash(g.timeNow, pship, amount, source, pship->GetPosition(), 25.0f);
+  ptreasure->SetThrownOutBy(GetShipID());   // or a cash magnet would bring it straight back
+  LogCash("%s of %s threw out $%d from %s and has $%d aboard, treasure=%d", pship->GetName(), pship->GetSide()->GetName(),
+    amount, GetCashSlotName(slot), pship->GetCashAboard(), ptreasure->GetObjectID());
+  GetMission()->CountPlaytestCash(pship->GetSide(), CFSMission::c_pcThrownOut, amount);
+  SendCash(c_ceThrownOut, amount);
+}
+
+void CFSPlayer::DropAllCash(Time now, const Vector& position, Money shareDropped)
+{
+  IshipIGC* pship = GetIGCShip();
+  const Money total = pship->GetCashAboard() + shareDropped;
+  if (total == 0)
+    return;
+
+  for (int i = 0; i < c_cCashSlots; i++)
+  {
+    if (const short amount = pship->GetCash(i))
+    {
+      const CashSource source = pship->GetCashSource(i);
+      pship->SetCash(i, 0);
+      ItreasureIGC* ptreasure = CreateCash(now, pship, amount, source, position, 100.0f);
+      LogCash("%s of %s lost a ship and dropped $%d from %s, treasure=%d", pship->GetName(), pship->GetSide()->GetName(),
+        amount, GetCashSlotName(i), ptreasure->GetObjectID());
+    }
+  }
+  GetMission()->CountPlaytestCash(pship->GetSide(), CFSMission::c_pcDropped, total);
+  SendCash(c_ceDropped, total);
+}
+
+void CFSPlayer::SetContributesLoot(bool bContribute)
+{
+  m_bContributesLoot = bContribute;
+  debugf("Loot setting: %s %s\n", GetName(), bContribute ? "contributes docked cash to the commander" : "keeps docked cash");
+}
+
+// serverrules.h
+Money GetKillBonusCash(Money playerCash, float bonus)
+{
+  return std::min((Money)floor(playerCash * bonus + 0.5f), (playerCash - 1) / 2);
+}
+
+// Docking with cash that players dropped earns the kill bonus of that moment on top, as bonus cash. So it is always this player's
+// own, whatever their loot setting says. tools/kill-bonus-test.ps1 reads the log line.
+void CFSPlayer::AddKillBonus(Money playerCash)
+{
+  if (playerCash <= 0)
+    return;
+
+  const float kills = GetIGCShip()->GetExperience();
+  const float bonus = GetIGCShip()->GetExperienceMultiplier() - 1.0f;
+  const Money amount = GetKillBonusCash(playerCash, bonus);
+
+  debugf("Kill bonus: %s docked with $%d of player cash and a kill count of %g, which adds %.1f%%, $%d in bonus cash, mission=%x\n", GetName(),
+    playerCash, kills, 100.0f * bonus, amount, GetMission()->GetCookie());
+  if (amount <= 0)
+    return;
+
+  const PlayerCash before = GetCash();
+  GetMission()->GetSite()->SendChatf(NULL, CHAT_INDIVIDUAL_NOFILTER, GetShipID(), NA,
+    "Your kill bonus of %.0f%% added $%d to the cash from players.", 100.0f * bonus, amount);
+  SetBonusMoney(before.bonus + amount);
+  LogBonusCash("got a kill bonus", before, GetCash());
+}
+
+// serverrules.h. Nobody contributes in a waiting room.
+LootBanking GetLootBanking(bool bContributes, bool bWaitingRoom)
+{
+  LootBanking banking;
+  banking.bToLeader = bContributes && !bWaitingRoom;
+  banking.bKeptLoot = !bContributes;
+  return banking;
+}
+
+// All of it becomes money, for the commander or for this player, as their loot setting says. Who gets their paydays doesn't matter.
+void CFSPlayer::BankCash(IstationIGC* pstation)
+{
+  IshipIGC* pship = GetIGCShip();
+  const Money total = pship->GetCashAboard();
+  const Money playerCash = pship->GetPlayerCashAboard();
+  if (total == 0)
+    return;
+
+  const LootBanking banking = GetLootBanking(m_bContributesLoot, GetMission()->IsWaitingRoom());
+  CFSPlayer* pfsTo = banking.bToLeader ? GetMission()->GetLeader(pship->GetSide()->GetObjectID()) : NULL;
+  if (pfsTo == NULL)
+    pfsTo = this;
+
+  BEGIN_PFM_CREATE(g.fm, pfmMoney, S, MONEY_CHANGE)
+  END_PFM_CREATE
+  pfmMoney->sidTo = pfsTo->GetShipID();
+  pfmMoney->sidFrom = NA;
+  pfmMoney->dMoney = total;
+  pfsTo->SetMoney(pfsTo->GetMoney() + total);
+  if (banking.bKeptLoot)
+    SetKeptLoot(GetKeptLoot() + total);     // pfsTo is this player then
+  g.fm.SendMessages(CFSSide::FromIGC(pship->GetSide())->GetGroup(), FM_GUARANTEED, FM_FLUSH);
+
+  CashTally tally;
+  for (int i = 0; i < c_cCashSlots; i++)
+  {
+    if (const short amount = pship->GetCash(i))
+    {
+      const CashSource source = pship->GetCashSource(i);
+      tally.rgcFrom[source]++;
+      tally.rgAmountFrom[source] += amount;
+    }
+    pship->SetCash(i, 0);
+  }
+  LogCash("%s of %s docked at %s and banked $%d for %s, who has $%d now", pship->GetName(), pship->GetSide()->GetName(),
+    pstation->GetName(), total, pfsTo->GetName(), pfsTo->GetMoney());
+  GetMission()->CountPlaytestCash(pship->GetSide(), CFSMission::c_pcBanked, total);
+  LogCash("%s brought home $%d: from miners %d worth $%d, from pilots %d worth $%d, from the map %d worth $%d", pship->GetName(), total,
+    tally.rgcFrom[c_csMiner], tally.rgAmountFrom[c_csMiner], tally.rgcFrom[c_csPilot], tally.rgAmountFrom[c_csPilot],
+    tally.rgcFrom[c_csMap], tally.rgAmountFrom[c_csMap]);
+  SendCash(c_ceDocked, total, pfsTo->GetShipID(), tally);
+  AddKillBonus(playerCash);
+}
+
+void CFSPlayer::LoseCash(const char* szWhy)
+{
+  IshipIGC* pship = GetIGCShip();
+  const Money total = pship->GetCashAboard();
+  if (total == 0)
+    return;
+
+  for (int i = 0; i < c_cCashSlots; i++)
+    pship->SetCash(i, 0);
+  LogCash("%s of %s lost the $%d aboard, as %s", pship->GetName(), pship->GetSide()->GetName(), total, szWhy);
+}
+
+void CFSPlayer::LoseMoneyOwed(const char* szWhy)
+{
+  if (m_moneyOwed > 0)
+    debugf("Pod drops: %s still owed $%d, which is never held back now, as %s, mission=%x\n", GetName(), m_moneyOwed, szWhy,
+      GetMission() ? GetMission()->GetCookie() : 0);
+  m_moneyOwed = 0;
+}
+
+void CFSPlayer::MakeRoomForPart(Mount mount)
+{
+  IshipIGC* pship = GetIGCShip();
+  if (mount >= 0 || mount <= c_mountNA || pship->GetMountedPart(NA, mount) == NULL)
+    return;
+
+  const int slot = CashSlotFromMount(mount);
+  const short amount = pship->GetCash(slot);
+  if (amount == 0)
+    return;
+
+  const int slotNew = pship->FindCashSlot();
+  if (slotNew == NA)
+  {
+    ThrowOutCash(slot);
+    return;
+  }
+  pship->SetCash(slotNew, amount, pship->GetCashSource(slot));
+  pship->SetCash(slot, 0);
+  LogCash("%s of %s put a part where $%d was, which is in %s now", pship->GetName(), pship->GetSide()->GetName(), amount, GetCashSlotName(slotNew));
+  SendCash(c_ceMoved, amount);
+}
+
 void CFSPlayer::SetAutoDonate(CFSPlayer* pplayer, Money amount, bool bSend)
 {
   assert (pplayer != this);
@@ -1354,6 +1746,232 @@ void CFSPlayer::SetAutoDonate(CFSPlayer* pplayer, Money amount, bool bSend)
 
   if (bSend)
     g.fm.SendMessages(CFSSide::FromIGC(GetSide())->GetGroup(), FM_GUARANTEED, FM_FLUSH);
+}
+
+void CFSPlayer::SetBonusMoney(Money money, bool bSend)
+{
+  assert (money >= 0);
+  if (money == m_moneyBonus)
+    return;
+  m_moneyBonus = money;
+
+  if (bSend)
+  {
+    // by itself, as other messages may be waiting for somebody else
+    BEGIN_PFM_CREATE_ALLOC(g.fm, pfmBonus, S, BONUS_MONEY)
+    END_PFM_CREATE
+    pfmBonus->money = money;
+    g.fm.ForwardMessage(GetConnection(), pfmBonus, FM_GUARANTEED);
+    PFM_DEALLOC(pfmBonus);
+  }
+}
+
+PlayerCash CFSPlayer::GetCash()
+{
+  PlayerCash cash;
+  cash.normal = GetMoney();
+  cash.bonus = GetBonusMoney();
+  cash.bonusInShip = GetIGCShip()->GetBonusValue();
+  cash.normalInShip = GetIGCShip()->GetValue() - cash.bonusInShip;
+  return cash;
+}
+
+// tools/bonus-test.ps1 reads these
+void CFSPlayer::LogBonusCash(const char* szWhat, const PlayerCash& before, const PlayerCash& after)
+{
+  if (before.bonus + before.bonusInShip + after.bonus + after.bonusInShip == 0)
+    return;
+  debugf("Bonus cash: %s %s: normal $%d + $%d in ship -> $%d + $%d, bonus $%d + $%d in ship -> $%d + $%d, mission=%x\n",
+      GetName(), szWhat, before.normal, before.normalInShip, after.normal, after.normalInShip,
+      before.bonus, before.bonusInShip, after.bonus, after.bonusInShip, GetMission() ? GetMission()->GetCookie() : 0);
+}
+
+Money CFSPlayer::RefundShip(const char* szWhy)
+{
+  const PlayerCash before = GetCash();
+  assert (before.normalInShip >= 0);
+  const PlayerCash after = { before.normal + before.normalInShip, 0, before.bonus + before.bonusInShip, 0 };
+  SetMoney(after.normal);
+  SetBonusMoney(after.bonus);
+  LogBonusCash(szWhy, before, after);
+  return before.normalInShip;
+}
+
+bool CFSPlayer::BuyShipLoadout(short cbLoadout, const ShipLoadout* ploadout, bool* pbBoughtEverything)
+{
+  struct Paid { Money price; Money bonus; };
+
+  IshipIGC* pship = GetIGCShip();
+  const PlayerCash before = GetCash();
+
+  // what is in the ship now. Buying replaces the parts, even with the same ones.
+  IhullTypeIGC* phtOld = pship->GetBaseHullType();
+  Paid hullOld = { phtOld ? phtOld->GetPrice() : 0, pship->GetHullBonusPaid() };
+  std::map<IpartTypeIGC*, Paid> partsOld;
+  for (PartLinkIGC* ppl = pship->GetParts()->first(); ppl; ppl = ppl->next())
+  {
+    Paid& paid = partsOld[ppl->data()->GetPartType()];  // starts at 0
+    paid.price += ppl->data()->GetPrice();
+    paid.bonus += ppl->data()->GetBonusPaid();
+  }
+
+  *pbBoughtEverything = pship->PurchaseShipLoadout(cbLoadout, ploadout);
+
+  // a changed program can ask for fewer than none, which would be worth less than nothing and pay for the rest
+  for (PartLinkIGC* ppl = pship->GetParts()->first(); ppl; ppl = ppl->next())
+  {
+    if (ppl->data()->GetAmount() < 0)
+      ppl->data()->SetAmount(0);
+  }
+
+  if (pship->GetValue() > before.normal + before.normalInShip + before.bonus + before.bonusInShip)
+  {
+    pship->SetHullBonusPaid(INT_MAX);
+    for (PartLinkIGC* ppl = pship->GetParts()->first(); ppl; ppl = ppl->next())
+      ppl->data()->SetBonusPaid(INT_MAX);
+    return false;
+  }
+
+  // what is still there keeps how it was paid
+  Money cost = 0;
+  const bool bSameHull = pship->GetBaseHullType() == phtOld;
+  if (bSameHull)
+    hullOld.price = hullOld.bonus = 0;
+  else
+    cost += pship->GetBaseHullType()->GetPrice();
+  std::vector<std::pair<IpartIGC*, Money>> partsNew;    // and what is left to pay for each
+  for (PartLinkIGC* ppl = pship->GetParts()->first(); ppl; ppl = ppl->next())
+  {
+    IpartIGC* ppart = ppl->data();
+    Paid& paid = partsOld[ppart->GetPartType()];
+    const Money kept = std::min(paid.price, ppart->GetPrice());
+    const Money keptBonus = std::min(paid.bonus, kept);
+    paid.price -= kept;
+    paid.bonus -= keptBonus;
+    ppart->SetBonusPaid(keptBonus);
+    cost += ppart->GetPrice() - kept;
+    if (ppart->GetPrice() > kept)
+      partsNew.push_back(std::make_pair(ppart, ppart->GetPrice() - kept));
+  }
+
+  // the rest goes back the way it was paid
+  Money normal = before.normal + hullOld.price - hullOld.bonus;
+  Money bonus = before.bonus + hullOld.bonus;
+  for (const std::pair<IpartTypeIGC* const, Paid>& p : partsOld)
+  {
+    normal += p.second.price - p.second.bonus;
+    bonus += p.second.bonus;
+  }
+
+  // and what is new is paid from both, bonus cash first
+  Money costBonus = std::min(cost, bonus);
+  normal -= cost - costBonus;
+  bonus -= costBonus;
+  if (!bSameHull)
+  {
+    const Money paid = std::min(costBonus, pship->GetBaseHullType()->GetPrice());
+    pship->SetHullBonusPaid(paid);
+    costBonus -= paid;
+  }
+  // Only for what is new. If a part they already had counted as paid with it instead, using that one up would leave the new one
+  // worth normal money.
+  for (const std::pair<IpartIGC*, Money>& p : partsNew)
+  {
+    const Money paid = std::min(costBonus, p.second);
+    p.first->SetBonusPaid(p.first->GetBonusPaid() + paid);
+    costBonus -= paid;
+  }
+  assert (costBonus == 0);
+
+  SetMoney(normal);
+  SetBonusMoney(bonus);
+  LogBonusCash("changed ship or parts", before, GetCash());
+  return true;
+}
+
+// tools/upgrade-test.ps1 reads the lines that these three log
+bool CFSPlayer::BuyPilotUpgrade(const char* szName)
+{
+  CFSMission* pfsMission = GetMission();
+  if (!pfsMission)
+    return false;
+
+  PilotUpgradeID puid;
+  ZString strProblem;
+  Money bonusPaid = 0, lootPaid = 0;
+  const bool bFound = FindPilotUpgrade(szName, &puid);
+  if (bFound)
+    szName = GetPilotUpgradeType(puid).szName;
+
+  if (!bFound)
+    strProblem = "there is no such upgrade";
+  else if (pfsMission->GetStage() != STAGE_STARTED || pfsMission->IsWaitingRoom() || GetSide()->GetObjectID() < 0)
+    strProblem = "upgrades are only sold in a match";
+  else if (!GetIGCShip()->GetStation())
+    strProblem = "upgrades are only sold in base";
+  else
+    strProblem = m_upgrades.Buy(puid, GetBonusMoney(), GetKeptLoot(), &bonusPaid, &lootPaid);
+
+  if (!strProblem.IsEmpty())
+  {
+    debugf("Pilot upgrades: %s was refused %s: %s. They also have $%d of normal money, mission=%x\n", GetName(), szName,
+      (PCC)strProblem, (int)GetMoney(), pfsMission->GetCookie());
+    pfsMission->GetSite()->SendChatf(NULL, CHAT_INDIVIDUAL_NOFILTER, GetShipID(), NA, "You can't buy %s: %s.", szName, (PCC)strProblem);
+    return false;
+  }
+
+  const Money moneyBefore = GetMoney();
+  const Money lootLeft = GetKeptLoot() - lootPaid;
+  SetBonusMoney(GetBonusMoney() - bonusPaid);
+  if (lootPaid > 0)
+  {
+    SetMoney(moneyBefore - lootPaid);
+    SetKeptLoot(lootLeft);      // it was spent before their other money this once
+
+    BEGIN_PFM_CREATE(g.fm, pfmMoney, S, MONEY_CHANGE)
+    END_PFM_CREATE
+    pfmMoney->sidTo = GetShipID();
+    pfmMoney->sidFrom = NA;
+    pfmMoney->dMoney = -lootPaid;
+    g.fm.SendMessages(CFSSide::FromIGC(GetSide())->GetGroup(), FM_GUARANTEED, FM_FLUSH);
+  }
+
+  debugf("Pilot upgrades: %s bought %s for $%d bonus cash and $%d kept loot, has $%d and $%d left, and owns %d: %s. Their normal money went from $%d to $%d, mission=%x\n",
+    GetName(), szName, (int)bonusPaid, (int)lootPaid, (int)GetBonusMoney(), (int)GetKeptLoot(),
+    m_upgrades.GetCount(), (PCC)m_upgrades.GetNames(), (int)moneyBefore, (int)GetMoney(), pfsMission->GetCookie());
+  pfsMission->GetSite()->SendChatf(NULL, CHAT_INDIVIDUAL_NOFILTER, GetShipID(), NA,
+    "You bought %s. You have $%d of bonus cash and $%d of kept loot left.", szName, (int)GetBonusMoney(), (int)GetKeptLoot());
+  return true;
+}
+
+void CFSPlayer::PilotUpgradesShipLost(bool bKilled, bool bWasInPod)
+{
+  const int cUpgrades = m_upgrades.GetCount();
+  if (cUpgrades == 0)
+    return;
+
+  const ZString strNames = m_upgrades.GetNames();
+  if (bKilled)
+    m_upgrades.LoseAll();
+
+  debugf("Pilot upgrades: %s was %s and %s %d: %s, mission=%x\n", GetName(),
+    !bKilled ? "podded" : bWasInPod ? "killed in the pod" : "killed without a pod", bKilled ? "lost" : "kept", cUpgrades,
+    (PCC)strNames, GetMission()->GetCookie());
+  if (bKilled)
+    GetMission()->GetSite()->SendChatf(NULL, CHAT_INDIVIDUAL_NOFILTER, GetShipID(), NA, "You lost your upgrades: %s.", (PCC)strNames);
+}
+
+void CFSPlayer::ClearPilotUpgrades(const char* szWhy)
+{
+  if (m_upgrades.GetCount() == 0 && GetBonusMoney() == 0 && GetKeptLoot() == 0)
+    return;
+
+  debugf("Pilot upgrades: %s lost %d (%s), $%d bonus cash and $%d kept loot, as %s, mission=%x\n", GetName(), m_upgrades.GetCount(),
+    (PCC)m_upgrades.GetNames(), (int)GetBonusMoney(), (int)GetKeptLoot(), szWhy,
+    GetMission() ? GetMission()->GetCookie() : 0);
+  m_upgrades.LoseAll();
+  SetBonusMoney(0);
+  SetKeptLoot(0);       // what is left of it is only normal money now
 }
 
 bool CFSPlayer::GetIsMemberOfSquad(SquadID squadID)
@@ -1458,6 +2076,4 @@ void CFSDrone::Dock(IstationIGC * pstation)
     //Drones always instantly undock
     //CFSShip::Dock(pstation);
 }
-
-
 

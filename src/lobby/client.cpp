@@ -17,9 +17,6 @@
 #include <inttypes.h>
  
 const DWORD CFLClient::c_dwID = 19680815;
-#ifndef NO_MSG_CRC
-bool g_fLogonCRC = true; 
-#endif
 
 void encodeURL( char * url,char * token) // url = output, token gets append to url
 {
@@ -56,7 +53,7 @@ static DWORD GetRegDWORD(const char* szKey, DWORD dwDefault)
   DWORD dwResult = dwDefault;
 
   HKEY  hk;
-  if (RegCreateKeyEx(HKEY_LOCAL_MACHINE, HKLM_AllLobby, 0, "", 
+  if (RegCreateKeyEx(GetServerSettingsRoot(), HKLM_AllLobby, 0, "", 
       REG_OPTION_NON_VOLATILE, KEY_READ, NULL, &hk, NULL) == ERROR_SUCCESS)
   {
     _Module.ReadFromRegistry(hk, false, szKey, &dwResult, dwDefault);
@@ -146,8 +143,12 @@ void GotLogonInfo(CQLobbyLogon * pquery)
   char * szReason = pqd->szReason;
 
   CFMConnection * pcnxn = fm.GetConnectionFromId(pqd->dwConnectionID);
+  const uint64_t steamIDSession = pqd->fSteamSession ? pqd->steamID : 0;
   if (!pcnxn)
+  {
+    EndSteamSession(steamIDSession);
     return; // nothing we can do for someone who's gone
+  }
 
   if (g_pLobbyApp->EnforceCDKey() && pqd->fValid && !pqd->fValidCode)
   {
@@ -161,9 +162,10 @@ void GotLogonInfo(CQLobbyLogon * pquery)
   if (pqd->fValid)
   {
     fm.SetDefaultRecipient(pcnxn, FM_GUARANTEED);
+    CFLClient::FromConnection(*pcnxn)->SetLoggedOn();
 
 	// BT - STEAM
-	pcnxn->SetSteamID(pqd->steamID);
+	pcnxn->SetSteamID(steamIDSession); // the session ends with the connection
 
     BEGIN_PFM_CREATE(fm, pfmLogonAck, L, LOGON_ACK)
     END_PFM_CREATE
@@ -200,6 +202,7 @@ void GotLogonInfo(CQLobbyLogon * pquery)
 
   if (!pqd->fValid)
   {
+    EndSteamSession(steamIDSession);
     BEGIN_PFM_CREATE(fm, pfmLogonNack, L, LOGON_NACK)
       FM_VAR_PARM(szReason, CB_ZTS)
     END_PFM_CREATE
@@ -215,6 +218,10 @@ void GotLogonInfo(CQLobbyLogon * pquery)
 
 const int c_cMaxPlayers = GetRegDWORD("MaxPlayersPerServer", 350);
 
+// Logons that wait for Steam. They go one at a time, and each has a thread, so more than this would only make everyone wait longer
+const LONG c_cLogonsWaitingMax = 100;
+static volatile LONG s_cLogonsWaiting = 0;
+
 //imago 9/14 // BT - STEAM
 DWORD WINAPI LogonThread(LPVOID param) {
 	CSQLQuery * pQuery = (CSQLQuery *)param;  //use the AZ legacy data & callback
@@ -226,6 +233,8 @@ DWORD WINAPI LogonThread(LPVOID param) {
 
 	CSteamValidation steamValidation(_Module.dwThreadID, iID, pQuery, pqd);
 	steamValidation.BeginSteamAuthentication();
+	LeaveCriticalSection(g_pLobbyApp->GetLogonCS()); // only the thread that entered it can leave it
+	InterlockedDecrement(&s_cLogonsWaiting);
 
 	return 0;
 }
@@ -235,7 +244,13 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
   CFLClient * pClient = CFLClient::FromConnection(cnxnFrom);
   assert(pClient);
 
-  debugf("Client: %s from <%s> at time %u\n", g_rgszMsgNames[pfm->fmid], cnxnFrom.GetName(), Time::Now());
+  debugf("Client: %s from <%s> at time %u\n", GetMessageName(pfm->fmid), cnxnFrom.GetName(), Time::Now());
+
+  if (pfm->fmid != FM_C_LOGON_LOBBY && pfm->fmid != FM_C_LOGOFF_LOBBY && !pClient->GetLoggedOn())
+  {
+    debugf("They haven't logged on - ignored\n");
+    return S_OK;
+  }
   
   switch (pfm->fmid)
   {
@@ -244,10 +259,13 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 	// Imago was here 6/26/08 7/5/08
     case FM_C_LOGON_LOBBY:
     {
+      if (pClient->GetLogonStarted())
+        break; // one is enough
+
 	  CQLobbyLogon * pquery = new CQLobbyLogon(GotLogonInfo);
       CQLobbyLogonData * pqd = pquery->GetData();
     
-      Strcpy(pqd->szCharacterName, cnxnFrom.GetName());
+      lstrcpyn(pqd->szCharacterName, cnxnFrom.GetName(), sizeof(pqd->szCharacterName)); // the game's own names always fit
       pqd->characterID = 0; // Imago get Pook to have ASGS give us these? 
 	  pqd->dwConnectionID = cnxnFrom.GetID();
 
@@ -258,15 +276,16 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 	  
 	  // Imago make the SQL stuff we're using for asgs happy
 	  pqd->dTime = pfmLogon->dwTime - Time::Now().clock();
-	  const char * strCDKey = (const char*) FM_VAR_REF(pfmLogon, ASGS_Ticket); //ASGS_Ticket, CDKey, whatever
+	  const char * strCDKey = FM_VAR_TEXT(pfmLogon, ASGS_Ticket, sizeof(pqd->szCDKey)); //ASGS_Ticket, CDKey, whatever
 	  Strcpy(pqd->szCDKey,strCDKey);
 	  pqd->fValid = fValid;
 	  pqd->fRetry = fRetry;
 
 	  // BT - STEAM
 	  ZeroMemory(&pqd->steamAuthTicket, sizeof(pqd->steamAuthTicket));
-	  memcpy(pqd->steamAuthTicket, pfmLogon->steamAuthTicket, pfmLogon->steamAuthTicketLength);
-	  pqd->steamAuthTicketLength = pfmLogon->steamAuthTicketLength;
+	  static_assert(sizeof(pqd->steamAuthTicket) >= sizeof(pfmLogon->steamAuthTicket), "a ticket has to fit");
+	  pqd->steamAuthTicketLength = GetSteamTicketSize(*pfmLogon);
+	  memcpy(pqd->steamAuthTicket, pfmLogon->steamAuthTicket, pqd->steamAuthTicketLength);
 	  pqd->steamID = pfmLogon->steamID;
 
       if (g_pAutoUpdate && pfmLogon->crcFileList != g_pAutoUpdate->GetFileListCRC())
@@ -284,6 +303,7 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
         // This is sort of a wacky case. It's the only case that's neither valid nor invalid.
         // That is, we neither send a logon ack, nor a logon nack, so we kind of have to munge things
         pthis->SendMessages(&cnxnFrom, FM_GUARANTEED, FM_FLUSH);
+        delete pquery; // nothing will finish it
         break; //client is out to autoupdate
       }
 	  
@@ -305,14 +325,18 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 			//Xynth 9/15/10 Close the connection, don't rely on client to disconnect
 			pthis->DeleteConnection(cnxnFrom);  
 
+			delete pquery;
 			break;
       }
+
+      pClient->SetLogonStarted();
 
       //Imago - Dogbones's ASGS_ON AllSrv registry entry fiasco... 8/6/09
       if (g_pLobbyApp->EnforceAuthentication() 
 		  // This is a pre shared secret, the check bypasses Steam Authentication for this client. 
 		  // This is used to allow Pigs to join the lobby.
-		  &&  ZString(pqd->szCDKey) != ZString(g_pLobbyApp->RetrieveAuthBypassCDKey())) {
+		  &&  (g_pLobbyApp->RetrieveAuthBypassCDKey()[0] == '\0' // no key is set, so nobody has it
+		    || ZString(pqd->szCDKey) != ZString(g_pLobbyApp->RetrieveAuthBypassCDKey()))) {
 	      //char mprthname[9]; 
 	      //mprSprintf(mprthname, sizeof(mprthname), "%d",pqd->dwConnectionID);
 	      //MprThread* threadp = new MprThread(doAuthentication, MPR_NORMAL_PRIORITY, (void*) pquery, mprthname); 
@@ -321,14 +345,32 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 		  // BT - STEAM
 		  debugf("Creating logon thread.\n");
 		  DWORD dum;
-		  CreateThread(NULL, 0, LogonThread, (void*)pquery, 0, &dum);
+		  HANDLE hThread = NULL;
+		  if (InterlockedIncrement(&s_cLogonsWaiting) <= c_cLogonsWaitingMax)
+		    hThread = CreateThread(NULL, 0, LogonThread, (void*)pquery, 0, &dum);
+		  if (hThread)
+		    CloseHandle(hThread); // it ends by itself
+		  else
+		  {
+		    // GotLogonInfo tells them, and closes the connection so that they can try again
+		    InterlockedDecrement(&s_cLogonsWaiting);
+		    const char * szBusy = "The lobby is too busy to check your logon. Please try again.";
+		    pqd->fValid = false;
+		    pqd->fRetry = true;
+		    pqd->szReason = new char[lstrlen(szBusy) + 1];
+		    Strcpy(pqd->szReason, szBusy);
+		    PostThreadMessage(_Module.dwThreadID, wm_sql_querydone, (WPARAM)NULL, (LPARAM)static_cast<CSQLQuery *>(pquery));
+		  }
 
       } else {
+          pClient->SetLoggedOn();
+          pthis->SetDefaultRecipient(&cnxnFrom, FM_GUARANTEED); // the list of games can take more than one packet
           BEGIN_PFM_CREATE(*pthis, pfmLogonAck, L, LOGON_ACK)
           END_PFM_CREATE
           pfmLogonAck->dwTimeOffset = pfmLogon->dwTime - Time::Now().clock();
           QueueMissions(pthis);
           g_pLobbyApp->GetFMClients().SendMessages(&cnxnFrom, FM_GUARANTEED, FM_FLUSH);
+          delete pquery;
       }
     }
     break;
@@ -344,20 +386,21 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 	{
 		int  cServers = 20; // fixed max servers (for now)
 		ServerCoreInfo* pSCI = new ServerCoreInfo[cServers];
+		ZeroMemory(pSCI, cServers * sizeof(ServerCoreInfo)); // what comes after each text is sent too
 		if (pClient->IsValid()) { //Imago 6/10 make sure the client is valid or give them empty list
 			// construct the servers list
 			ListConnections::Iterator iterCnxn(*g_pLobbyApp->GetFMServers().GetConnections());
 			int i=0;
-			while (!iterCnxn.End())
+			while (!iterCnxn.End() && i < cServers) // dont go above max allowed servers
 			{
 				CFLServer * pServerT = CFLServer::FromConnection(*iterCnxn.Value());
 				if (pServerT)
 				{
 					if (!pServerT->GetPaused() && (pServerT->GetStaticCoreMask() != 0))// server isnt paused and has at least one core
 					{
-						strcpy_s(pSCI[i].szName,sizeof(pSCI[i].szName),iterCnxn.Value()->GetName());
+						lstrcpyn(pSCI[i].szName,iterCnxn.Value()->GetName(),sizeof(pSCI[i].szName));
 						g_pLobbyApp->GetFMServers().GetIPAddress(*iterCnxn.Value(), pSCI[i].szRemoteAddress);
-						strcpy_s(pSCI[i].szLocation,sizeof(pSCI[i].szLocation),pServerT->GetLocation());
+						lstrcpyn(pSCI[i].szLocation,pServerT->GetLocation(),sizeof(pSCI[i].szLocation));
 						pSCI[i].iCurGames = pServerT->GetCurrentGamesCount();
 						pSCI[i].iMaxGames = pServerT->GetMaxGamesAllowed();
 						pSCI[i].dwCoreMask = pServerT->GetStaticCoreMask();
@@ -365,7 +408,6 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 					}
 				}
 				iterCnxn.Next();
-				if (i>cServers) break; // dont go above max allowed servers
 			}
 			cServers = i;
 		}
@@ -391,21 +433,22 @@ HRESULT LobbyClientSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
     {
 	  // KGJV #114
 	  CASTPFM(pfmCreateMissionReq, C, CREATE_MISSION_REQ, pfm);
-	  const char* szServer        = FM_VAR_REF(pfmCreateMissionReq, Server);
-	  const char* szAddr          = FM_VAR_REF(pfmCreateMissionReq, Address);
-	  const char* szIGCStaticFile = FM_VAR_REF(pfmCreateMissionReq, IGCStaticFile);
-	  const char* szGameName      = FM_VAR_REF(pfmCreateMissionReq, GameName);
+	  const char* szServer        = FM_VAR_TEXT(pfmCreateMissionReq, Server, c_cbBuff);
+	  const char* szAddr          = FM_VAR_TEXT(pfmCreateMissionReq, Address, c_cbBuff);
+	  const char* szIGCStaticFile = FM_VAR_TEXT(pfmCreateMissionReq, IGCStaticFile, c_cbFileName);
+	  const char* szGameName      = pfmCreateMissionReq->cbGameName ? FM_VAR_TEXT(pfmCreateMissionReq, GameName, c_cbNewGameName) : "";
+	  const bool  fComplete       = szServer && szAddr && szIGCStaticFile && szGameName; // if not, no server is found below
 
       // Find the server to host the game on
       CFLServer * pServerMin = NULL;
 	  debugf("Received mission creation request from %s - create %s with %s on %s\n",
 		  cnxnFrom.GetName(),
-		  szGameName,
-		  szIGCStaticFile,
-		  szServer);
+		  fComplete ? szGameName : "(damaged)",
+		  fComplete ? szIGCStaticFile : "(damaged)",
+		  fComplete ? szServer : "(damaged)");
 	  // loop thru servers
 	  ListConnections::Iterator iterCnxn(*g_pLobbyApp->GetFMServers().GetConnections());
-      while (!iterCnxn.End())
+      while (fComplete && !iterCnxn.End())
       {
         CFLServer * pServerT = CFLServer::FromConnection(*iterCnxn.Value());
 		if (pServerT) // valid
@@ -558,7 +601,7 @@ HRESULT LobbyClientSite::OnDestroyConnection(FedMessaging * pthis, CFMConnection
   g_pLobbyApp->GetCounters()->cLogoffs++;
 
   // BT - STEAM
-  SteamGameServer()->EndAuthSession(CSteamID(cnxn.GetSteamID()));
+  EndSteamSession(cnxn.GetSteamID());
 
   delete CFLClient::FromConnection(cnxn);
   return S_OK;
@@ -583,26 +626,15 @@ int LobbyClientSite::OnMessageBox(FedMessaging * pthis, const char * strText, co
 void LobbyClientSite::OnBadCRC(FedMessaging * pthis, CFMConnection & cnxn, BYTE * pMsg, DWORD cbMsg)
 {
   char buf[256];
-  // We don't KNOW it's a logon, but let's assume it is (it's ok if it's not)
-  FMD_C_LOGON_LOBBY * pfmLogon = (FMD_C_LOGON_LOBBY *) pMsg;
-  if (pfmLogon->fmid == FM_C_LOGON_LOBBY && 
-    cbMsg == sizeof(FMD_C_LOGON_LOBBY) + pfmLogon->cbZoneTicket) // we'll accept it, just so that we can auto-update
-  {
-    // there can never be a piggy-backed message w/ FM_C_LOGON_LOBBY
-    g_fLogonCRC = false;
-    OnAppMessage(pthis, cnxn, pfmLogon);
-  }
-  else
-  {
-    wsprintf(buf, "HEY! We got a corrupt message!\nPlayer=%s(%d), "
-           "cbmsg=%d, fmid=%d, total packet size=%d.\n"
-           "Copy the above line to crashplayers.txt on \\\\zoneagga01. Going to drop player now.\n", 
-           cnxn.GetName(), cnxn.GetID(),
-           cbMsg >= 2 ? pfmLogon->cbmsg : 0, cbMsg >= 4 ? pfmLogon->fmid : 0, cbMsg);
+  const FEDMESSAGE * pfm = (const FEDMESSAGE *) pMsg;
+  wsprintf(buf, "HEY! We got a corrupt message!\nPlayer=%.32s(%d), "
+         "cbmsg=%d, fmid=%d, total packet size=%d.\n"
+         "Copy the above line to crashplayers.txt on \\\\zoneagga01. Going to drop player now.\n",
+         cnxn.GetName(), cnxn.GetID(),
+         cbMsg >= 2 ? pfm->cbmsg : 0, cbMsg >= 4 ? pfm->fmid : 0, cbMsg);
 
-    OnMessageBox(pthis, buf, "AllLobby", 0);
-    pthis->DeleteConnection(cnxn); // bye bye now
-  }
+  OnMessageBox(pthis, buf, "AllLobby", 0);
+  pthis->DeleteConnection(cnxn); // bye bye now
 }
 #endif
 

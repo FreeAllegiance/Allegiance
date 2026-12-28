@@ -12,6 +12,7 @@
 #define _MESSAGES_LS_H_
 
 #include "MessageCore.h"
+#include <string>
 
 // Imago updated for R5 8/6/09
 #define LOBBYVER_LS 12 // If you change this file, increment this // #2 6/10 // #62 7/10 // ACSS 5/2012
@@ -49,12 +50,45 @@ END_FEDMSG
 DEFINE_FEDMSG(S, LOGOFF_LOBBY, 202) 
 END_FEDMSG
 
+// Whether an address is the one in the lobby's settings, which can have a port, spaces or a comment after it
+inline bool IsSameServerAddress(const char * szAddress, const char * szSetting)
+{
+  const size_t cch = strlen(szAddress);
+  if (cch == 0 || strncmp(szAddress, szSetting, cch) != 0)
+    return false;
+  const char chNext = szSetting[cch];
+  return chNext != '.' && !(chNext >= '0' && chNext <= '9');
+}
+
+// Encodes a text for one field of a web form or address
+inline std::string EscapeFormField(const std::string & str)
+{
+  static const char c_szHex[] = "0123456789ABCDEF";
+  std::string strOut;
+  for (size_t i = 0; i < str.size(); i++)
+  {
+    const unsigned char ch = static_cast<unsigned char>(str[i]);
+    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+        || ch == '-' || ch == '_' || ch == '.' || ch == '~')
+      strOut += static_cast<char>(ch);
+    else
+    {
+      strOut += '%';
+      strOut += c_szHex[ch >> 4];
+      strOut += c_szHex[ch & 15];
+    }
+  }
+  return strOut;
+}
+
+const int c_cbNewGameName = 65; // the room a game server has for a game's name. The lobby doesn't have igc.h, where this is c_cbGameName
+
 DEFINE_FEDMSG(L, CREATE_MISSION_REQ, 203)
     FM_VAR_ITEM(GameName);   // KGJV #114 - actually it's game name now
 	FM_VAR_ITEM(IGCStaticFile); // KGJV #114
     DWORD dwCookie; // server will return this when mission is created so we know which is which
                     // this is only guaranteed to be unique among currently running missions
-                    // Really a CFLServer*
+                    // The lobby's number for the mission
     // The lobby expects a lobbymissioninfo in response to this.
 END_FEDMSG
 
@@ -66,7 +100,7 @@ END_FEDMSG
 DEFINE_FEDMSG(L, NEW_MISSION_ACK, 205) // Sent for missions created by servers that were not player-created.
                                        // E.g., object model-created. no one will be able to join until the server gets this
     DWORD dwIGCMissionID; // this is what was passed up in FM_S_NEW_MISSION
-    DWORD dwCookie; // pointer to a lobby mission
+    DWORD dwCookie; // the lobby's number for the mission
     // The lobby expects a lobbymissioninfo in response to this.
 END_FEDMSG
 

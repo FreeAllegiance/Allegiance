@@ -364,7 +364,7 @@ STDMETHODIMP CAdminServer::put_LobbyServer(BSTR bstrLobbyServer)
     // Save the new LobbyServer value to the registry
     #if !defined(ALLSRV_STANDALONE)
       CRegKey key;
-      LONG lr = key.Open(HKEY_LOCAL_MACHINE, HKLM_FedSrv);
+      LONG lr = key.Open(GetServerSettingsRoot(), HKLM_FedSrv);
       if (ERROR_SUCCESS != lr)
       {
         g.fmLobby.Shutdown();
@@ -467,7 +467,7 @@ STDMETHODIMP CAdminServer::put_PublicLobby(VARIANT_BOOL bPublic)
           #if defined(MONOLITHIC_DPLAY) && defined(ALLSRV_STANDALONE)
             , false
           #endif
-          );
+          , g.dwServerPort );
 
       if (FAILED(hr))
       {
@@ -529,7 +529,7 @@ STDMETHODIMP CAdminServer::put_PublicLobby(VARIANT_BOOL bPublic)
           #if defined(MONOLITHIC_DPLAY) && defined(ALLSRV_STANDALONE)
             , false
           #endif
-          );
+          , g.dwServerPort );
       if (FAILED(hr))
       {
         #if !defined(ALLSRV_STANDALONE)

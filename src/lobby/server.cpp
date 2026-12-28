@@ -39,11 +39,10 @@ bool IsServerAllowed(const char *ip)
     GetPrivateProfileString(c_szCfgApp, "FilterType", "", 
                                   ftStr, sizeof(ftStr), config_file_name);
 
-	int numServers=0, ipLen=0, ftLen=0, i=0;
+	int numServers=0, ftLen=0, i=0;
 	bool bFilterTypeAllow=true;
 	char key[128];
 	
-	ipLen = strlen(ip);
     ftLen =	strlen(ftStr);
 
 	if (ftLen>0) {
@@ -58,7 +57,7 @@ bool IsServerAllowed(const char *ip)
 			sprintf(key,"Server%d",i);
 			GetPrivateProfileString(c_szCfgApp, key, "", 
                                   szStr, sizeof(szStr), config_file_name);
-			if (!strncmp(ip,szStr,ipLen)) {
+			if (IsSameServerAddress(ip,szStr)) {
 			// found match in list now figure out if we block it or allow it	
 			   if (bFilterTypeAllow) return true;
 			   else return false;
@@ -82,6 +81,12 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
   assert(pServer);
 
   cnxnFrom.ResetAbsentCount();
+
+  if (pfm->fmid != FM_S_LOGON_LOBBY && !pServer->GetApproved())
+  {
+    debugf("%s from server %s, which hasn't logged on - ignored\n", GetMessageName(pfm->fmid), cnxnFrom.GetName());
+    return S_OK;
+  }
   
   switch (pfm->fmid)
   {
@@ -89,9 +94,12 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
     {
       CASTPFM(pfmLogon, S, LOGON_LOBBY, pfm);
 	  pfmLogon->cbvStaticCoreInfo;
-	  char szRemote[64];
-      if (pfmLogon->verLobby == LOBBYVER_LS)
+	  char szRemote[64] = "";
+	  pthis->GetIPAddress(cnxnFrom, szRemote);
+	  // the address first, so that nothing is kept from a server that isn't allowed. Loopback always is.
+      if (pfmLogon->verLobby == LOBBYVER_LS && (!strncmp("127.0.0.1",szRemote,9) || IsServerAllowed(szRemote)))
       {
+        pServer->SetApproved();
         if(pfmLogon->dwPort != 0)						// A port of 0 means the server couldn't find out its listening port
           pServer->SetServerPort(pfmLogon->dwPort);
         else
@@ -99,17 +107,15 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 		//KGJV #114
 		// fill in StaticCoreInfo
 		StaticCoreInfo* pcoreinfo  = (StaticCoreInfo*)FM_VAR_REF(pfmLogon, vStaticCoreInfo);
-		pServer->SetStaticCoreInfo(pfmLogon->cStaticCoreInfo, pcoreinfo);
+		pServer->SetStaticCoreInfo(GetUsableCoreCount(pfmLogon->cStaticCoreInfo, pfmLogon->cbvStaticCoreInfo), pcoreinfo);
 		//Imago: reorganized some stuff to get a better debug message		
 		// location
-		char * szLoc =  FM_VAR_REF(pfmLogon, szLocation);
-		pServer->SetLocation(szLoc);
+		// (each of these is empty if the server left it out or it's damaged, and cut off if it's too long)
+		pServer->SetLocation(FM_VAR_TEXT(pfmLogon, szLocation, c_cbBuff));
 		//Imago #2 6/10
-		char * szPrivilegedUsers =  FM_VAR_REF(pfmLogon, szPrivilegedUsers);
-		pServer->SetPrivilegedUsers(szPrivilegedUsers);
+		pServer->SetPrivilegedUsers(FM_VAR_TEXT(pfmLogon, szPrivilegedUsers, c_cbBuff));
 		//Imago #62 6/10
-		char * szVersion =  FM_VAR_REF(pfmLogon, szServerVersion);
-		pServer->SetVersion(szVersion);
+		pServer->SetVersion(FM_VAR_TEXT(pfmLogon, szServerVersion, c_cbBuff));
 		// max games
 		pServer->SetMaxGamesAllowed(pfmLogon->MaxGames);
 		
@@ -118,18 +124,13 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 
 		// rebuild the master core list
 		g_pLobbyApp->BuildStaticCoreInfo();
-		// break; mmf took out break so we can check ip below
-		// KGJV moved mmf's stuff inside lobby version check
-		// mmf add check to see if they are an allowed or blocked server
 
-		  pthis->GetIPAddress(cnxnFrom, szRemote);
 		  debugf("FM_S_LOGON_LOBBY: %s:%d loc:%s #games:%i\n",&szRemote,pfmLogon->dwPort,pServer->GetLocation(),pfmLogon->CurGames);
 		  
 		  // BT - STEAM
-		  g_pLobbyApp->CheckAndUpdateDrmHashes(true);
+		  g_pLobbyApp->CheckAndUpdateDrmHashes(&cnxnFrom); // only the new one
 
-		  if (!strncmp("127.0.0.1",szRemote,9)) break;  // check for loopback and always allow
-		  if (IsServerAllowed(szRemote)) break;
+		  break;
 	  }
 
 	  char * szReason;
@@ -159,7 +160,7 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
       BEGIN_PFM_CREATE(*pthis, pfmNewMissionAck, L, NEW_MISSION_ACK)
       END_PFM_CREATE
       pfmNewMissionAck->dwIGCMissionID = pfmNewMission->dwIGCMissionID;
-      pfmNewMissionAck->dwCookie = (DWORD) pMission;
+      pfmNewMissionAck->dwCookie = pMission->GetCookie();
       pthis->SendMessages(&cnxnFrom, FM_GUARANTEED, FM_FLUSH);
       // we won't broadcast it until the server sends us a lobby mission info, when it's good and ready
 	  debugf("FM_S_NEW_MISSION id:%d cookie:%d\n",pfmNewMissionAck->dwIGCMissionID,pfmNewMissionAck->dwCookie);
@@ -169,7 +170,7 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
     case FM_LS_LOBBYMISSIONINFO:
     {
       CASTPFM(pfmLobbyMissionInfo, LS, LOBBYMISSIONINFO, pfm);
-      CFLMission * pMission = CFLMission::FromCookie(pfmLobbyMissionInfo->dwCookie);
+      CFLMission * pMission = CFLMission::FromCookie(pfmLobbyMissionInfo->dwCookie, pServer);
       if (pMission) // if it's already gone away--just ignore it. 
       {		  
 		  //Imago 6/26/08
@@ -179,14 +180,22 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 
 			//KGJV #114 - server didnt fill szServerAddr but only reserved the bits. We fill it here.
 			debugf("FM_LS_LOBBYMISSIONINFO:%d (pmission:%x cookie:%x) sent cookie:%x connected?%i\n",pfmLobbyMissionInfo->dwPort,pMission,pfmLobbyMissionInfo->dwCookie,pfmLobbyMissionInfo->dwCookie,(pthis->IsConnected()) ? 1 : 0);  
-			char szAddr[64];
+			char szAddr[64] = "";
 			pthis->GetIPAddress(cnxnFrom, szAddr); // get the real addr
 			debugf("\tFM_LS_LOBBYMISSIONINFO:%s sent port %d\n",&szAddr,pfmLobbyMissionInfo->dwPort);		
-			char *pfmdata = FM_VAR_REF(pfmLobbyMissionInfo, szServerAddr); // get the addr in the message	  
-			Strcpy(pfmdata,szAddr); // overwrite with the real addr
+			char *pfmdata = FM_VAR_REF(pfmLobbyMissionInfo, szServerAddr); // get the addr in the message
+			if (strlen(szAddr) < pfmLobbyMissionInfo->cbszServerAddr)
+				Strcpy(pfmdata,szAddr); // overwrite with the real addr
+			else
+				pfmLobbyMissionInfo->cbszServerAddr = 0;
 
 			//end move code
 
+		if (!IsUsableMissionInfo(*pfmLobbyMissionInfo))
+		{
+			debugf("\tdamaged - message ignored\n");
+			break;
+		}
         pMission->SetLobbyInfo(pfmLobbyMissionInfo);
         pMission->NotifyCreator();
       }
@@ -197,7 +206,7 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
     case FM_LS_MISSION_GONE:
     {
       CASTPFM(pfmMissionGone, LS, MISSION_GONE, pfm);
-      CFLMission * pMission = CFLMission::FromCookie(pfmMissionGone->dwCookie);
+      CFLMission * pMission = CFLMission::FromCookie(pfmMissionGone->dwCookie, pServer);
 	  debugf("deleting GONE mission: %x\n",pfmMissionGone->dwCookie);
       pServer->DeleteMission(pMission);
     }
@@ -211,12 +220,12 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
     case FM_S_PLAYER_JOINED:
     {
       CASTPFM(pfmPlayerJoined, S, PLAYER_JOINED, pfm);
-      CFLMission * pMission = CFLMission::FromCookie(pfmPlayerJoined->dwMissionCookie);
+      CFLMission * pMission = CFLMission::FromCookie(pfmPlayerJoined->dwMissionCookie, pServer);
       const char* szCharacterName = FM_VAR_REF(pfmPlayerJoined, szCharacterName);
-      const char* szCDKey = FM_VAR_REF(pfmPlayerJoined, szCDKey);
-	  const char* szAddress = FM_VAR_REF(pfmPlayerJoined, szAddress);
+      const char* szCDKey = FM_VAR_TEXT(pfmPlayerJoined, szCDKey, c_cbBuff);
+	  const char* szAddress = FM_VAR_TEXT(pfmPlayerJoined, szAddress, c_cbBuff);
 
-      if (NULL == szCharacterName || '\0' != szCharacterName[pfmPlayerJoined->cbszCharacterName-1])
+      if (NULL == szCharacterName || '\0' != szCharacterName[pfmPlayerJoined->cbszCharacterName-1] || '\0' == szCharacterName[0])
           /* || NULL == szCDKey || '\0' != szCDKey[pfmPlayerJoined->cbszCDKey-1]  
 		  Imago 6/25/08 removed above
 		  */ 
@@ -233,7 +242,7 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
       }
       else
       {
-        if (g_pLobbyApp->EnforceCDKey())
+        if (g_pLobbyApp->EnforceCDKey() && szCDKey)
         {
           char * szUnencryptedCDKey = (char*)_alloca(strlen(szCDKey) + 1);
           ZUnscramble(szUnencryptedCDKey, szCDKey, szCharacterName);
@@ -249,10 +258,10 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
     case FM_S_PLAYER_QUIT:
     {
       CASTPFM(pfmPlayerQuit, S, PLAYER_QUIT, pfm);
-      CFLMission * pMission = CFLMission::FromCookie(pfmPlayerQuit->dwMissionCookie);
+      CFLMission * pMission = CFLMission::FromCookie(pfmPlayerQuit->dwMissionCookie, pServer);
       const char* szCharacterName = FM_VAR_REF(pfmPlayerQuit, szCharacterName);
 
-      if (NULL == szCharacterName || '\0' != szCharacterName[pfmPlayerQuit->cbszCharacterName-1])
+      if (NULL == szCharacterName || '\0' != szCharacterName[pfmPlayerQuit->cbszCharacterName-1] || '\0' == szCharacterName[0])
       {
         // corrupt data
         g_pLobbyApp->GetSite()->LogEvent(EVENTLOG_ERROR_TYPE, LE_CorruptPlayerQuitMsg,
@@ -277,12 +286,18 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 	{
 		CASTPFM(pfmPlayerRankRequest, LS, PLAYER_RANK, pfm);
 
-		const char* szCharacterName = FM_VAR_REF(pfmPlayerRankRequest, szCharacterName);
-		const char* szReason = FM_VAR_REF(pfmPlayerRankRequest, szReason);
-		const char* szPassword = FM_VAR_REF(pfmPlayerRankRequest, szPassword);
-		const char* szCDKey = FM_VAR_REF(pfmPlayerRankRequest, szCDKey);
+		const char* szCharacterName = FM_VAR_TEXT(pfmPlayerRankRequest, szCharacterName, c_cbName);
+		const char* szReason = FM_VAR_TEXT(pfmPlayerRankRequest, szReason, c_cbBuff);
+		const char* szPassword = FM_VAR_TEXT(pfmPlayerRankRequest, szPassword, c_cbBuff);
+		const char* szCDKey = FM_VAR_TEXT(pfmPlayerRankRequest, szCDKey, c_cbBuff);
 
-		char szRankName[50];
+		if (!szCharacterName)
+		{
+			debugf("Rank request without a name from %s\n", cnxnFrom.GetName());
+			break;
+		}
+
+		char szRankName[50] = "";
 		int rankNameLen = sizeof(szRankName);
 		int rank = 0;
 		double sigma = 0;
@@ -303,9 +318,7 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 			
 			if(result.size() > 4)
 			{
-				char rankString[50];
-				sprintf(rankString, "%s", result[4].str().c_str());
-				rank = atoi(rankString);
+				rank = atoi(result[4].str().c_str());
 			}
 		}
 		
@@ -331,7 +344,7 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 		pfmPlayerRankResponse->commandSigma = commandSigma;
 		pfmPlayerRankResponse->commandMu = commandMu;
 		
-		debugf("Client: %s from <%s> at time %u. Rank: %ld\n", g_rgszMsgNames[pfm->fmid], cnxnFrom.GetName(), Time::Now(), pfmPlayerRankResponse->rank);
+		debugf("Client: %s from <%s> at time %u. Rank: %ld\n", GetMessageName(pfm->fmid), cnxnFrom.GetName(), Time::Now(), pfmPlayerRankResponse->rank);
 
 		pthis->SendMessages(&cnxnFrom, FM_GUARANTEED, FM_FLUSH);
 
@@ -343,6 +356,11 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 	{
 		CASTPFM(pfmLogChatMessage, S, LOG_CHAT_MESSAGE, pfm);
 
+		if (!FM_VAR_TEXT_OK(pfmLogChatMessage, MissionName) || !FM_VAR_TEXT_OK(pfmLogChatMessage, SourceName)
+			|| !FM_VAR_TEXT_OK(pfmLogChatMessage, TargetName) || !FM_VAR_TEXT_OK(pfmLogChatMessage, Message)
+			|| !FM_VAR_TEXT_OK(pfmLogChatMessage, SourceIP))
+			break; // damaged
+
 		std::string missionName = FM_VAR_REF_STDSTRING(pfmLogChatMessage, MissionName);
 		std::string sourceName = FM_VAR_REF_STDSTRING(pfmLogChatMessage, SourceName);
 		std::string targetName = FM_VAR_REF_STDSTRING(pfmLogChatMessage, TargetName);
@@ -352,17 +370,16 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 		debugf("%s %s->%s: %s\n", missionName.c_str(), sourceName.c_str(), targetName.c_str(), message.c_str());
 
 		std::string url = g_pLobbyApp->GetChatLogUploadUrl();
-		std::string host = url.substr(0, url.find_first_of("/", 8));
-		std::string path = url.substr(url.find_first_of("/", 8));
-		httplib::Client client(host);
+		if (url.empty())
+			break; // this lobby doesn't upload chat
 		
-		std::string postData = "apiKey=" + std::string(g_pLobbyApp->GetApiKey());
+		std::string postData = "apiKey=" + EscapeFormField(g_pLobbyApp->GetApiKey());
 		
-		postData += "&missionName=" + missionName;
-		postData += "&sourceName=" + sourceName;
-		postData += "&targetName=" + sourceName;
+		postData += "&missionName=" + EscapeFormField(missionName);
+		postData += "&sourceName=" + EscapeFormField(sourceName);
+		postData += "&targetName=" + EscapeFormField(targetName);
 
-		postData += "&sourceIP=" + sourceIP;
+		postData += "&sourceIP=" + EscapeFormField(sourceIP);
 
 		char steamID[256];
 		sprintf(steamID, "%" PRIu64, pfmLogChatMessage->sourceSteamID);
@@ -371,11 +388,24 @@ HRESULT LobbyServerSite::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxn
 		sprintf(steamID, "%" PRIu64, pfmLogChatMessage->targetSteamID);
 		postData += "&targetSteamID=" + std::string(steamID);
 
-		postData += "&message=" + message;
+		postData += "&message=" + EscapeFormField(message);
 
-		httplib::Result result = client.Post(path, postData, "application/x-www-form-urlencoded");
-		int response = result->status;
+		try
+		{
+			std::string host = url.substr(0, url.find_first_of("/", 8));
+			std::string path = url.substr(url.find_first_of("/", 8));
+			httplib::Client client(host);
+			client.set_connection_timeout(c_cSecondsWebService); // everyone in the lobby waits for this
+			client.set_read_timeout(c_cSecondsWebService);
 
+			httplib::Result result = client.Post(path, postData, "application/x-www-form-urlencoded");
+			if (!result)
+				debugf("Chat log upload failed: no answer\n");
+		}
+		catch (const std::exception & e)
+		{
+			debugf("Chat log upload failed: %s. Is its address right? It has to start with http://\n", e.what());
+		}
 
 		break;
 	}
@@ -442,7 +472,8 @@ int LobbyServerSite::OnMessageBox(FedMessaging * pthis, const char * strText, co
 #ifndef NO_MSG_CRC
 void LobbyServerSite::OnBadCRC(FedMessaging * pthis, CFMConnection & cnxn, BYTE * pMsg, DWORD cbMsg)
 {
-  assert(0); // we should never get a bad crc from one of our own servers.
+  debugf("Damaged message (%u bytes) from server %s - disconnecting it.\n", cbMsg, cnxn.GetName());
+  pthis->DeleteConnection(cnxn); // its games leave the list. It can connect again
 }
 #endif
 
@@ -526,6 +557,8 @@ void CFLServer::Pause(bool fPause)
     g_pLobbyApp->GetSite()->LogEvent(EVENTLOG_INFORMATION_TYPE, LE_ServerPause,
         GetConnection()->GetName());
 
+    // these can take more than one packet too
+    g_pLobbyApp->GetFMClients().SetDefaultRecipient(g_pLobbyApp->GetFMClients().Everyone(), FM_GUARANTEED);
     while (!iter.End())
     { 
       BEGIN_PFM_CREATE(g_pLobbyApp->GetFMClients(), pfmMissionGone, LS, MISSION_GONE)
@@ -540,6 +573,8 @@ void CFLServer::Pause(bool fPause)
     g_pLobbyApp->GetSite()->LogEvent(EVENTLOG_INFORMATION_TYPE, LE_ServerContinue, 
         GetConnection()->GetName());
 
+    // the games can take more than one packet
+    g_pLobbyApp->GetFMClients().SetDefaultRecipient(g_pLobbyApp->GetFMClients().Everyone(), FM_GUARANTEED);
     while (!iter.End())
     {
       FMD_LS_LOBBYMISSIONINFO * plmi = iter.Value()->GetMissionInfo();

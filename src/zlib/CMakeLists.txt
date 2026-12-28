@@ -3,7 +3,7 @@ SET_MODULE("zlib")
 INCLUDE_DIRECTORIES(../Inc)
 
 SET(Zlib_SRC
-    StackTracer.cpp
+    crashlog.cpp
     Win32app.cpp
     color.cpp
     event.cpp

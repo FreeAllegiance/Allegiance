@@ -11,6 +11,7 @@
 */
 
 #include    "mapmakerigc.h"
+#include    "../Inc/modernmaps.h"
 
 
 //
@@ -337,6 +338,68 @@ static bool OkToRemove(const ClusterListIGC*    pclusters, IwarpIGC* pwarp)
     return EnoughPaths(pclusterBackTrack, bVisited, pclusters, pwarp, 2);
 }
 
+bool TryModernMap(Time now, const MissionParams* pmp, ImissionIGC* mission)
+{
+    if (!c_bModernMaps || pmp->nTeams != 2)
+        return false;
+
+    int kind = ModernKind(pmp->szCustomMapFile);
+    if (kind < 0)
+        return false;
+
+    ModernMap map = MakeModernMap(kind, (unsigned)now.clock());
+    if (!ValidModernMap(kind, map))
+    {
+        map = MakeModernMap(kind, 0);
+        if (!ValidModernMap(kind, map))
+            return false;
+    }
+
+    class CmapMakerModernIGC : public CmapMakerIGC
+    {
+        public:
+            explicit CmapMakerModernIGC(const ModernMap& layout)
+            {
+                m_modern = &layout;
+            }
+
+            VOID GenerateLayout(CMapData* data) override
+            {
+                const SectorID n = (SectorID)m_modern->sectors.size();
+                data->SetTeamClustersPerTeam(1);
+                data->SetNeutralClustersPerTeam(0);
+                data->SetOtherClusters(n - 2);
+
+                for (SectorID i = 0; i < n; ++i)
+                {
+                    SideID side = i == 0 ? 0 : (i == n - 1 ? 1 : NA);
+                    IclusterIGC* cluster = side == NA ? GenerateNeutralCluster(data, i)
+                                                     : GenerateTeamCluster(data, i);
+                    data->SetCluster(i, cluster, side);
+                    cluster->Release();
+                }
+                for (auto link : m_modern->links)
+                    LinkClusters(data, (SectorID)link.a, (SectorID)link.b);
+            }
+
+            VOID GenerateTeamClusterScreenPosition(CMapData*, DataClusterIGC* pdc, SectorID sID) override
+            {
+                const ModernSector& point = m_modern->sectors[sID];
+                pdc->screenX = point.x / 180.0f;
+                pdc->screenY = point.y / 180.0f;
+            }
+
+            VOID GenerateNeutralClusterScreenPosition(CMapData* data, DataClusterIGC* pdc, SectorID sID) override
+            {
+                GenerateTeamClusterScreenPosition(data, pdc, sID);
+            }
+    };
+
+    CmapMakerModernIGC maker(map);
+    maker.GenerateMission(now, pmp, mission);
+    return true;
+}
+
 VOID CmapMakerIGC::GenerateMission(Time now,
                                     const MissionParams * pmp,
                                     ImissionIGC * pMission)
@@ -369,6 +432,24 @@ VOID CmapMakerIGC::GenerateMission(Time now,
             const WarpListIGC*  pwarps = pcluster->GetWarps();
             if (pwarps->n() != 0)
             {
+                if (m_modern)
+                {
+                    const float r = 0.6f * majorRadius;
+                    for (WarpLinkIGC* pwl = pwarps->first(); pwl != NULL; pwl = pwl->next())
+                    {
+                        IwarpIGC* pwarp = pwl->data();
+                        int degrees = ModernDegrees(*m_modern, pcluster->GetObjectID(),
+                                                    pwarp->GetDestination()->GetCluster()->GetObjectID());
+                        float angle = degrees * pi / 180.0f;
+                        Vector position(r * cos(angle), r * sin(angle), 0.0f);
+                        pwarp->SetPosition(position);
+                        Orientation o(-position);
+                        pwarp->SetOrientation(o);
+                        pwarp->GetHitTest()->UpdateStaticBB();
+                    }
+                    continue;
+                }
+
                 float   nWarps = (float)(pwarps->n());
 
                 const int c_maxWarps = 10;
@@ -424,7 +505,7 @@ VOID CmapMakerIGC::GenerateMission(Time now,
     }
 
     //Randomize the map if appropriate
-    if (pmp->iRandomEncounters > 1)
+    if (!m_modern && pmp->iRandomEncounters > 1)
     {
         const WarpListIGC*      pwarpList = pMission->GetWarps();
         IwarpIGC**  pwarps = (IwarpIGC**)(alloca(pwarpList->n() * sizeof(IwarpIGC*)));

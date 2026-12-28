@@ -70,6 +70,7 @@ public:
           void          CalcBounds();
           void          Render(Context* pcontext);
           TRef<Surface> GetSurface();
+          bool          CanKeepDrawing() override { return true; }
 
     //
     // Value methods
@@ -261,6 +262,7 @@ public:
 
     void CalcBounds();
     void Render(Context* pcontext);
+    bool CanKeepDrawing() override { return true; }
 
     //
     // Value members
@@ -342,6 +344,8 @@ public:
 
     void AddImage(Image* pimage);
     void AddImageToTop(Image* pimage);
+    // For one that is in the group: it lies over the others from now on, and the mouse doesn't let go of it
+    void MoveImageToTop(Image* pimage);
     void RemoveImage(Image* pimage);
 
     //
@@ -350,6 +354,7 @@ public:
 
     void CalcBounds();
     void Render(Context* pcontext);
+    bool CanKeepDrawing() override { return true; }
 
     //
     // Value members

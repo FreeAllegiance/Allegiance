@@ -804,6 +804,22 @@ public:
 
     ~CHTTPSessionImpl() override
     {
+        // The owner is going away, so don't report anything more to it.
+        m_pUpdateSink = nullptr;
+
+        // Closing the handles makes a blocked InternetOpenUrl or read return, so the download thread ends by itself.
+        SetEvent(m_eventKillDownload);
+        if (m_hInternetSession)
+        {
+            InternetCloseHandle(m_hInternetSession);
+            m_hInternetSession = nullptr;
+        }
+        if (m_hFileConnection)
+        {
+            InternetCloseHandle(m_hFileConnection);
+            m_hFileConnection = nullptr;
+        }
+        KillDownload();
     }
 
     bool ConstructionSuccess()
@@ -834,7 +850,8 @@ public:
             {
                 cTries++;
                 debugf("Failed to open URL(%s) for download, try #%d\n", *m_pszFileList, cTries);
-                Sleep(500);
+                if (WaitForSingleObject(m_eventKillDownload, 500) == WAIT_OBJECT_0)
+                    return false;
                 if(cTries >= 5) 
                 {
                    DoErrorInThread("Failed to open file for download.");

@@ -1,0 +1,1704 @@
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+frame 0, every call
+device1 = 64x48 X8R8G8B8, back buffers=1, smoothing=4/0, swap=1, windowed=1, depth=D24X8, flags=0x0, rate=0, interval=0x0
+-- a texture of each format
+device1.CreateTexture(40x24, levels=0, usage=0x400, X8R8G8B8, MANAGED, made texture1) -> S_OK
+texture1.GetLevelDesc(level=0, X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 40x24) -> S_OK
+texture1.SetAutoGenFilterType(0) -> S_OK
+-- 40x24 in 64x32, format 22
+texture1.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture1.UnlockRect(level=0, 3840 bytes #f1e5a420fc685190) -> S_OK
+texture1.GenerateMipSubLevels()
+texture1.LockRect(level=0, rect=(4,2,20,9), flags=0x0) -> S_OK
+texture1.UnlockRect(level=0, 448 bytes #7cb4e2b700c7b487) -> S_OK
+texture1.GenerateMipSubLevels()
+device1.SetTexture(1, texture1) -> S_OK
+device1.CreateTexture(40x24, levels=0, usage=0x400, A8R8G8B8, MANAGED, made texture2) -> S_OK
+texture2.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 40x24) -> S_OK
+texture2.SetAutoGenFilterType(0) -> S_OK
+-- 40x24 in 64x32, format 21
+texture2.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture2.UnlockRect(level=0, 3840 bytes #3e4c9aa3dd038998) -> S_OK
+texture2.GenerateMipSubLevels()
+texture2.LockRect(level=0, rect=(4,2,20,9), flags=0x0) -> S_OK
+texture2.UnlockRect(level=0, 448 bytes #7cb4e2b700c7b487) -> S_OK
+texture2.GenerateMipSubLevels()
+device1.SetTexture(1, texture2) -> S_OK
+device1.CreateTexture(40x24, levels=0, usage=0x400, R5G6B5, MANAGED, made texture3) -> S_OK
+texture3.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 40x24) -> S_OK
+texture3.SetAutoGenFilterType(0) -> S_OK
+-- 40x24 in 64x32, format 23
+texture3.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture3.UnlockRect(level=0, 1920 bytes #70a6254b870b0eef) -> S_OK
+texture3.GenerateMipSubLevels()
+texture3.LockRect(level=0, rect=(4,2,20,9), flags=0x0) -> S_OK
+texture3.UnlockRect(level=0, 224 bytes #829fdbc1dd4ccaef) -> S_OK
+texture3.GenerateMipSubLevels()
+device1.SetTexture(1, texture3) -> S_OK
+device1.CreateTexture(40x24, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture4) -> S_OK
+texture4.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 40x24) -> S_OK
+texture4.SetAutoGenFilterType(0) -> S_OK
+-- 40x24 in 64x32, format 25
+texture4.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture4.UnlockRect(level=0, 1920 bytes #de56f615e89f98fc) -> S_OK
+texture4.GenerateMipSubLevels()
+texture4.LockRect(level=0, rect=(4,2,20,9), flags=0x0) -> S_OK
+texture4.UnlockRect(level=0, 224 bytes #829fdbc1dd4ccaef) -> S_OK
+texture4.GenerateMipSubLevels()
+device1.SetTexture(1, texture4) -> S_OK
+device1.CreateTexture(40x24, levels=0, usage=0x400, A8L8, MANAGED, made texture5) -> S_OK
+texture5.GetLevelDesc(level=0, A8L8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 40x24) -> S_OK
+texture5.SetAutoGenFilterType(0) -> S_OK
+-- 40x24 in 64x32, format 51
+texture5.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture5.UnlockRect(level=0, 1920 bytes #3e213437e9a83d42) -> S_OK
+texture5.GenerateMipSubLevels()
+texture5.LockRect(level=0, rect=(4,2,20,9), flags=0x0) -> S_OK
+texture5.UnlockRect(level=0, 224 bytes #829fdbc1dd4ccaef) -> S_OK
+texture5.GenerateMipSubLevels()
+device1.SetTexture(1, texture5) -> S_OK
+-- the other ways to lock
+texture3.LockRect(level=0, rect=all, flags=0x10) -> S_OK
+texture3.UnlockRect(level=0, only read) -> S_OK
+texture3.GenerateMipSubLevels()
+texture3.LockRect(level=0, rect=all, flags=0x0) -> D3DERR_INVALIDCALL
+texture3.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture3.UnlockRect(level=0, 1920 bytes #978ab3b0b0706f54) -> S_OK
+texture3.GenerateMipSubLevels()
+-- released, and the place given to the next
+texture2.Release() -> 0
+device1.CreateTexture(256x128, levels=0, usage=0x400, R5G6B5, MANAGED, made texture6) -> S_OK
+texture6.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x128) -> S_OK
+texture6.SetAutoGenFilterType(0) -> S_OK
+-- 256x128 in 256x128, format 23
+texture1.Release() -> 0
+texture6.Release() -> 0
+texture3.Release() -> 0
+texture4.Release() -> 0
+texture5.Release() -> 0
+-- only in memory
+device1.CreateTexture(300x10, levels=0, usage=0x400, R5G6B5, SCRATCH, made texture7) -> S_OK
+texture7.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 300x10) -> S_OK
+texture7.SetAutoGenFilterType(0) -> S_OK
+-- 300x10 in 512x16, format 23
+texture7.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture7.UnlockRect(level=0, 6000 bytes #6f717a0d61a7bd0a) -> S_OK
+texture7.GenerateMipSubLevels()
+texture7.Release() -> 0
+-- the card doesn't have the format
+device1.CreateTexture(16x16, levels=0, usage=0x400, R5G6B5, MANAGED) -> D3DERR_INVALIDCALL
+device1.CreateTexture(16x16, levels=1, usage=0x0, R8G8B8, MANAGED) -> D3DERR_INVALIDCALL
+device1.CreateTexture(16x16, levels=1, usage=0x0, A8R8G8B8, MANAGED) -> D3DERR_INVALIDCALL
+device1.CreateTexture(16x16, levels=1, usage=0x0, X8R8G8B8, MANAGED, made texture8) -> S_OK
+texture8.GetLevelDesc(level=0, X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 16x16) -> S_OK
+texture8.SetAutoGenFilterType(0) -> S_OK
+-- 16x16 in 16x16, format 23
+texture8.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture8.UnlockRect(level=0, 1024 bytes #cd91177a236b6776) -> S_OK
+texture8.GenerateMipSubLevels()
+texture8.Release() -> 0
+-- more textures than a bank has
+device1.CreateTexture(1x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture9) -> S_OK
+texture9.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 1x4) -> S_OK
+texture9.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(2x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture10) -> S_OK
+texture10.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 2x4) -> S_OK
+texture10.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(3x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture11) -> S_OK
+texture11.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 3x4) -> S_OK
+texture11.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(4x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture12) -> S_OK
+texture12.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 4x4) -> S_OK
+texture12.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(5x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture13) -> S_OK
+texture13.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 5x4) -> S_OK
+texture13.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(6x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture14) -> S_OK
+texture14.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 6x4) -> S_OK
+texture14.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(7x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture15) -> S_OK
+texture15.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 7x4) -> S_OK
+texture15.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(8x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture16) -> S_OK
+texture16.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 8x4) -> S_OK
+texture16.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(9x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture17) -> S_OK
+texture17.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 9x4) -> S_OK
+texture17.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(10x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture18) -> S_OK
+texture18.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 10x4) -> S_OK
+texture18.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(11x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture19) -> S_OK
+texture19.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 11x4) -> S_OK
+texture19.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(12x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture20) -> S_OK
+texture20.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 12x4) -> S_OK
+texture20.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(13x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture21) -> S_OK
+texture21.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 13x4) -> S_OK
+texture21.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(14x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture22) -> S_OK
+texture22.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 14x4) -> S_OK
+texture22.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(15x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture23) -> S_OK
+texture23.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 15x4) -> S_OK
+texture23.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(16x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture24) -> S_OK
+texture24.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 16x4) -> S_OK
+texture24.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(17x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture25) -> S_OK
+texture25.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 17x4) -> S_OK
+texture25.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(18x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture26) -> S_OK
+texture26.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 18x4) -> S_OK
+texture26.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(19x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture27) -> S_OK
+texture27.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 19x4) -> S_OK
+texture27.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(20x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture28) -> S_OK
+texture28.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 20x4) -> S_OK
+texture28.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(21x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture29) -> S_OK
+texture29.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 21x4) -> S_OK
+texture29.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(22x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture30) -> S_OK
+texture30.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 22x4) -> S_OK
+texture30.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(23x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture31) -> S_OK
+texture31.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 23x4) -> S_OK
+texture31.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(24x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture32) -> S_OK
+texture32.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 24x4) -> S_OK
+texture32.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(25x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture33) -> S_OK
+texture33.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 25x4) -> S_OK
+texture33.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(26x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture34) -> S_OK
+texture34.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 26x4) -> S_OK
+texture34.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(27x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture35) -> S_OK
+texture35.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 27x4) -> S_OK
+texture35.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(28x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture36) -> S_OK
+texture36.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 28x4) -> S_OK
+texture36.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(29x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture37) -> S_OK
+texture37.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 29x4) -> S_OK
+texture37.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(30x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture38) -> S_OK
+texture38.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 30x4) -> S_OK
+texture38.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(31x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture39) -> S_OK
+texture39.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 31x4) -> S_OK
+texture39.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(32x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture40) -> S_OK
+texture40.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 32x4) -> S_OK
+texture40.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(33x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture41) -> S_OK
+texture41.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 33x4) -> S_OK
+texture41.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(34x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture42) -> S_OK
+texture42.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 34x4) -> S_OK
+texture42.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(35x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture43) -> S_OK
+texture43.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 35x4) -> S_OK
+texture43.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(36x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture44) -> S_OK
+texture44.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 36x4) -> S_OK
+texture44.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(37x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture45) -> S_OK
+texture45.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 37x4) -> S_OK
+texture45.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(38x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture46) -> S_OK
+texture46.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 38x4) -> S_OK
+texture46.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(39x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture47) -> S_OK
+texture47.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 39x4) -> S_OK
+texture47.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(40x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture48) -> S_OK
+texture48.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 40x4) -> S_OK
+texture48.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(41x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture49) -> S_OK
+texture49.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 41x4) -> S_OK
+texture49.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(42x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture50) -> S_OK
+texture50.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 42x4) -> S_OK
+texture50.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(43x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture51) -> S_OK
+texture51.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 43x4) -> S_OK
+texture51.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(44x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture52) -> S_OK
+texture52.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 44x4) -> S_OK
+texture52.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(45x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture53) -> S_OK
+texture53.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 45x4) -> S_OK
+texture53.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(46x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture54) -> S_OK
+texture54.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 46x4) -> S_OK
+texture54.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(47x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture55) -> S_OK
+texture55.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 47x4) -> S_OK
+texture55.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(48x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture56) -> S_OK
+texture56.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 48x4) -> S_OK
+texture56.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(49x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture57) -> S_OK
+texture57.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 49x4) -> S_OK
+texture57.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(50x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture58) -> S_OK
+texture58.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 50x4) -> S_OK
+texture58.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(51x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture59) -> S_OK
+texture59.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 51x4) -> S_OK
+texture59.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(52x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture60) -> S_OK
+texture60.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 52x4) -> S_OK
+texture60.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(53x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture61) -> S_OK
+texture61.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 53x4) -> S_OK
+texture61.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(54x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture62) -> S_OK
+texture62.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 54x4) -> S_OK
+texture62.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(55x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture63) -> S_OK
+texture63.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 55x4) -> S_OK
+texture63.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(56x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture64) -> S_OK
+texture64.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 56x4) -> S_OK
+texture64.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(57x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture65) -> S_OK
+texture65.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 57x4) -> S_OK
+texture65.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(58x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture66) -> S_OK
+texture66.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 58x4) -> S_OK
+texture66.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(59x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture67) -> S_OK
+texture67.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 59x4) -> S_OK
+texture67.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(60x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture68) -> S_OK
+texture68.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 60x4) -> S_OK
+texture68.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(61x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture69) -> S_OK
+texture69.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 61x4) -> S_OK
+texture69.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(62x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture70) -> S_OK
+texture70.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 62x4) -> S_OK
+texture70.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(63x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture71) -> S_OK
+texture71.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 63x4) -> S_OK
+texture71.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(64x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture72) -> S_OK
+texture72.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 64x4) -> S_OK
+texture72.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(65x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture73) -> S_OK
+texture73.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 65x4) -> S_OK
+texture73.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(66x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture74) -> S_OK
+texture74.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 66x4) -> S_OK
+texture74.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(67x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture75) -> S_OK
+texture75.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 67x4) -> S_OK
+texture75.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(68x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture76) -> S_OK
+texture76.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 68x4) -> S_OK
+texture76.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(69x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture77) -> S_OK
+texture77.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 69x4) -> S_OK
+texture77.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(70x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture78) -> S_OK
+texture78.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 70x4) -> S_OK
+texture78.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(71x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture79) -> S_OK
+texture79.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 71x4) -> S_OK
+texture79.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(72x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture80) -> S_OK
+texture80.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 72x4) -> S_OK
+texture80.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(73x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture81) -> S_OK
+texture81.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 73x4) -> S_OK
+texture81.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(74x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture82) -> S_OK
+texture82.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 74x4) -> S_OK
+texture82.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(75x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture83) -> S_OK
+texture83.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 75x4) -> S_OK
+texture83.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(76x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture84) -> S_OK
+texture84.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 76x4) -> S_OK
+texture84.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(77x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture85) -> S_OK
+texture85.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 77x4) -> S_OK
+texture85.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(78x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture86) -> S_OK
+texture86.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 78x4) -> S_OK
+texture86.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(79x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture87) -> S_OK
+texture87.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 79x4) -> S_OK
+texture87.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(80x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture88) -> S_OK
+texture88.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 80x4) -> S_OK
+texture88.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(81x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture89) -> S_OK
+texture89.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 81x4) -> S_OK
+texture89.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(82x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture90) -> S_OK
+texture90.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 82x4) -> S_OK
+texture90.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(83x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture91) -> S_OK
+texture91.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 83x4) -> S_OK
+texture91.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(84x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture92) -> S_OK
+texture92.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 84x4) -> S_OK
+texture92.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(85x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture93) -> S_OK
+texture93.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 85x4) -> S_OK
+texture93.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(86x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture94) -> S_OK
+texture94.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 86x4) -> S_OK
+texture94.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(87x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture95) -> S_OK
+texture95.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 87x4) -> S_OK
+texture95.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(88x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture96) -> S_OK
+texture96.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 88x4) -> S_OK
+texture96.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(89x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture97) -> S_OK
+texture97.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 89x4) -> S_OK
+texture97.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(90x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture98) -> S_OK
+texture98.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 90x4) -> S_OK
+texture98.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(91x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture99) -> S_OK
+texture99.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 91x4) -> S_OK
+texture99.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(92x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture100) -> S_OK
+texture100.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 92x4) -> S_OK
+texture100.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(93x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture101) -> S_OK
+texture101.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 93x4) -> S_OK
+texture101.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(94x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture102) -> S_OK
+texture102.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 94x4) -> S_OK
+texture102.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(95x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture103) -> S_OK
+texture103.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 95x4) -> S_OK
+texture103.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(96x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture104) -> S_OK
+texture104.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 96x4) -> S_OK
+texture104.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(97x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture105) -> S_OK
+texture105.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 97x4) -> S_OK
+texture105.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(98x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture106) -> S_OK
+texture106.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 98x4) -> S_OK
+texture106.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(99x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture107) -> S_OK
+texture107.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 99x4) -> S_OK
+texture107.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(100x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture108) -> S_OK
+texture108.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 100x4) -> S_OK
+texture108.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(101x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture109) -> S_OK
+texture109.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 101x4) -> S_OK
+texture109.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(102x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture110) -> S_OK
+texture110.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 102x4) -> S_OK
+texture110.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(103x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture111) -> S_OK
+texture111.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 103x4) -> S_OK
+texture111.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(104x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture112) -> S_OK
+texture112.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 104x4) -> S_OK
+texture112.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(105x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture113) -> S_OK
+texture113.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 105x4) -> S_OK
+texture113.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(106x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture114) -> S_OK
+texture114.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 106x4) -> S_OK
+texture114.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(107x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture115) -> S_OK
+texture115.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 107x4) -> S_OK
+texture115.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(108x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture116) -> S_OK
+texture116.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 108x4) -> S_OK
+texture116.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(109x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture117) -> S_OK
+texture117.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 109x4) -> S_OK
+texture117.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(110x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture118) -> S_OK
+texture118.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 110x4) -> S_OK
+texture118.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(111x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture119) -> S_OK
+texture119.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 111x4) -> S_OK
+texture119.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(112x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture120) -> S_OK
+texture120.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 112x4) -> S_OK
+texture120.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(113x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture121) -> S_OK
+texture121.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 113x4) -> S_OK
+texture121.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(114x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture122) -> S_OK
+texture122.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 114x4) -> S_OK
+texture122.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(115x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture123) -> S_OK
+texture123.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 115x4) -> S_OK
+texture123.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(116x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture124) -> S_OK
+texture124.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 116x4) -> S_OK
+texture124.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(117x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture125) -> S_OK
+texture125.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 117x4) -> S_OK
+texture125.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(118x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture126) -> S_OK
+texture126.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 118x4) -> S_OK
+texture126.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(119x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture127) -> S_OK
+texture127.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 119x4) -> S_OK
+texture127.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(120x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture128) -> S_OK
+texture128.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 120x4) -> S_OK
+texture128.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(121x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture129) -> S_OK
+texture129.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 121x4) -> S_OK
+texture129.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(122x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture130) -> S_OK
+texture130.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 122x4) -> S_OK
+texture130.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(123x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture131) -> S_OK
+texture131.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 123x4) -> S_OK
+texture131.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(124x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture132) -> S_OK
+texture132.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 124x4) -> S_OK
+texture132.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(125x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture133) -> S_OK
+texture133.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 125x4) -> S_OK
+texture133.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(126x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture134) -> S_OK
+texture134.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 126x4) -> S_OK
+texture134.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(127x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture135) -> S_OK
+texture135.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 127x4) -> S_OK
+texture135.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(128x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture136) -> S_OK
+texture136.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 128x4) -> S_OK
+texture136.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(129x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture137) -> S_OK
+texture137.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 129x4) -> S_OK
+texture137.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(130x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture138) -> S_OK
+texture138.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 130x4) -> S_OK
+texture138.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(131x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture139) -> S_OK
+texture139.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 131x4) -> S_OK
+texture139.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(132x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture140) -> S_OK
+texture140.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 132x4) -> S_OK
+texture140.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(133x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture141) -> S_OK
+texture141.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 133x4) -> S_OK
+texture141.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(134x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture142) -> S_OK
+texture142.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 134x4) -> S_OK
+texture142.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(135x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture143) -> S_OK
+texture143.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 135x4) -> S_OK
+texture143.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(136x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture144) -> S_OK
+texture144.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 136x4) -> S_OK
+texture144.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(137x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture145) -> S_OK
+texture145.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 137x4) -> S_OK
+texture145.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(138x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture146) -> S_OK
+texture146.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 138x4) -> S_OK
+texture146.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(139x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture147) -> S_OK
+texture147.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 139x4) -> S_OK
+texture147.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(140x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture148) -> S_OK
+texture148.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 140x4) -> S_OK
+texture148.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(141x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture149) -> S_OK
+texture149.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 141x4) -> S_OK
+texture149.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(142x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture150) -> S_OK
+texture150.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 142x4) -> S_OK
+texture150.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(143x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture151) -> S_OK
+texture151.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 143x4) -> S_OK
+texture151.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(144x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture152) -> S_OK
+texture152.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 144x4) -> S_OK
+texture152.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(145x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture153) -> S_OK
+texture153.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 145x4) -> S_OK
+texture153.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(146x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture154) -> S_OK
+texture154.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 146x4) -> S_OK
+texture154.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(147x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture155) -> S_OK
+texture155.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 147x4) -> S_OK
+texture155.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(148x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture156) -> S_OK
+texture156.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 148x4) -> S_OK
+texture156.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(149x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture157) -> S_OK
+texture157.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 149x4) -> S_OK
+texture157.SetAutoGenFilterType(0) -> S_OK
+device1.CreateTexture(150x4, levels=0, usage=0x400, R5G6B5, MANAGED, made texture158) -> S_OK
+texture158.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 150x4) -> S_OK
+texture158.SetAutoGenFilterType(0) -> S_OK
+texture9.Release() -> 0
+texture10.Release() -> 0
+texture11.Release() -> 0
+texture12.Release() -> 0
+texture13.Release() -> 0
+texture14.Release() -> 0
+texture15.Release() -> 0
+texture16.Release() -> 0
+texture17.Release() -> 0
+texture18.Release() -> 0
+texture19.Release() -> 0
+texture20.Release() -> 0
+texture21.Release() -> 0
+texture22.Release() -> 0
+texture23.Release() -> 0
+texture24.Release() -> 0
+texture25.Release() -> 0
+texture26.Release() -> 0
+texture27.Release() -> 0
+texture28.Release() -> 0
+texture29.Release() -> 0
+texture30.Release() -> 0
+texture31.Release() -> 0
+texture32.Release() -> 0
+texture33.Release() -> 0
+texture34.Release() -> 0
+texture35.Release() -> 0
+texture36.Release() -> 0
+texture37.Release() -> 0
+texture38.Release() -> 0
+texture39.Release() -> 0
+texture40.Release() -> 0
+texture41.Release() -> 0
+texture42.Release() -> 0
+texture43.Release() -> 0
+texture44.Release() -> 0
+texture45.Release() -> 0
+texture46.Release() -> 0
+texture47.Release() -> 0
+texture48.Release() -> 0
+texture49.Release() -> 0
+texture50.Release() -> 0
+texture51.Release() -> 0
+texture52.Release() -> 0
+texture53.Release() -> 0
+texture54.Release() -> 0
+texture55.Release() -> 0
+texture56.Release() -> 0
+texture57.Release() -> 0
+texture58.Release() -> 0
+texture59.Release() -> 0
+texture60.Release() -> 0
+texture61.Release() -> 0
+texture62.Release() -> 0
+texture63.Release() -> 0
+texture64.Release() -> 0
+texture65.Release() -> 0
+texture66.Release() -> 0
+texture67.Release() -> 0
+texture68.Release() -> 0
+texture69.Release() -> 0
+texture70.Release() -> 0
+texture71.Release() -> 0
+texture72.Release() -> 0
+texture73.Release() -> 0
+texture74.Release() -> 0
+texture75.Release() -> 0
+texture76.Release() -> 0
+texture77.Release() -> 0
+texture78.Release() -> 0
+texture79.Release() -> 0
+texture80.Release() -> 0
+texture81.Release() -> 0
+texture82.Release() -> 0
+texture83.Release() -> 0
+texture84.Release() -> 0
+texture85.Release() -> 0
+texture86.Release() -> 0
+texture87.Release() -> 0
+texture88.Release() -> 0
+texture89.Release() -> 0
+texture90.Release() -> 0
+texture91.Release() -> 0
+texture92.Release() -> 0
+texture93.Release() -> 0
+texture94.Release() -> 0
+texture95.Release() -> 0
+texture96.Release() -> 0
+texture97.Release() -> 0
+texture98.Release() -> 0
+texture99.Release() -> 0
+texture100.Release() -> 0
+texture101.Release() -> 0
+texture102.Release() -> 0
+texture103.Release() -> 0
+texture104.Release() -> 0
+texture105.Release() -> 0
+texture106.Release() -> 0
+texture107.Release() -> 0
+texture108.Release() -> 0
+texture109.Release() -> 0
+texture110.Release() -> 0
+texture111.Release() -> 0
+texture112.Release() -> 0
+texture113.Release() -> 0
+texture114.Release() -> 0
+texture115.Release() -> 0
+texture116.Release() -> 0
+texture117.Release() -> 0
+texture118.Release() -> 0
+texture119.Release() -> 0
+texture120.Release() -> 0
+texture121.Release() -> 0
+texture122.Release() -> 0
+texture123.Release() -> 0
+texture124.Release() -> 0
+texture125.Release() -> 0
+texture126.Release() -> 0
+texture127.Release() -> 0
+texture128.Release() -> 0
+texture129.Release() -> 0
+texture130.Release() -> 0
+texture131.Release() -> 0
+texture132.Release() -> 0
+texture133.Release() -> 0
+texture134.Release() -> 0
+texture135.Release() -> 0
+texture136.Release() -> 0
+texture137.Release() -> 0
+texture138.Release() -> 0
+texture139.Release() -> 0
+texture140.Release() -> 0
+texture141.Release() -> 0
+texture142.Release() -> 0
+texture143.Release() -> 0
+texture144.Release() -> 0
+texture145.Release() -> 0
+texture146.Release() -> 0
+texture147.Release() -> 0
+texture148.Release() -> 0
+texture149.Release() -> 0
+texture150.Release() -> 0
+texture151.Release() -> 0
+texture152.Release() -> 0
+texture153.Release() -> 0
+texture154.Release() -> 0
+texture155.Release() -> 0
+texture156.Release() -> 0
+texture157.Release() -> 0
+texture158.Release() -> 0
+-- targets go and come back when the screen changes
+device1.CreateTexture(200x100, levels=1, usage=0x1, A8R8G8B8, DEFAULT, made texture159) -> S_OK
+device1.CreateTexture(8x8, levels=0, usage=0x400, X8R8G8B8, MANAGED, made texture160) -> S_OK
+texture160.GetLevelDesc(level=0, X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 8x8) -> S_OK
+texture160.SetAutoGenFilterType(0) -> S_OK
+-- 200x100 in 256x128, format 21
+device1.GetRenderTarget(0) -> S_OK
+texture159.GetSurfaceLevel(level=0) -> S_OK
+device1.SetRenderTarget(0, texture159.level0[A8R8G8B8,200x100,smoothing0]) -> S_OK
+texture159.level0.Release() -> 1
+device1.SetViewport((0,0,200,100,0,1)) -> S_OK
+device1.Clear((0,0,200,100), flags=0x1, 0x00000000, z=1, stencil=0) -> S_OK
+  with target0=texture159.level0[A8R8G8B8,200x100,smoothing0] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,200,100,0,1) scissor=off(0,0,200,100)
+device1.SetRenderTarget(0, backbuffer0[X8R8G8B8,64x48,smoothing4]) -> S_OK
+backbuffer0.GetDesc(X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=4/0, 64x48) -> S_OK
+device1.SetViewport((0,0,64,48,0,1)) -> S_OK
+backbuffer0.Release() -> 0
+device1.SetTexture(0, texture159) -> S_OK
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+texture159.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.CreateTexture(200x100, levels=1, usage=0x1, A8R8G8B8, DEFAULT, made texture161) -> S_OK
+device1.GetRenderTarget(0) -> S_OK
+texture161.GetSurfaceLevel(level=0) -> S_OK
+device1.SetRenderTarget(0, texture161.level0[A8R8G8B8,200x100,smoothing0]) -> S_OK
+texture161.level0.Release() -> 1
+device1.SetViewport((0,0,200,100,0,1)) -> S_OK
+device1.Clear((0,0,200,100), flags=0x1, 0x00000000, z=1, stencil=0) -> S_OK
+  with target0=texture161.level0[A8R8G8B8,200x100,smoothing0] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,200,100,0,1) scissor=off(0,0,200,100)
+device1.SetRenderTarget(0, backbuffer0[X8R8G8B8,64x48,smoothing4]) -> S_OK
+backbuffer0.GetDesc(X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=4/0, 64x48) -> S_OK
+device1.SetViewport((0,0,64,48,0,1)) -> S_OK
+backbuffer0.Release() -> 0
+device1.SetTexture(0, texture161) -> S_OK
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+texture161.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+device1.CreateTexture(200x100, levels=1, usage=0x1, A8R8G8B8, DEFAULT, made texture162) -> S_OK
+device1.GetRenderTarget(0) -> S_OK
+texture162.GetSurfaceLevel(level=0) -> S_OK
+device1.SetRenderTarget(0, texture162.level0[A8R8G8B8,200x100,smoothing0]) -> S_OK
+texture162.level0.Release() -> 1
+device1.SetViewport((0,0,200,100,0,1)) -> S_OK
+device1.Clear((0,0,200,100), flags=0x1, 0x00000000, z=1, stencil=0) -> S_OK
+  with target0=texture162.level0[A8R8G8B8,200x100,smoothing0] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,200,100,0,1) scissor=off(0,0,200,100)
+device1.SetRenderTarget(0, backbuffer0[X8R8G8B8,64x48,smoothing4]) -> S_OK
+backbuffer0.GetDesc(X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=4/0, 64x48) -> S_OK
+device1.SetViewport((0,0,64,48,0,1)) -> S_OK
+backbuffer0.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK
+texture162.Release() -> 0
+device1.CreateTexture(200x100, levels=1, usage=0x1, A8R8G8B8, DEFAULT, made texture163) -> S_OK
+device1.GetRenderTarget(0) -> S_OK
+texture163.GetSurfaceLevel(level=0) -> S_OK
+device1.SetRenderTarget(0, texture163.level0[A8R8G8B8,200x100,smoothing0]) -> S_OK
+texture163.level0.Release() -> 1
+device1.SetViewport((0,0,200,100,0,1)) -> S_OK
+device1.Clear((0,0,200,100), flags=0x1, 0x00000000, z=1, stencil=0) -> S_OK
+  with target0=texture163.level0[A8R8G8B8,200x100,smoothing0] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,200,100,0,1) scissor=off(0,0,200,100)
+device1.SetRenderTarget(0, backbuffer0[X8R8G8B8,64x48,smoothing4]) -> S_OK
+backbuffer0.GetDesc(X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=4/0, 64x48) -> S_OK
+device1.SetViewport((0,0,64,48,0,1)) -> S_OK
+backbuffer0.Release() -> 0
+texture163.Release() -> 0
+texture160.Release() -> 0
+-- a surface to draw on
+device1.CreateTexture(120x60, levels=1, usage=0x1, A8R8G8B8, DEFAULT, made texture164) -> S_OK
+-- surface 120x60, 4 bytes a pixel
+-- 120x60 in 128x64, format 21
+texture164.GetSurfaceLevel(level=0) -> S_OK
+device1.ColorFill(texture164.level0[A8R8G8B8,120x60,smoothing0], (0,0,120,60), 0x00000000) -> S_OK
+texture164.level0.Release() -> 1
+texture164.GetSurfaceLevel(level=0) -> S_OK
+device1.ColorFill(texture164.level0[A8R8G8B8,120x60,smoothing0], (6,8,35,46), 0x00000000) -> S_OK
+texture164.level0.Release() -> 1
+texture164.GetSurfaceLevel(level=0) -> S_OK
+device1.ColorFill(texture164.level0[A8R8G8B8,120x60,smoothing0], (105,8,120,46), 0x00000000) -> S_OK
+texture164.level0.Release() -> 1
+texture164.Release() -> 0
+-- picture files
+device1.GetDeviceCaps() -> S_OK
+device1.CreateTexture(37x23, levels=6, usage=0x0, A8R8G8B8, MANAGED, made texture165) -> S_OK
+texture165.GetSurfaceLevel(level=0) -> S_OK
+texture165.level0.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 37x23) -> S_OK
+texture165.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture165.level0.UnlockRect(3404 bytes #3beb0d5883716570) -> S_OK
+texture165.level0.Release() -> 1
+texture165.GetSurfaceLevel(level=1) -> S_OK
+texture165.level1.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 18x11) -> S_OK
+texture165.level1.LockRect(rect=all, flags=0x0) -> S_OK
+texture165.level1.UnlockRect(792 bytes #1003ef530f8b2ff0) -> S_OK
+texture165.level1.Release() -> 1
+texture165.GetSurfaceLevel(level=2) -> S_OK
+texture165.level2.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 9x5) -> S_OK
+texture165.level2.LockRect(rect=all, flags=0x0) -> S_OK
+texture165.level2.UnlockRect(180 bytes #4b0ea801a907887f) -> S_OK
+texture165.level2.Release() -> 1
+texture165.GetSurfaceLevel(level=3) -> S_OK
+texture165.level3.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 4x2) -> S_OK
+texture165.level3.LockRect(rect=all, flags=0x0) -> S_OK
+texture165.level3.UnlockRect(32 bytes #4f35ef3a3c3d0b76) -> S_OK
+texture165.level3.Release() -> 1
+texture165.GetSurfaceLevel(level=4) -> S_OK
+texture165.level4.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 2x1) -> S_OK
+texture165.level4.LockRect(rect=all, flags=0x0) -> S_OK
+texture165.level4.UnlockRect(8 bytes #2f1c3298255a3f73) -> S_OK
+texture165.level4.Release() -> 1
+texture165.GetSurfaceLevel(level=5) -> S_OK
+texture165.level5.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 1x1) -> S_OK
+texture165.level5.LockRect(rect=all, flags=0x0) -> S_OK
+texture165.level5.UnlockRect(4 bytes #6885e16e2e1760c3) -> S_OK
+texture165.level5.Release() -> 1
+texture165.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 37x23) -> S_OK
+-- surface 37x23, 4 bytes a pixel
+-- 37x23 in 64x32, format 21
+texture165.Release() -> 0
+device1.GetDeviceCaps() -> S_OK
+device1.CreateTexture(37x23, levels=6, usage=0x0, A8R8G8B8, MANAGED, made texture166) -> S_OK
+texture166.GetSurfaceLevel(level=0) -> S_OK
+texture166.level0.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 37x23) -> S_OK
+texture166.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture166.level0.UnlockRect(3404 bytes #3f1db6d60ff64428) -> S_OK
+texture166.level0.Release() -> 1
+texture166.GetSurfaceLevel(level=1) -> S_OK
+texture166.level1.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 18x11) -> S_OK
+texture166.level1.LockRect(rect=all, flags=0x0) -> S_OK
+texture166.level1.UnlockRect(792 bytes #9bdda7828ad7b951) -> S_OK
+texture166.level1.Release() -> 1
+texture166.GetSurfaceLevel(level=2) -> S_OK
+texture166.level2.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 9x5) -> S_OK
+texture166.level2.LockRect(rect=all, flags=0x0) -> S_OK
+texture166.level2.UnlockRect(180 bytes #b2f8bb489c58c5f4) -> S_OK
+texture166.level2.Release() -> 1
+texture166.GetSurfaceLevel(level=3) -> S_OK
+texture166.level3.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 4x2) -> S_OK
+texture166.level3.LockRect(rect=all, flags=0x0) -> S_OK
+texture166.level3.UnlockRect(32 bytes #8bc6ee9819da66ca) -> S_OK
+texture166.level3.Release() -> 1
+texture166.GetSurfaceLevel(level=4) -> S_OK
+texture166.level4.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 2x1) -> S_OK
+texture166.level4.LockRect(rect=all, flags=0x0) -> S_OK
+texture166.level4.UnlockRect(8 bytes #70ab157287d6cfc9) -> S_OK
+texture166.level4.Release() -> 1
+texture166.GetSurfaceLevel(level=5) -> S_OK
+texture166.level5.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 1x1) -> S_OK
+texture166.level5.LockRect(rect=all, flags=0x0) -> S_OK
+texture166.level5.UnlockRect(4 bytes #b9f9d3ab126b5206) -> S_OK
+texture166.level5.Release() -> 1
+texture166.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 37x23) -> S_OK
+-- surface 37x23, 4 bytes a pixel
+-- 37x23 in 64x32, format 21
+texture166.Release() -> 0
+device1.GetDeviceCaps() -> S_OK
+device1.CreateTexture(64x41, levels=7, usage=0x0, X8R8G8B8, MANAGED, made texture167) -> S_OK
+texture167.GetSurfaceLevel(level=0) -> S_OK
+texture167.level0.GetDesc(X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 64x41) -> S_OK
+texture167.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture167.level0.UnlockRect(10496 bytes #68676796aa6fabd6) -> S_OK
+texture167.level0.Release() -> 1
+texture167.GetSurfaceLevel(level=1) -> S_OK
+texture167.level1.GetDesc(X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 32x20) -> S_OK
+texture167.level1.LockRect(rect=all, flags=0x0) -> S_OK
+texture167.level1.UnlockRect(2560 bytes #39649d82c182180a) -> S_OK
+texture167.level1.Release() -> 1
+texture167.GetSurfaceLevel(level=2) -> S_OK
+texture167.level2.GetDesc(X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 16x10) -> S_OK
+texture167.level2.LockRect(rect=all, flags=0x0) -> S_OK
+texture167.level2.UnlockRect(640 bytes #e81837f68798f193) -> S_OK
+texture167.level2.Release() -> 1
+texture167.GetSurfaceLevel(level=3) -> S_OK
+texture167.level3.GetDesc(X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 8x5) -> S_OK
+texture167.level3.LockRect(rect=all, flags=0x0) -> S_OK
+texture167.level3.UnlockRect(160 bytes #7bffb60b26268dc7) -> S_OK
+texture167.level3.Release() -> 1
+texture167.GetSurfaceLevel(level=4) -> S_OK
+texture167.level4.GetDesc(X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 4x2) -> S_OK
+texture167.level4.LockRect(rect=all, flags=0x0) -> S_OK
+texture167.level4.UnlockRect(32 bytes #e427d0bbd2b0e42a) -> S_OK
+texture167.level4.Release() -> 1
+texture167.GetSurfaceLevel(level=5) -> S_OK
+texture167.level5.GetDesc(X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 2x1) -> S_OK
+texture167.level5.LockRect(rect=all, flags=0x0) -> S_OK
+texture167.level5.UnlockRect(8 bytes #124fd9512182cbc7) -> S_OK
+texture167.level5.Release() -> 1
+texture167.GetSurfaceLevel(level=6) -> S_OK
+texture167.level6.GetDesc(X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 1x1) -> S_OK
+texture167.level6.LockRect(rect=all, flags=0x0) -> S_OK
+texture167.level6.UnlockRect(4 bytes #23ae239b886a9781) -> S_OK
+texture167.level6.Release() -> 1
+texture167.GetLevelDesc(level=0, X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 64x41) -> S_OK
+-- surface 64x41, 4 bytes a pixel
+-- 64x41 in 64x64, format 22
+texture167.Release() -> 0
+device1.GetDeviceCaps() -> S_OK
+device1.CreateTexture(37x23, levels=6, usage=0x0, R5G6B5, MANAGED, made texture168) -> S_OK
+texture168.GetSurfaceLevel(level=0) -> S_OK
+texture168.level0.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 37x23) -> S_OK
+texture168.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture168.level0.UnlockRect(1702 bytes #17be7f494d84a3cb) -> S_OK
+texture168.level0.Release() -> 1
+texture168.GetSurfaceLevel(level=1) -> S_OK
+texture168.level1.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 18x11) -> S_OK
+texture168.level1.LockRect(rect=all, flags=0x0) -> S_OK
+texture168.level1.UnlockRect(396 bytes #ff25a8da280e8faa) -> S_OK
+texture168.level1.Release() -> 1
+texture168.GetSurfaceLevel(level=2) -> S_OK
+texture168.level2.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 9x5) -> S_OK
+texture168.level2.LockRect(rect=all, flags=0x0) -> S_OK
+texture168.level2.UnlockRect(90 bytes #3e9565674d7fc73e) -> S_OK
+texture168.level2.Release() -> 1
+texture168.GetSurfaceLevel(level=3) -> S_OK
+texture168.level3.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 4x2) -> S_OK
+texture168.level3.LockRect(rect=all, flags=0x0) -> S_OK
+texture168.level3.UnlockRect(16 bytes #0c5200c63171d91d) -> S_OK
+texture168.level3.Release() -> 1
+texture168.GetSurfaceLevel(level=4) -> S_OK
+texture168.level4.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 2x1) -> S_OK
+texture168.level4.LockRect(rect=all, flags=0x0) -> S_OK
+texture168.level4.UnlockRect(4 bytes #bf8844be3363a086) -> S_OK
+texture168.level4.Release() -> 1
+texture168.GetSurfaceLevel(level=5) -> S_OK
+texture168.level5.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 1x1) -> S_OK
+texture168.level5.LockRect(rect=all, flags=0x0) -> S_OK
+texture168.level5.UnlockRect(2 bytes #ddfac57f844fb281) -> S_OK
+texture168.level5.Release() -> 1
+texture168.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 37x23) -> S_OK
+-- surface 37x23, 2 bytes a pixel
+-- 37x23 in 64x32, format 23
+texture168.Release() -> 0
+-- a damaged one
+device1.GetDeviceCaps() -> S_OK
+device1.GetDeviceCaps() -> S_OK
+device1.CreateTexture(37x23, levels=1, usage=0x0, A8R8G8B8, MANAGED, made texture169) -> S_OK
+texture169.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture169.UnlockRect(level=0, 3404 bytes #7c3384d5f4a64624) -> S_OK
+texture169.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 37x23) -> S_OK
+-- surface 37x23, 4 bytes a pixel
+-- 37x23 in 64x32, format 21
+texture169.Release() -> 0
+-- no memory for any texture
+device1.GetDeviceCaps() -> S_OK
+device1.CreateTexture(37x23, levels=6, usage=0x0, A8R8G8B8, MANAGED) -> E_OUTOFMEMORY
+device1.GetDeviceCaps() -> S_OK
+device1.CreateTexture(37x23, levels=1, usage=0x0, A8R8G8B8, MANAGED) -> E_OUTOFMEMORY
+-- surface 37x23, 4 bytes a pixel
+-- 37x23 in 64x32, format 21
+device1.SetTexture(0, none) -> S_OK
+device1.CreateTexture(8x8, levels=0, usage=0x400, R5G6B5, MANAGED, made texture170) -> S_OK
+texture170.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 8x8) -> S_OK
+texture170.SetAutoGenFilterType(0) -> S_OK
+texture170.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture170.UnlockRect(level=0, 128 bytes #591150b4c7914383) -> S_OK
+texture170.GenerateMipSubLevels()
+-- surface 8x8, 2 bytes a pixel
+-- 8x8 in 8x8, format 23
+texture170.Release() -> 0
+-- pixels from memory
+device1.CreateTexture(33x9, levels=0, usage=0x400, R5G6B5, MANAGED, made texture171) -> S_OK
+texture171.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 33x9) -> S_OK
+texture171.SetAutoGenFilterType(0) -> S_OK
+texture171.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture171.UnlockRect(level=0, 594 bytes #ff4c72145c2aedf1) -> S_OK
+texture171.GenerateMipSubLevels()
+-- surface 33x9, 2 bytes a pixel
+-- 33x9 in 64x16, format 23
+texture171.Release() -> 0
+device1.CreateTexture(32x9, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture172) -> S_OK
+texture172.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 32x9) -> S_OK
+texture172.SetAutoGenFilterType(0) -> S_OK
+texture172.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture172.UnlockRect(level=0, 576 bytes #d3dd2548d59fef07) -> S_OK
+texture172.GenerateMipSubLevels()
+-- surface 32x9, 2 bytes a pixel
+-- 32x9 in 32x16, format 25
+texture172.Release() -> 0
+device1.CreateTexture(32x9, levels=0, usage=0x400, A8R8G8B8, MANAGED, made texture173) -> S_OK
+texture173.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 32x9) -> S_OK
+texture173.SetAutoGenFilterType(0) -> S_OK
+texture173.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture173.UnlockRect(level=0, 1152 bytes #b99b508395aff332) -> S_OK
+texture173.GenerateMipSubLevels()
+-- surface 32x9, 4 bytes a pixel
+-- 32x9 in 32x16, format 21
+texture173.Release() -> 0
+device1.CreateTexture(31x9, levels=0, usage=0x400, X8R8G8B8, MANAGED, made texture174) -> S_OK
+texture174.GetLevelDesc(level=0, X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 31x9) -> S_OK
+texture174.SetAutoGenFilterType(0) -> S_OK
+texture174.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture174.UnlockRect(level=0, 1116 bytes #b700dc370ee66074) -> S_OK
+texture174.GenerateMipSubLevels()
+-- surface 31x9, 4 bytes a pixel
+-- 31x9 in 32x16, format 22
+texture174.Release() -> 0
+device1.CreateTexture(33x9, levels=0, usage=0x400, R5G6B5, SCRATCH, made texture175) -> S_OK
+texture175.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 33x9) -> S_OK
+texture175.SetAutoGenFilterType(0) -> S_OK
+texture175.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture175.UnlockRect(level=0, 594 bytes #ff4c72145c2aedf1) -> S_OK
+texture175.GenerateMipSubLevels()
+-- surface 33x9, 2 bytes a pixel
+-- 33x9 in 64x16, format 23
+texture175.Release() -> 0
+-- see-through black
+device1.CreateTexture(33x9, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture176) -> S_OK
+texture176.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 33x9) -> S_OK
+texture176.SetAutoGenFilterType(0) -> S_OK
+texture176.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture176.UnlockRect(level=0, 594 bytes #0b6e9b8f265553ca) -> S_OK
+texture176.GenerateMipSubLevels()
+-- surface 33x9, 2 bytes a pixel
+-- 33x9 in 64x16, format 25
+texture176.Release() -> 0
+device1.CreateTexture(33x9, levels=0, usage=0x400, A1R5G5B5, SCRATCH, made texture177) -> S_OK
+texture177.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 33x9) -> S_OK
+texture177.SetAutoGenFilterType(0) -> S_OK
+texture177.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture177.UnlockRect(level=0, 594 bytes #0b6e9b8f265553ca) -> S_OK
+texture177.GenerateMipSubLevels()
+-- surface 33x9, 2 bytes a pixel
+-- 33x9 in 64x16, format 25
+texture177.Release() -> 0
+device1.CreateTexture(33x9, levels=0, usage=0x400, A8R8G8B8, MANAGED, made texture178) -> S_OK
+texture178.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 33x9) -> S_OK
+texture178.SetAutoGenFilterType(0) -> S_OK
+texture178.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture178.UnlockRect(level=0, 1188 bytes #5b8e1f8c383013f2) -> S_OK
+texture178.GenerateMipSubLevels()
+-- surface 33x9, 4 bytes a pixel
+-- 33x9 in 64x16, format 21
+texture178.Release() -> 0
+-- larger than the video settings allow
+device1.CreateTexture(1024x512, levels=0, usage=0x400, R5G6B5, MANAGED, made texture179) -> S_OK
+texture179.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 1024x512) -> S_OK
+texture179.SetAutoGenFilterType(0) -> S_OK
+texture179.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture179.UnlockRect(level=0, 1048576 bytes #c9fddb52a1b76adc) -> S_OK
+texture179.GenerateMipSubLevels()
+device1.CreateTexture(256x128, levels=0, usage=0x400, R5G6B5, MANAGED, made texture180) -> S_OK
+texture180.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x128) -> S_OK
+texture180.SetAutoGenFilterType(0) -> S_OK
+texture179.GetSurfaceLevel(level=0) -> S_OK
+texture180.GetSurfaceLevel(level=0) -> S_OK
+texture179.level0.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 1024x512) -> S_OK
+texture180.level0.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x128) -> S_OK
+texture179.level0.LockRect(rect=all, flags=0x10) -> S_OK
+texture179.level0.UnlockRect(only read) -> S_OK
+texture180.level0.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x128) -> S_OK
+texture180.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture180.level0.UnlockRect(65536 bytes #26e41dc2607fdd2f) -> S_OK
+texture180.level0.Release() -> 1
+texture179.level0.Release() -> 1
+texture179.Release() -> 0
+-- surface 256x128, 2 bytes a pixel
+-- 256x128 in 256x128, format 23
+texture180.Release() -> 0
+device1.CreateTexture(512x512, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture181) -> S_OK
+texture181.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture181.SetAutoGenFilterType(0) -> S_OK
+texture181.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture181.UnlockRect(level=0, 524288 bytes #180be8bf7dbfaeb1) -> S_OK
+texture181.GenerateMipSubLevels()
+device1.CreateTexture(256x256, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture182) -> S_OK
+texture182.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture182.SetAutoGenFilterType(0) -> S_OK
+texture181.GetSurfaceLevel(level=0) -> S_OK
+texture182.GetSurfaceLevel(level=0) -> S_OK
+texture181.level0.GetDesc(A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture182.level0.GetDesc(A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture181.level0.LockRect(rect=all, flags=0x10) -> S_OK
+texture181.level0.UnlockRect(only read) -> S_OK
+texture182.level0.GetDesc(A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture182.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture182.level0.UnlockRect(131072 bytes #62c3f2c4ec0d00ee) -> S_OK
+texture182.level0.Release() -> 1
+texture181.level0.Release() -> 1
+texture181.Release() -> 0
+-- surface 256x256, 2 bytes a pixel
+-- 256x256 in 256x256, format 25
+texture182.Release() -> 0
+device1.CreateTexture(512x512, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture183) -> S_OK
+texture183.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture183.SetAutoGenFilterType(0) -> S_OK
+texture183.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture183.UnlockRect(level=0, 524288 bytes #0399e3746a0e953f) -> S_OK
+texture183.GenerateMipSubLevels()
+device1.CreateTexture(256x256, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture184) -> S_OK
+texture184.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture184.SetAutoGenFilterType(0) -> S_OK
+texture183.GetSurfaceLevel(level=0) -> S_OK
+texture184.GetSurfaceLevel(level=0) -> S_OK
+texture183.level0.GetDesc(A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture184.level0.GetDesc(A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture183.level0.LockRect(rect=all, flags=0x10) -> S_OK
+texture183.level0.UnlockRect(only read) -> S_OK
+texture184.level0.GetDesc(A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture184.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture184.level0.UnlockRect(131072 bytes #9d1da85aa06dff0d) -> S_OK
+texture184.level0.Release() -> 1
+texture183.level0.Release() -> 1
+texture183.Release() -> 0
+-- surface 256x256, 2 bytes a pixel
+-- 256x256 in 256x256, format 25
+texture184.Release() -> 0
+device1.CreateTexture(512x512, levels=0, usage=0x400, A8R8G8B8, MANAGED, made texture185) -> S_OK
+texture185.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture185.SetAutoGenFilterType(0) -> S_OK
+texture185.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture185.UnlockRect(level=0, 1048576 bytes #d4b685f5df749477) -> S_OK
+texture185.GenerateMipSubLevels()
+device1.CreateTexture(256x256, levels=0, usage=0x400, A8R8G8B8, MANAGED, made texture186) -> S_OK
+texture186.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture186.SetAutoGenFilterType(0) -> S_OK
+texture185.GetSurfaceLevel(level=0) -> S_OK
+texture186.GetSurfaceLevel(level=0) -> S_OK
+texture185.level0.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture186.level0.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture185.level0.LockRect(rect=all, flags=0x10) -> S_OK
+texture185.level0.UnlockRect(only read) -> S_OK
+texture186.level0.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture186.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture186.level0.UnlockRect(262144 bytes #058a60b97eacceef) -> S_OK
+texture186.level0.Release() -> 1
+texture185.level0.Release() -> 1
+texture185.Release() -> 0
+-- surface 256x256, 4 bytes a pixel
+-- 256x256 in 256x256, format 21
+texture186.Release() -> 0
+device1.CreateTexture(512x512, levels=0, usage=0x400, R5G6B5, SCRATCH, made texture187) -> S_OK
+texture187.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture187.SetAutoGenFilterType(0) -> S_OK
+texture187.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture187.UnlockRect(level=0, 524288 bytes #180be8bf7dbfaeb1) -> S_OK
+texture187.GenerateMipSubLevels()
+-- surface 512x512, 2 bytes a pixel
+-- 512x512 in 512x512, format 23
+texture187.Release() -> 0
+device1.CreateTexture(512x300, levels=0, usage=0x400, R5G6B5, MANAGED, made texture188) -> S_OK
+texture188.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x300) -> S_OK
+texture188.SetAutoGenFilterType(0) -> S_OK
+texture188.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture188.UnlockRect(level=0, 307200 bytes #a2095d68d7728880) -> S_OK
+texture188.GenerateMipSubLevels()
+-- surface 512x300, 2 bytes a pixel
+-- 512x300 in 512x512, format 23
+texture188.Release() -> 0
+-- one that can't be shrunk
+device1.CreateTexture(512x512, levels=0, usage=0x400, R5G6B5, MANAGED, made texture189) -> S_OK
+texture189.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture189.SetAutoGenFilterType(0) -> S_OK
+texture189.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture189.UnlockRect(level=0, 524288 bytes #180be8bf7dbfaeb1) -> S_OK
+texture189.GenerateMipSubLevels()
+device1.CreateTexture(256x256, levels=0, usage=0x400, R5G6B5, MANAGED, made texture190) -> S_OK
+texture190.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture190.SetAutoGenFilterType(0) -> S_OK
+texture189.GetSurfaceLevel(level=0) -> S_OK
+texture190.GetSurfaceLevel(level=0) -> S_OK
+texture189.level0.GetDesc() -> D3DERR_INVALIDCALL
+texture190.level0.Release() -> 1
+texture189.level0.Release() -> 1
+texture190.Release() -> 0
+-- surface 512x512, 2 bytes a pixel
+-- 512x512 in 512x512, format 23
+texture189.Release() -> 0
+-- several shrunk at once
+device1.CreateTexture(256x256, levels=0, usage=0x400, R5G6B5, MANAGED, made texture191) -> S_OK
+texture191.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture191.SetAutoGenFilterType(0) -> S_OK
+texture191.GetSurfaceLevel(level=0) -> S_OK
+texture191.level0.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture191.level0.AddRef() -> 3
+texture191.level0.Release() -> 2
+-- surface 256x256, 2 bytes a pixel
+-- 256x256 in 256x256, format 23
+device1.CreateTexture(256x128, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture192) -> S_OK
+texture192.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x128) -> S_OK
+texture192.SetAutoGenFilterType(0) -> S_OK
+texture192.GetSurfaceLevel(level=0) -> S_OK
+texture192.level0.GetDesc(A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x128) -> S_OK
+texture192.level0.AddRef() -> 3
+texture192.level0.Release() -> 2
+-- surface 256x128, 2 bytes a pixel
+-- 256x128 in 256x128, format 25
+device1.CreateTexture(256x64, levels=0, usage=0x400, R5G6B5, MANAGED, made texture193) -> S_OK
+texture193.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x64) -> S_OK
+texture193.SetAutoGenFilterType(0) -> S_OK
+texture193.GetSurfaceLevel(level=0) -> S_OK
+texture193.level0.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x64) -> S_OK
+texture193.level0.AddRef() -> 3
+texture193.level0.Release() -> 2
+-- surface 256x64, 2 bytes a pixel
+-- 256x64 in 256x64, format 23
+device1.CreateTexture(256x256, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture194) -> S_OK
+texture194.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture194.SetAutoGenFilterType(0) -> S_OK
+texture194.GetSurfaceLevel(level=0) -> S_OK
+texture194.level0.GetDesc(A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture194.level0.AddRef() -> 3
+texture194.level0.Release() -> 2
+-- surface 256x256, 2 bytes a pixel
+-- 256x256 in 256x256, format 25
+device1.CreateTexture(256x128, levels=0, usage=0x400, R5G6B5, MANAGED, made texture195) -> S_OK
+texture195.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x128) -> S_OK
+texture195.SetAutoGenFilterType(0) -> S_OK
+texture195.GetSurfaceLevel(level=0) -> S_OK
+texture195.level0.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x128) -> S_OK
+texture195.level0.AddRef() -> 3
+texture195.level0.Release() -> 2
+-- surface 256x128, 2 bytes a pixel
+-- 256x128 in 256x128, format 23
+device1.CreateTexture(64x512, levels=0, usage=0x400, R5G6B5, MANAGED, made texture196) -> S_OK
+texture196.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 64x512) -> S_OK
+texture196.SetAutoGenFilterType(0) -> S_OK
+texture196.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture196.UnlockRect(level=0, 65536 bytes #0d853048e8b85fa5) -> S_OK
+texture196.GenerateMipSubLevels()
+-- surface 64x512, 2 bytes a pixel
+-- 64x512 in 64x512, format 23
+device1.CreateTexture(512x512, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture197) -> S_OK
+texture197.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture197.SetAutoGenFilterType(0) -> S_OK
+texture197.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture197.UnlockRect(level=0, 524288 bytes #0399e3746a0e953f) -> S_OK
+texture197.GenerateMipSubLevels()
+device1.CreateTexture(256x256, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture198) -> S_OK
+texture198.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture198.SetAutoGenFilterType(0) -> S_OK
+texture197.GetSurfaceLevel(level=0) -> S_OK
+texture198.GetSurfaceLevel(level=0) -> S_OK
+texture197.level0.GetDesc(A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture198.level0.GetDesc(A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture197.level0.LockRect(rect=all, flags=0x10) -> S_OK
+texture197.level0.UnlockRect(only read) -> S_OK
+texture198.level0.GetDesc(A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture198.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture198.level0.UnlockRect(131072 bytes #9d1da85aa06dff0d) -> S_OK
+texture198.level0.Release() -> 1
+texture197.level0.Release() -> 1
+texture197.Release() -> 0
+-- surface 256x256, 2 bytes a pixel
+-- 256x256 in 256x256, format 25
+device1.CreateTexture(512x512, levels=0, usage=0x400, R5G6B5, SCRATCH, made texture199) -> S_OK
+texture199.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture199.SetAutoGenFilterType(0) -> S_OK
+texture199.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture199.UnlockRect(level=0, 524288 bytes #180be8bf7dbfaeb1) -> S_OK
+texture199.GenerateMipSubLevels()
+-- surface 512x512, 2 bytes a pixel
+-- 512x512 in 512x512, format 23
+device1.CreateTexture(512x512, levels=0, usage=0x400, A8R8G8B8, MANAGED, made texture200) -> S_OK
+texture200.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture200.SetAutoGenFilterType(0) -> S_OK
+texture200.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture200.UnlockRect(level=0, 1048576 bytes #d4b685f5df749477) -> S_OK
+texture200.GenerateMipSubLevels()
+device1.CreateTexture(256x256, levels=0, usage=0x400, A8R8G8B8, MANAGED, made texture201) -> S_OK
+texture201.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture201.SetAutoGenFilterType(0) -> S_OK
+texture200.GetSurfaceLevel(level=0) -> S_OK
+texture201.GetSurfaceLevel(level=0) -> S_OK
+texture200.level0.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture201.level0.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture200.level0.LockRect(rect=all, flags=0x10) -> S_OK
+texture200.level0.UnlockRect(only read) -> S_OK
+texture201.level0.GetDesc(A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture201.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture201.level0.UnlockRect(262144 bytes #058a60b97eacceef) -> S_OK
+texture201.level0.Release() -> 1
+texture200.level0.Release() -> 1
+texture200.Release() -> 0
+-- surface 256x256, 4 bytes a pixel
+-- 256x256 in 256x256, format 21
+device1.CreateTexture(256x256, levels=0, usage=0x400, R5G6B5, MANAGED) -> D3DERR_INVALIDCALL
+device1.CreateTexture(256x256, levels=1, usage=0x0, R8G8B8, MANAGED, made texture202) -> S_OK
+texture202.GetLevelDesc(level=0, R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture202.SetAutoGenFilterType(0) -> S_OK
+texture202.GetSurfaceLevel(level=0) -> S_OK
+texture202.level0.GetDesc(R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture202.level0.Release() -> 1
+texture202.Release() -> 0
+device1.CreateTexture(512x512, levels=0, usage=0x400, R5G6B5, MANAGED) -> D3DERR_INVALIDCALL
+device1.CreateTexture(512x512, levels=1, usage=0x0, R8G8B8, MANAGED, made texture203) -> S_OK
+texture203.GetLevelDesc(level=0, R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture203.SetAutoGenFilterType(0) -> S_OK
+texture203.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture203.UnlockRect(level=0, 786432 bytes #5cf19ececd4a6550) -> S_OK
+texture203.GenerateMipSubLevels()
+device1.CreateTexture(256x256, levels=0, usage=0x400, R5G6B5, MANAGED) -> D3DERR_INVALIDCALL
+device1.CreateTexture(256x256, levels=1, usage=0x0, R8G8B8, MANAGED, made texture204) -> S_OK
+texture204.GetLevelDesc(level=0, R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture204.SetAutoGenFilterType(0) -> S_OK
+texture203.GetSurfaceLevel(level=0) -> S_OK
+texture204.GetSurfaceLevel(level=0) -> S_OK
+texture203.level0.GetDesc(R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture204.level0.GetDesc(R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture203.level0.LockRect(rect=all, flags=0x10) -> S_OK
+texture203.level0.UnlockRect(only read) -> S_OK
+texture204.level0.Release() -> 1
+texture203.level0.Release() -> 1
+texture204.Release() -> 0
+-- surface 512x512, 2 bytes a pixel
+-- 512x512 in 512x512, format 23
+-- the batch ends
+texture191.level0.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture191.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture191.level0.UnlockRect(131072 bytes #41e03b792182014d) -> S_OK
+texture191.level0.Release() -> 1
+texture192.level0.GetDesc(A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x128) -> S_OK
+texture192.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture192.level0.UnlockRect(65536 bytes #17e64a183dd06dda) -> S_OK
+texture192.level0.Release() -> 1
+texture193.level0.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x64) -> S_OK
+texture193.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture193.level0.UnlockRect(32768 bytes #caae56e2da0332bf) -> S_OK
+texture193.level0.Release() -> 1
+texture194.level0.GetDesc(A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture194.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture194.level0.UnlockRect(131072 bytes #0976b394efd0bcab) -> S_OK
+texture194.level0.Release() -> 1
+texture195.level0.GetDesc(R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x128) -> S_OK
+texture195.level0.LockRect(rect=all, flags=0x0) -> S_OK
+texture195.level0.UnlockRect(65536 bytes #5d3ff4896e17eedc) -> S_OK
+texture195.level0.Release() -> 1
+-- it has ended
+texture191.Release() -> 0
+texture192.Release() -> 0
+texture193.Release() -> 0
+texture194.Release() -> 0
+texture195.Release() -> 0
+texture196.Release() -> 0
+texture198.Release() -> 0
+texture199.Release() -> 0
+texture201.Release() -> 0
+texture203.Release() -> 0
+-- empty ones
+device1.CreateTexture(20x10, levels=0, usage=0x400, R5G6B5, MANAGED, made texture205) -> S_OK
+texture205.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 20x10) -> S_OK
+texture205.SetAutoGenFilterType(0) -> S_OK
+-- surface 20x10, 2 bytes a pixel
+-- 20x10 in 32x16, format 23
+texture205.Release() -> 0
+-- filled
+device1.CreateTexture(24x16, levels=0, usage=0x400, R5G6B5, MANAGED, made texture206) -> S_OK
+texture206.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 24x16) -> S_OK
+texture206.SetAutoGenFilterType(0) -> S_OK
+texture206.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture206.UnlockRect(level=0, 768 bytes #24f6b5270400e88f) -> S_OK
+texture206.GenerateMipSubLevels()
+texture206.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture206.UnlockRect(level=0, 768 bytes #3982a537b0eae557) -> S_OK
+texture206.GenerateMipSubLevels()
+texture206.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture206.UnlockRect(level=0, 768 bytes #77653775762bd56d) -> S_OK
+texture206.GenerateMipSubLevels()
+texture206.Release() -> 0
+device1.CreateTexture(24x16, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture207) -> S_OK
+texture207.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 24x16) -> S_OK
+texture207.SetAutoGenFilterType(0) -> S_OK
+texture207.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture207.UnlockRect(level=0, 768 bytes #24f6b5270400e88f) -> S_OK
+texture207.GenerateMipSubLevels()
+texture207.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture207.UnlockRect(level=0, 768 bytes #aa9d939f8d88e8e6) -> S_OK
+texture207.GenerateMipSubLevels()
+texture207.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture207.UnlockRect(level=0, 768 bytes #2b7d395d04158f26) -> S_OK
+texture207.GenerateMipSubLevels()
+texture207.Release() -> 0
+device1.CreateTexture(24x16, levels=0, usage=0x400, X8R8G8B8, MANAGED, made texture208) -> S_OK
+texture208.GetLevelDesc(level=0, X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 24x16) -> S_OK
+texture208.SetAutoGenFilterType(0) -> S_OK
+texture208.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture208.UnlockRect(level=0, 1536 bytes #1368b455eed2de29) -> S_OK
+texture208.GenerateMipSubLevels()
+texture208.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture208.UnlockRect(level=0, 1536 bytes #7bc7c16d6c974338) -> S_OK
+texture208.GenerateMipSubLevels()
+texture208.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture208.UnlockRect(level=0, 1536 bytes #b8b34b9071131fdb) -> S_OK
+texture208.GenerateMipSubLevels()
+texture208.Release() -> 0
+device1.CreateTexture(24x16, levels=0, usage=0x400, A8R8G8B8, MANAGED, made texture209) -> S_OK
+texture209.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 24x16) -> S_OK
+texture209.SetAutoGenFilterType(0) -> S_OK
+texture209.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture209.UnlockRect(level=0, 1536 bytes #1368b455eed2de29) -> S_OK
+texture209.GenerateMipSubLevels()
+texture209.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture209.UnlockRect(level=0, 1536 bytes #7bc7c16d6c974338) -> S_OK
+texture209.GenerateMipSubLevels()
+texture209.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture209.UnlockRect(level=0, 1536 bytes #b8b34b9071131fdb) -> S_OK
+texture209.GenerateMipSubLevels()
+texture209.Release() -> 0
+-- copied
+device1.CreateTexture(40x30, levels=0, usage=0x400, R5G6B5, MANAGED, made texture210) -> S_OK
+texture210.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 40x30) -> S_OK
+texture210.SetAutoGenFilterType(0) -> S_OK
+texture210.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture210.UnlockRect(level=0, 2400 bytes #5053c15ff14f8cca) -> S_OK
+texture210.GenerateMipSubLevels()
+-- surface 40x30, 2 bytes a pixel
+-- 40x30 in 64x32, format 23
+device1.CreateTexture(16x16, levels=0, usage=0x400, R5G6B5, MANAGED, made texture211) -> S_OK
+texture211.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 16x16) -> S_OK
+texture211.SetAutoGenFilterType(0) -> S_OK
+texture211.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture210.LockRect(level=0, rect=(8,4,24,20), flags=0x0) -> S_OK
+texture211.UnlockRect(level=0, 512 bytes #bf0b76d1e488d00e) -> S_OK
+texture211.GenerateMipSubLevels()
+texture210.UnlockRect(level=0, 512 bytes #bf0b76d1e488d00e) -> S_OK
+texture210.GenerateMipSubLevels()
+texture211.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture210.LockRect(level=0, rect=(2,3,12,13), flags=0x0) -> S_OK
+texture211.UnlockRect(level=0, 512 bytes #c46543f77596ad26) -> S_OK
+texture211.GenerateMipSubLevels()
+texture210.UnlockRect(level=0, 200 bytes #29606a85a5c39466) -> S_OK
+texture210.GenerateMipSubLevels()
+device1.CreateTexture(40x30, levels=0, usage=0x400, R5G6B5, MANAGED, made texture212) -> S_OK
+texture212.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 40x30) -> S_OK
+texture212.SetAutoGenFilterType(0) -> S_OK
+texture212.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture210.LockRect(level=0, rect=(0,0,40,30), flags=0x0) -> S_OK
+texture212.UnlockRect(level=0, 2400 bytes #5053c15ff14f8cca) -> S_OK
+texture212.GenerateMipSubLevels()
+texture210.UnlockRect(level=0, 2400 bytes #5053c15ff14f8cca) -> S_OK
+texture210.GenerateMipSubLevels()
+-- surface 40x30, 2 bytes a pixel
+-- 40x30 in 64x32, format 23
+texture212.Release() -> 0
+texture211.Release() -> 0
+texture210.Release() -> 0
+device1.CreateTexture(40x30, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture213) -> S_OK
+texture213.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 40x30) -> S_OK
+texture213.SetAutoGenFilterType(0) -> S_OK
+texture213.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture213.UnlockRect(level=0, 2400 bytes #5053c15ff14f8cca) -> S_OK
+texture213.GenerateMipSubLevels()
+-- surface 40x30, 2 bytes a pixel
+-- 40x30 in 64x32, format 25
+device1.CreateTexture(16x16, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture214) -> S_OK
+texture214.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 16x16) -> S_OK
+texture214.SetAutoGenFilterType(0) -> S_OK
+texture214.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture213.LockRect(level=0, rect=(8,4,24,20), flags=0x0) -> S_OK
+texture214.UnlockRect(level=0, 512 bytes #bf0b76d1e488d00e) -> S_OK
+texture214.GenerateMipSubLevels()
+texture213.UnlockRect(level=0, 512 bytes #bf0b76d1e488d00e) -> S_OK
+texture213.GenerateMipSubLevels()
+texture214.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture213.LockRect(level=0, rect=(2,3,12,13), flags=0x0) -> S_OK
+texture214.UnlockRect(level=0, 512 bytes #c46543f77596ad26) -> S_OK
+texture214.GenerateMipSubLevels()
+texture213.UnlockRect(level=0, 200 bytes #29606a85a5c39466) -> S_OK
+texture213.GenerateMipSubLevels()
+device1.CreateTexture(40x30, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture215) -> S_OK
+texture215.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 40x30) -> S_OK
+texture215.SetAutoGenFilterType(0) -> S_OK
+texture215.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture213.LockRect(level=0, rect=(0,0,40,30), flags=0x0) -> S_OK
+texture215.UnlockRect(level=0, 2400 bytes #5053c15ff14f8cca) -> S_OK
+texture215.GenerateMipSubLevels()
+texture213.UnlockRect(level=0, 2400 bytes #5053c15ff14f8cca) -> S_OK
+texture213.GenerateMipSubLevels()
+-- surface 40x30, 2 bytes a pixel
+-- 40x30 in 64x32, format 25
+texture215.Release() -> 0
+texture214.Release() -> 0
+texture213.Release() -> 0
+device1.CreateTexture(40x30, levels=0, usage=0x400, A8R8G8B8, MANAGED, made texture216) -> S_OK
+texture216.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 40x30) -> S_OK
+texture216.SetAutoGenFilterType(0) -> S_OK
+texture216.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture216.UnlockRect(level=0, 4800 bytes #0693c3412ba88bcd) -> S_OK
+texture216.GenerateMipSubLevels()
+-- surface 40x30, 4 bytes a pixel
+-- 40x30 in 64x32, format 21
+device1.CreateTexture(16x16, levels=0, usage=0x400, A8R8G8B8, MANAGED, made texture217) -> S_OK
+texture217.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 16x16) -> S_OK
+texture217.SetAutoGenFilterType(0) -> S_OK
+texture217.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture216.LockRect(level=0, rect=(8,4,24,20), flags=0x0) -> S_OK
+texture217.UnlockRect(level=0, 1024 bytes #951ed34a9400cb63) -> S_OK
+texture217.GenerateMipSubLevels()
+texture216.UnlockRect(level=0, 1024 bytes #951ed34a9400cb63) -> S_OK
+texture216.GenerateMipSubLevels()
+texture217.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture216.LockRect(level=0, rect=(2,3,12,13), flags=0x0) -> S_OK
+texture217.UnlockRect(level=0, 1024 bytes #5baa9208706d3382) -> S_OK
+texture217.GenerateMipSubLevels()
+texture216.UnlockRect(level=0, 400 bytes #5827bf693826aa3c) -> S_OK
+texture216.GenerateMipSubLevels()
+device1.CreateTexture(40x30, levels=0, usage=0x400, A8R8G8B8, MANAGED, made texture218) -> S_OK
+texture218.GetLevelDesc(level=0, A8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 40x30) -> S_OK
+texture218.SetAutoGenFilterType(0) -> S_OK
+texture218.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture216.LockRect(level=0, rect=(0,0,40,30), flags=0x0) -> S_OK
+texture218.UnlockRect(level=0, 4800 bytes #0693c3412ba88bcd) -> S_OK
+texture218.GenerateMipSubLevels()
+texture216.UnlockRect(level=0, 4800 bytes #0693c3412ba88bcd) -> S_OK
+texture216.GenerateMipSubLevels()
+-- surface 40x30, 4 bytes a pixel
+-- 40x30 in 64x32, format 21
+texture218.Release() -> 0
+texture217.Release() -> 0
+texture216.Release() -> 0
+-- copied from one that is only in memory
+device1.CreateTexture(64x32, levels=0, usage=0x400, A1R5G5B5, SCRATCH, made texture219) -> S_OK
+texture219.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 64x32) -> S_OK
+texture219.SetAutoGenFilterType(0) -> S_OK
+texture219.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture219.UnlockRect(level=0, 4096 bytes #e12bbec9dbd0a85a) -> S_OK
+texture219.GenerateMipSubLevels()
+-- surface 64x32, 2 bytes a pixel
+-- 64x32 in 64x32, format 25
+device1.CreateTexture(32x32, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture220) -> S_OK
+texture220.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 32x32) -> S_OK
+texture220.SetAutoGenFilterType(0) -> S_OK
+texture220.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture219.LockRect(level=0, rect=(32,0,64,32), flags=0x0) -> S_OK
+texture220.UnlockRect(level=0, 2048 bytes #933557f4946662b6) -> S_OK
+texture220.GenerateMipSubLevels()
+texture219.UnlockRect(level=0, 2048 bytes #933557f4946662b6) -> S_OK
+texture219.GenerateMipSubLevels()
+-- a lock that fails
+texture220.LockRect(level=0, rect=all, flags=0x0) -> D3DERR_INVALIDCALL
+texture220.Release() -> 0
+texture219.Release() -> 0
+-- letters
+device1.CreateTexture(256x256, levels=0, usage=0x400, A8L8, MANAGED, made texture221) -> S_OK
+texture221.GetLevelDesc(level=0, A8L8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 256x256) -> S_OK
+texture221.SetAutoGenFilterType(0) -> S_OK
+texture221.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture221.UnlockRect(level=0, 131072 bytes #fc8c5f5322a370a1) -> S_OK
+texture221.GenerateMipSubLevels()
+texture221.Release() -> 0
+-- letters
+device1.CreateTexture(512x512, levels=0, usage=0x400, A8L8, MANAGED, made texture222) -> S_OK
+texture222.GetLevelDesc(level=0, A8L8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 512x512) -> S_OK
+texture222.SetAutoGenFilterType(0) -> S_OK
+texture222.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture222.UnlockRect(level=0, 524288 bytes #d58d570ecbac3948) -> S_OK
+texture222.GenerateMipSubLevels()
+texture222.Release() -> 0
+-- an animated picture
+device1.CreateTexture(10x6, levels=0, usage=0x400, R5G6B5, MANAGED, made texture223) -> S_OK
+texture223.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 10x6) -> S_OK
+texture223.SetAutoGenFilterType(0) -> S_OK
+texture223.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture223.UnlockRect(level=0, 120 bytes #f687a12870d958f8) -> S_OK
+texture223.GenerateMipSubLevels()
+device1.CreateTexture(10x6, levels=0, usage=0x400, R5G6B5, MANAGED, made texture224) -> S_OK
+texture224.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 10x6) -> S_OK
+texture224.SetAutoGenFilterType(0) -> S_OK
+texture224.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture223.LockRect(level=0, rect=(0,0,10,6), flags=0x0) -> S_OK
+texture224.UnlockRect(level=0, 120 bytes #f687a12870d958f8) -> S_OK
+texture224.GenerateMipSubLevels()
+texture223.UnlockRect(level=0, 120 bytes #f687a12870d958f8) -> S_OK
+texture223.GenerateMipSubLevels()
+texture224.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture224.UnlockRect(level=0, 120 bytes #f687a12870d958f8) -> S_OK
+texture224.GenerateMipSubLevels()
+texture224.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture224.UnlockRect(level=0, 120 bytes #fd866aa3cf8bbd35) -> S_OK
+texture224.GenerateMipSubLevels()
+device1.CreateTexture(10x6, levels=0, usage=0x400, R5G6B5, MANAGED, made texture225) -> S_OK
+texture225.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 10x6) -> S_OK
+texture225.SetAutoGenFilterType(0) -> S_OK
+texture225.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture223.LockRect(level=0, rect=(0,0,10,6), flags=0x0) -> S_OK
+texture225.UnlockRect(level=0, 120 bytes #f687a12870d958f8) -> S_OK
+texture225.GenerateMipSubLevels()
+texture223.UnlockRect(level=0, 120 bytes #f687a12870d958f8) -> S_OK
+texture223.GenerateMipSubLevels()
+texture225.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture225.UnlockRect(level=0, 120 bytes #8c77b486d4481e4e) -> S_OK
+texture225.GenerateMipSubLevels()
+device1.CreateTexture(10x6, levels=0, usage=0x400, R5G6B5, MANAGED, made texture226) -> S_OK
+texture226.GetLevelDesc(level=0, R5G6B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 10x6) -> S_OK
+texture226.SetAutoGenFilterType(0) -> S_OK
+texture226.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture223.LockRect(level=0, rect=(0,0,10,6), flags=0x0) -> S_OK
+texture226.UnlockRect(level=0, 120 bytes #f687a12870d958f8) -> S_OK
+texture226.GenerateMipSubLevels()
+texture223.UnlockRect(level=0, 120 bytes #f687a12870d958f8) -> S_OK
+texture223.GenerateMipSubLevels()
+texture226.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture226.UnlockRect(level=0, 120 bytes #8c77b486d4481e4e) -> S_OK
+texture226.GenerateMipSubLevels()
+-- it is unpacked
+texture224.LockRect(level=0, rect=all, flags=0x10) -> S_OK
+texture224.UnlockRect(level=0, only read) -> S_OK
+texture224.GenerateMipSubLevels()
+texture225.LockRect(level=0, rect=all, flags=0x10) -> S_OK
+texture225.UnlockRect(level=0, only read) -> S_OK
+texture225.GenerateMipSubLevels()
+texture226.LockRect(level=0, rect=all, flags=0x10) -> S_OK
+texture226.UnlockRect(level=0, only read) -> S_OK
+texture226.GenerateMipSubLevels()
+texture223.Release() -> 0
+-- it is gone
+-- an animated picture
+device1.CreateTexture(10x6, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture227) -> S_OK
+texture227.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 10x6) -> S_OK
+texture227.SetAutoGenFilterType(0) -> S_OK
+texture227.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture227.UnlockRect(level=0, 120 bytes #f5b4fddccf35e0da) -> S_OK
+texture227.GenerateMipSubLevels()
+device1.CreateTexture(10x6, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture228) -> S_OK
+texture228.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 10x6) -> S_OK
+texture228.SetAutoGenFilterType(0) -> S_OK
+texture228.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture227.LockRect(level=0, rect=(0,0,10,6), flags=0x0) -> S_OK
+texture228.UnlockRect(level=0, 120 bytes #f5b4fddccf35e0da) -> S_OK
+texture228.GenerateMipSubLevels()
+texture227.UnlockRect(level=0, 120 bytes #f5b4fddccf35e0da) -> S_OK
+texture227.GenerateMipSubLevels()
+texture228.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture228.UnlockRect(level=0, 120 bytes #f5b4fddccf35e0da) -> S_OK
+texture228.GenerateMipSubLevels()
+texture228.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture228.UnlockRect(level=0, 120 bytes #de7607aefc7634a5) -> S_OK
+texture228.GenerateMipSubLevels()
+device1.CreateTexture(10x6, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture229) -> S_OK
+texture229.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 10x6) -> S_OK
+texture229.SetAutoGenFilterType(0) -> S_OK
+texture229.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture227.LockRect(level=0, rect=(0,0,10,6), flags=0x0) -> S_OK
+texture229.UnlockRect(level=0, 120 bytes #f5b4fddccf35e0da) -> S_OK
+texture229.GenerateMipSubLevels()
+texture227.UnlockRect(level=0, 120 bytes #f5b4fddccf35e0da) -> S_OK
+texture227.GenerateMipSubLevels()
+texture229.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture229.UnlockRect(level=0, 120 bytes #e0a2d26f4bcdfce9) -> S_OK
+texture229.GenerateMipSubLevels()
+device1.CreateTexture(10x6, levels=0, usage=0x400, A1R5G5B5, MANAGED, made texture230) -> S_OK
+texture230.GetLevelDesc(level=0, A1R5G5B5, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 10x6) -> S_OK
+texture230.SetAutoGenFilterType(0) -> S_OK
+texture230.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture227.LockRect(level=0, rect=(0,0,10,6), flags=0x0) -> S_OK
+texture230.UnlockRect(level=0, 120 bytes #f5b4fddccf35e0da) -> S_OK
+texture230.GenerateMipSubLevels()
+texture227.UnlockRect(level=0, 120 bytes #f5b4fddccf35e0da) -> S_OK
+texture227.GenerateMipSubLevels()
+texture230.LockRect(level=0, rect=all, flags=0x0) -> S_OK
+texture230.UnlockRect(level=0, 120 bytes #e0a2d26f4bcdfce9) -> S_OK
+texture230.GenerateMipSubLevels()
+-- it is unpacked
+texture228.LockRect(level=0, rect=all, flags=0x10) -> S_OK
+texture228.UnlockRect(level=0, only read) -> S_OK
+texture228.GenerateMipSubLevels()
+texture229.LockRect(level=0, rect=all, flags=0x10) -> S_OK
+texture229.UnlockRect(level=0, only read) -> S_OK
+texture229.GenerateMipSubLevels()
+texture230.LockRect(level=0, rect=all, flags=0x10) -> S_OK
+texture230.UnlockRect(level=0, only read) -> S_OK
+texture230.GenerateMipSubLevels()
+texture227.Release() -> 0
+-- it is gone
+-- the end
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK

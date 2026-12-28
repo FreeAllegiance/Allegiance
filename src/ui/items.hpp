@@ -25,6 +25,8 @@ public:
     {
     }
 
+    bool CanKeepDrawing() override { return true; }
+
     TRef<IEventSource> GetEventSource(std::string string) {
         auto found = m_mapEventSources.find(string);
         if (found != m_mapEventSources.end()) {
@@ -54,7 +56,9 @@ public:
         }
     }
 
-    void TriggerPoint(std::string string, Point& point) {
+    // Where the mouse is: "mouse.move" while no button holds it, and the same names as without a point for the buttons.
+    // "drag" is how far it moved since the last one.
+    void TriggerPoint(std::string string, const Point& point) {
         auto found = m_mapPointEventSources.find(string);
         if (found != m_mapPointEventSources.end()) {
             found->second->Trigger(point);
@@ -63,15 +67,26 @@ public:
 
     void MouseEnter(IInputProvider* pprovider, const Point& point) {
         Trigger("mouse.enter");
+        TriggerPoint("mouse.move", point);
     }
 
     void MouseLeave(IInputProvider* pprovider) {
         //m_bDown = false; //reset state
         Trigger("mouse.leave");
+        // an image inside, such as a button in a list, has to know too or it keeps its hover look
+        WrapImage::MouseLeave(pprovider);
     }
 
-    void TriggerMouseButton(std::string button_name, std::string what) {
+    // The image was taken away while a button held it. Without this, the next press of any button would hold the mouse.
+    void RemoveCapture() override {
+        m_bCaptured = false;
+        m_bChildCaptured = false;
+        WrapImage::RemoveCapture();
+    }
+
+    void TriggerMouseButton(std::string button_name, std::string what, const Point& point) {
         Trigger("mouse." + button_name + "." + what);
+        TriggerPoint("mouse." + button_name + "." + what, point);
     }
 
     void MouseMove(IInputProvider* pprovider, const Point& point, bool bCaptured, bool bInside) override
@@ -79,6 +94,9 @@ public:
         if (bCaptured) {
             TriggerPoint("drag", point - m_pointDown);
             m_pointDown = point;
+        }
+        else {
+            TriggerPoint("mouse.move", point);
         }
     }
 
@@ -97,19 +115,19 @@ public:
             if (bDown) {
                 m_bDown = true;
                 m_pointDown = point;
-                TriggerMouseButton(button_name, "down");
+                TriggerMouseButton(button_name, "down", point);
 
                 if (pprovider->IsDoubleClick()) {
-                    TriggerMouseButton(button_name, "doubleclick");
+                    TriggerMouseButton(button_name, "doubleclick", point);
                 }
             }
             else {
                 bool wasDown = m_bDown;
                 m_bDown = false;
-                TriggerMouseButton(button_name, "up");
+                TriggerMouseButton(button_name, "up", point);
 
                 if (wasDown) {
-                    TriggerMouseButton(button_name, "click");
+                    TriggerMouseButton(button_name, "click", point);
                 }
             }
 
@@ -122,7 +140,8 @@ public:
                 }
             }
         }
-        else if (button == 8 || button == 9) {
+        else if ((button == 8 || button == 9) && bDown) {
+            // the window sends each turn of the wheel as a press and a release, so count only the press
             std::string scroll_name = button == 8 ? "down" : "up";
 
             Trigger("scroll." + scroll_name);
@@ -178,7 +197,7 @@ TRef<TStaticValue<A>> wrapValue(sol::object a) {
 };
 
 template<>
-TRef<StringValue> wrapValue<ZString>(sol::object a) {
+inline TRef<StringValue> wrapValue<ZString>(sol::object a) {
     if (a.is<std::string>()) {
         return (TRef<StringValue>)new StringValue(ZString(a.as<std::string>().c_str()));
     }
@@ -201,6 +220,6 @@ TRef<StringValue> wrapValue<ZString>(sol::object a) {
     return converted_a;
 };
 
-TRef<StringValue> wrapString(sol::object a) {
+inline TRef<StringValue> wrapString(sol::object a) {
     return wrapValue<ZString>(a);
 };

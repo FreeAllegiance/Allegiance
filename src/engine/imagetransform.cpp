@@ -71,10 +71,16 @@ public:
 
     void Render(Context* pcontext)
     {
-        pcontext->Clip(Rect(Point(0, 0), GetRect()->GetValue().Size()));
+        Rect rectArea(Point(0, 0), GetRect()->GetValue().Size());
+        pcontext->Clip(rectArea);
+        // Clip() doesn't stop 2D images and text, so without this a scrolled list draws outside its area
+        pcontext->BeginScissor(rectArea);
         pcontext->Translate(-GetRect()->GetValue().Min());
         WrapImage::Render(pcontext);
+        pcontext->EndScissor();
     }
+
+    bool CanKeepDrawing() override { return true; }
 
     ZString GetFunctionName() { return "CutImage"; }
 
@@ -95,6 +101,26 @@ private:
     Number* GetWidth() { return Number::Cast(GetChild(2)); }
     Number* GetLineSeparation() { return Number::Cast(GetChild(3)); }
     FontValue* GetFont() { return FontValue::Cast(GetChild(4)); }
+    float GetEdge() { return GetChildCount() > 5 ? std::min(Number::Cast(GetChild(5))->GetValue(), 1.0f) : 0.0f; }
+
+    // The text four times in the dark, one step to each side. It has no colors of its own then
+    static void DrawEdge(Context* pcontext, IEngineFont* pfont, const Point& point, const ZString& str, float opacity)
+    {
+        std::string strPlain;
+        for (int i = 0; i < str.GetLength(); ++i) {
+            const BYTE ch = (BYTE)str[i];
+            if (ch == START_COLOR_CODE)
+                i += 10 - 1;
+            else if (ch == END_COLOR_CODE)
+                i += 2 - 1;
+            else
+                strPlain += (char)ch;
+        }
+        const float step = std::max(1.0f, floorf(pfont->GetHeight() / 32.0f + 0.5f));
+        const Color color(0.0f, 0.03f, 0.04f, opacity);
+        for (const Point& way : { Point(-step, 0), Point(step, 0), Point(0, -step), Point(0, step) })
+            pcontext->DrawString(pfont, color, point + way, ZString(strPlain.c_str()));
+    }
 
 public:
     StringImageCorrected(
@@ -103,12 +129,15 @@ public:
         ColorValue*   pcolor,
         Number*       pwidth,
         StringValue*  pstring,
-        Number*       pSeparation
+        Number*       pSeparation,
+        Number*       pedge
     ) :
         Image(pstring, pcolor, pwidth, pSeparation),
         m_justification(justification)
     {
         AddChild(pfont);
+        if (pedge)
+            AddChild(pedge);
     }
 
     ZString BreakLine(ZString& str, int width)
@@ -143,7 +172,9 @@ public:
             //
 
             if (nchar != str.GetLength()) {
-                for (int index = nchar - 1; index >= 0; index--) {
+                // Include the character after it: a line that fits exactly is followed by a space. Without this,
+                // text wraps differently when it is drawn than when it was measured.
+                for (int index = nchar; index >= 0; index--) {
                     if (str[index] == ' ') {
                         while (index > 0) {
                             if (str[index] != ' ') {
@@ -159,7 +190,14 @@ public:
         }
 
         if (nchar < str.GetLength()) {
-            str = strSave.RightOf(nchar + 1);
+            // A break inside a word that is too long for the line has no space or new line to leave out.
+            if (str[nchar] != ' ' && str[nchar] != '\n') {
+                nchar = std::max(nchar, 1);
+                str = strSave.RightOf(nchar);
+            }
+            else {
+                str = strSave.RightOf(nchar + 1);
+            }
             return strSave.Left(nchar);
         }
         else {
@@ -205,6 +243,9 @@ public:
 
             xsize = std::max(xsize, size.X());
             ysize += size.Y();
+            if (!str.IsEmpty()) {
+                ysize += (int)GetLineSeparation()->GetValue();
+            }
         }
 
         m_bounds.SetRect(Rect(0, 0, xsize, (float)ysize));
@@ -223,6 +264,8 @@ public:
 
         const Color& color = GetColor()->GetValue();
         IEngineFont* pfont = GetFont()->GetValue();
+        // Dark letters lie on something bright, such as "In range" on its label
+        const float edge = std::max(color.R(), std::max(color.G(), color.B())) > 0.25f ? GetEdge() * color.A() : 0.0f;
 
         while (!str.IsEmpty()) {
             ZString  strLine = BreakLine(str, fWidth);
@@ -242,6 +285,8 @@ public:
                 ZError("Invalid Justification");
             }
 
+            if (edge > 0.0f)
+                DrawEdge(pcontext, pfont, Point((float)x, (float)y), strLine, edge);
             pcontext->DrawString(
                 pfont,
                 color,
@@ -261,6 +306,8 @@ public:
     // Value members
     //
     //////////////////////////////////////////////////////////////////////////////
+
+    bool CanKeepDrawing() override { return true; }
 
     ZString GetFunctionName() { return "StringImage"; }
 };
@@ -318,7 +365,8 @@ TRef<Image> ImageTransform::Justify(Image* pimage, PointValue* pSizeContainer, J
         pOffsetX = pSpaceX;
     }
     else {
-        pOffsetX = NumberTransform::Multiply(pNumberHalf, pSpaceX);
+        // half a pixel would blur the image
+        pOffsetX = NumberTransform::Round(NumberTransform::Multiply(pNumberHalf, pSpaceX), 0);
     }
 
     if (justification.Test(JustifyTop())) {
@@ -328,7 +376,7 @@ TRef<Image> ImageTransform::Justify(Image* pimage, PointValue* pSizeContainer, J
         pOffsetY = pSpaceY;
     }
     else {
-        pOffsetY = NumberTransform::Multiply(pNumberHalf, pSpaceY);
+        pOffsetY = NumberTransform::Round(NumberTransform::Multiply(pNumberHalf, pSpaceY), 0);
     }
 
     TRef<RectValue> pBounds = ImageTransform::Bounds(pimage);
@@ -460,6 +508,8 @@ public:
 
     }
 
+    bool CanKeepDrawing() override { return true; }
+
 protected:
     void OnNoParents() override {
         SetImage(Image::GetEmpty());
@@ -472,6 +522,7 @@ protected:
                 pLoadedImage = m_callback();
             }
             catch (const std::runtime_error& e) {
+                debugf("Image.Lazy shows nothing, its function failed: %s\n", e.what());
                 pLoadedImage = Image::GetEmpty();
             }
             pLoadedImage->Update();
@@ -487,7 +538,28 @@ TRef<Image> ImageTransform::Lazy(std::function<TRef<Image>()> callback)
     return new LazyImage(callback);
 }
 
-TRef<Image> ImageTransform::String(FontValue * font, ColorValue * color, Number * width, StringValue * string, Justification justification, Number* pLineSeparation)
+TRef<Image> ImageTransform::String(FontValue * font, ColorValue * color, Number * width, StringValue * string, Justification justification, Number* pLineSeparation, Number* pedge)
 {
-    return new StringImageCorrected(justification, font, color, width, string, pLineSeparation);
+    return new StringImageCorrected(justification, font, color, width, string, pLineSeparation, pedge);
+}
+
+TRef<StringValue> ImageTransform::Shorten(FontValue* font, Number* width, StringValue* string)
+{
+    return new TransformedValue3<ZString, TRef<IEngineFont>, float, ZString>([](TRef<IEngineFont> pfont, float fWidth, ZString str) {
+        int indexNewLine = str.Find("\n");
+        if (indexNewLine != -1) {
+            str = str.Left(indexNewLine);
+        }
+        if (pfont->GetTextExtent(str).X() <= fWidth) {
+            return str;
+        }
+
+        ZString strDots = "...";
+        int widthLeft = (int)fWidth - pfont->GetTextExtent(strDots).X();
+        ZString strLeft = widthLeft > 0 ? str.Left(pfont->GetMaxTextLength(str, widthLeft, true)) : ZString();
+        while (!strLeft.IsEmpty() && strLeft[strLeft.GetLength() - 1] == ' ') {
+            strLeft = strLeft.Left(strLeft.GetLength() - 1);
+        }
+        return strLeft + strDots;
+    }, font, width, string);
 }

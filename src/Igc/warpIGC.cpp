@@ -63,15 +63,10 @@ HRESULT     CwarpIGC::Initialize(ImissionIGC* pMission, Time now, const void* da
 					{
 						ZString name = dataWarp->name;
 						int MassFind = name.Find(':',0); 
-						char* mass = &(dataWarp->name[MassFind+2]); 
-						m_MassLimit = atoi(mass);
+						m_MassLimit = MassFind + 2 < c_cbName ? atoi(&(dataWarp->name[MassFind+2])) : 0;
 						name.ReplaceAll(":" ,'('); //Replaces the : with a (
 						const char* alephname = &(name[2]); //Removes the leading '*+'
-						char* newAlephName = new char[25];
-						const char* nameSuffix = ")"; //Adds a ) to the end
-						strncpy(newAlephName, alephname, strlen(alephname)+1);
-						strncat(newAlephName, nameSuffix, strlen(nameSuffix)+1);
-						SetName(newAlephName);
+						SetName(ZString(alephname) + ")"); //Adds a ) to the end
 					}
 					else
 					{
@@ -87,11 +82,7 @@ HRESULT     CwarpIGC::Initialize(ImissionIGC* pMission, Time now, const void* da
 					m_MassLimit = atoi(mass);
 					name.ReplaceAll(":" ,'('); //Replaces the : with a (
 					const char* alephname = &(name[1]);//Skip the leading '+'
-					char* newAlephName = new char[25];
-					const char* nameSuffix = ")"; //Adds a ) to the end
-					strncpy(newAlephName, alephname, strlen(alephname)+1);
-					strncat(newAlephName, nameSuffix, strlen(nameSuffix)+1);
-					SetName(newAlephName);
+					SetName(ZString(alephname) + ")"); //Adds a ) to the end
 				}
 				else
 				{

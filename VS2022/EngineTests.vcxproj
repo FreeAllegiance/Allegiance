@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Helium Run engine tests: a console program that runs headless, with no window, graphics card or network.
+
+  The tests call the engine's own code: they are linked with the Engine and ZLib libraries the game links, and compiled with the
+  Engine project's settings. It starts at wmain (src\EngineTests\main.cpp). See tools\unit-tests.ps1, which runs it, and
+  src\EngineTests\README.md.
+-->
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="FZRetail|Win32">
+      <Configuration>FZRetail</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{B3D7A2E4-5C16-4E8B-A0F9-2D6C81E7F359}</ProjectGuid>
+    <RootNamespace>EngineTests</RootNamespace>
+    <Keyword>Win32Proj</Keyword>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseOfMfc>false</UseOfMfc>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>..\objs$(PlatformToolset)\$(Configuration)\EngineTests\</OutDir>
+    <IntDir>..\objs$(PlatformToolset)\$(Configuration)\EngineTests\</IntDir>
+    <TargetName>EngineTests</TargetName>
+    <TargetExt>.exe</TargetExt>
+    <LinkIncremental>false</LinkIncremental>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='FZRetail|Win32'">
+    <!-- as the Engine project compiles the engine -->
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+      <AdditionalIncludeDirectories>..\src\UnitTests;..\src\engine;..\src\Lib\AllegianceSecurity;$(SteamKitDir);..\src\Inc;..\src\_Utility;..\src\ZLib;..\src\Guids;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>NOMINMAX;STEAMSECURE;_AFXDLL;WIN32;_WINDOWS;STRICT;DIRECTINPUT_VERSION=0x0800;DEBUG;SRVLOG;__MODULE__#"EngineTests";EnablePerformanceCounters;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Async</ExceptionHandling>
+      <BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <RuntimeTypeInfo>false</RuntimeTypeInfo>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <DisableSpecificWarnings>4996;%(DisableSpecificWarnings)</DisableSpecificWarnings>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <WholeProgramOptimization>false</WholeProgramOptimization>
+      <LanguageStandard>stdcpp14</LanguageStandard>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <ErrorReporting>None</ErrorReporting>
+    </ClCompile>
+    <!-- The Engine and ZLib libraries come from the project references below. -->
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <EntryPointSymbol>wmainCRTStartup</EntryPointSymbol>
+      <AdditionalDependencies>..\src\Lib\AllegianceSecurity\AllegianceSecurity.lib;$(SteamKitDir)\steam_api.lib;..\src\Lib\lua\lua53.lib;d3d9.lib;d3dx9.lib;dinput8.lib;..\src\Lib\DirectPlay\dxguid.lib;dbghelp.lib;winmm.lib;version.lib;comctl32.lib;wininet.lib;ws2_32.lib;delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <IgnoreSpecificDefaultLibraries>LIBCMT;LIBCMTD;%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>
+      <DelayLoadDLLs>steam_api.dll;d3d9.dll;d3dx9_43.dll;dinput8.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+      <TargetMachine>MachineX86</TargetMachine>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <UACExecutionLevel>AsInvoker</UACExecutionLevel>
+      <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
+      <RandomizedBaseAddress>false</RandomizedBaseAddress>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\src\EngineTests\backend_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\clearmemory.cpp" />
+    <ClCompile Include="..\src\EngineTests\devicelog_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\devicelogreport_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\enginedevice.cpp" />
+    <ClCompile Include="..\src\EngineTests\fakedirect3d9.cpp" />
+    <ClCompile Include="..\src\EngineTests\framecapture_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\d3dxpictures.cpp" />
+    <ClCompile Include="..\src\EngineTests\main.cpp" />
+    <ClCompile Include="..\src\EngineTests\matrix_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\meshcalls_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\meshlimits_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\panelspeed_tests.cpp">
+      <AdditionalIncludeDirectories>..\src\ui;..\src\soundengine;..\src\Lib\sol\include;..\src\Lib\lua\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeTypeInfo>true</RuntimeTypeInfo>
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="..\src\EngineTests\picture_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\pixelformat_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\power2_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\screencalls_tests.cpp" />
+    <!-- as the Ui project compiles the screens' scripts -->
+    <ClCompile Include="..\src\EngineTests\scriptclose_tests.cpp">
+      <AdditionalIncludeDirectories>..\src\ui;..\src\soundengine;..\src\Lib\sol\include;..\src\Lib\lua\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeTypeInfo>true</RuntimeTypeInfo>
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="..\src\EngineTests\wholescreens_tests.cpp">
+      <AdditionalIncludeDirectories>..\src\ui;..\src\soundengine;..\src\Lib\sol\include;..\src\Lib\lua\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeTypeInfo>true</RuntimeTypeInfo>
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="..\src\EngineTests\whole_settings_tests.cpp"><AdditionalIncludeDirectories>..\src\ui;..\src\soundengine;..\src\Lib\sol\include;..\src\Lib\lua\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories><RuntimeTypeInfo>true</RuntimeTypeInfo><AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions></ClCompile>
+    <ClCompile Include="..\src\EngineTests\targetcalls_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\texturecalls_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\texturecopy_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\videosettings_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\whole_kept_drawings_tests.cpp" />
+    <ClCompile Include="..\src\EngineTests\whole_gauge_tests.cpp">
+      <AdditionalIncludeDirectories>..\src\ui;..\src\soundengine;..\src\Lib\sol\include;..\src\Lib\lua\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeTypeInfo>true</RuntimeTypeInfo>
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="..\src\EngineTests\whole_cover_tests.cpp">
+      <AdditionalIncludeDirectories>..\src\ui;..\src\soundengine;..\src\Lib\sol\include;..\src\Lib\lua\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeTypeInfo>true</RuntimeTypeInfo>
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="..\src\EngineTests\whole_home_tests.cpp">
+      <AdditionalIncludeDirectories>..\src\ui;..\src\soundengine;..\src\Lib\sol\include;..\src\Lib\lua\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeTypeInfo>true</RuntimeTypeInfo>
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="..\src\EngineTests\render12_tests.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="..\src\EngineTests\render12_pictures.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\src\EngineTests\clearmemory.h" />
+    <ClInclude Include="..\src\EngineTests\enginedevice.h" />
+    <ClInclude Include="..\src\EngineTests\fakedevice9.h" />
+    <ClInclude Include="..\src\EngineTests\fakedirect3d9.h" />
+    <ClInclude Include="..\src\EngineTests\d3dxpictures.h" />
+    <ClInclude Include="..\src\EngineTests\madeupimages.h" />
+    <ClInclude Include="..\src\EngineTests\picturecontext.h" />
+    <ClInclude Include="..\src\EngineTests\surfaceengine.h" />
+    <ClInclude Include="..\src\UnitTests\doctest\doctest.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\src\EngineTests\README.md" />
+    <None Include="..\src\EngineTests\pictures\make-pictures.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="Engine.vcxproj">
+      <Project>{d619b179-7fc4-4db6-9794-1d3c75717d15}</Project>
+    </ProjectReference>
+    <ProjectReference Include="Ui.vcxproj">
+      <Project>{77F30611-0850-48F7-865F-A4571A7C150C}</Project>
+    </ProjectReference>
+    <ProjectReference Include="Render12.vcxproj">
+      <Project>{7c41f0d9-3e8a-4b57-9a26-e15d0b8c6f12}</Project>
+    </ProjectReference>
+    <ProjectReference Include="ZLibrary.vcxproj">
+      <Project>{21c70ca0-24c5-475b-8c47-6f0226a374b0}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="Render12.props" />
+  <Import Project="D3DX.props" />
+  <Import Project="DirectXTex.props" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- the test pictures go beside the program, which reads them there -->
+  <ItemGroup>
+    <TestPicture Include="..\src\EngineTests\pictures\*.png;..\src\EngineTests\pictures\*.bmp;..\src\EngineTests\pictures\*.dds;..\src\EngineTests\pictures\*.jpg" />
+    <TestLog Include="..\src\EngineTests\logs\*.txt" />
+  </ItemGroup>
+  <Target Name="CopyTestPictures" AfterTargets="Build">
+    <Copy SourceFiles="@(TestPicture)" DestinationFolder="$(OutDir)pictures" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- and so do the logs that the calls are compared with -->
+  <Target Name="CopyTestLogs" AfterTargets="Build">
+    <MakeDir Directories="$(OutDir)logs" />
+    <Copy SourceFiles="@(TestLog)" DestinationFolder="$(OutDir)logs" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyLua" AfterTargets="Build">
+    <Copy SourceFiles="..\src\Lib\lua\lua53.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

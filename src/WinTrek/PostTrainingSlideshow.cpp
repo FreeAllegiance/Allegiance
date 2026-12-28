@@ -13,8 +13,8 @@ class PostTrainingSlideshow :
     public Slideshow
 {
 public:
-    PostTrainingSlideshow (Modeler* pModeler, const ZString& strNamespace) :
-    Slideshow (pModeler, strNamespace)
+    PostTrainingSlideshow (Modeler* pModeler, const ZString& strNamespace, int iMission, UiEngine* puiEngine) :
+    Slideshow (pModeler, strNamespace, puiEngine, GetTrainingName (iMission))
     {
     }
 
@@ -36,7 +36,7 @@ public:
 //
 //////////////////////////////////////////////////////////////////////////////
 
-TRef<Screen> CreatePostTrainingSlideshow (Modeler* pModeler, const ZString& strNamespace)
+TRef<Screen> CreatePostTrainingSlideshow (Modeler* pModeler, const ZString& strNamespace, int iMissionIndex, UiEngine* puiEngine)
 {
-    return new PostTrainingSlideshow (pModeler, strNamespace);
+    return new PostTrainingSlideshow (pModeler, strNamespace, iMissionIndex, puiEngine);
 }

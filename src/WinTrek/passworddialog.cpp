@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "newpanels.h"
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -160,5 +161,10 @@ public:
 
 TRef<IPopup> CreatePasswordPopup(PasswordDialogSink* psink, const ZString& strPassword, MissionInfo* pmission)
 {
+    if (UiEngine* puiEngine = GetWindow()->GetNewLook()) {
+        if (TRef<IPopup> ppopup = CreateNewPasswordPopup(*puiEngine, psink, !strPassword.IsEmpty()))
+            return ppopup;
+    }
+
     return new PasswordDialogImpl(psink, strPassword, pmission);
 }

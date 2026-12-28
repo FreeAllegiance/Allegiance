@@ -38,14 +38,11 @@ public:
 		// Load wave from artwork directory
 
         auto loader = m_pmodeler->GetFileLoader();
-        ZString strFilename = "";
-
-        if (loader->HasFile(pstring->GetValue() + ".wav")) {
-            strFilename = loader->GetFilePath(pstring->GetValue() + ".wav");
-        }
-        else if (loader->HasFile(pstring->GetValue() + ".ogg")) {
+        // There are about 1000 of these and they are read before the home screen shows, so look for each only once.
+        ZString strFilename = loader->FindFilePath(pstring->GetValue() + ".wav");
+        if (strFilename.IsEmpty()) {
             // Load ogg file, if wave file doesn't exists
-            strFilename = loader->GetFilePath(pstring->GetValue() + ".ogg");
+            strFilename = loader->FindFilePath(pstring->GetValue() + ".ogg");
         }
 		
         if (FAILED(CreateWaveFileSoundTemplate(pTemplate, strFilename)))

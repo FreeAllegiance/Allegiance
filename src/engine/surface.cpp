@@ -5,6 +5,7 @@
 #include "D3DDevice9.h"
 #include "enginep.h"
 #include "ImageTransfer.h"
+#include "shrinkbatch.h"
 #include "UIVertexDefn.h"
 #include "VertexGenerator.h"
 
@@ -102,24 +103,26 @@ public:
     // AllocateSurface()
     // Surface type no longer needed. SurfaceTypeZ is not supported and the
     // other 3 types are all the same thing now - a d3d9 texture.
+    // A size of 1 x 1 stands for "none yet" and gets no texture, unless there are pixels for it.
+    // Returns false, with the surface empty, if there can't be a texture.
     //////////////////////////////////////////////////////////////////////////////
-    void AllocateSurface(const char * szTextureName = NULL, D3DFORMAT d3dOverrideFormat = D3DFMT_UNKNOWN )
+    bool AllocateSurface(const char * szTextureName = NULL, D3DFORMAT d3dOverrideFormat = D3DFMT_UNKNOWN, bool bHasPixels = false )
     {
 		HRESULT hr;
 		bool bSystemMemory = m_stype.Test( SurfaceTypeSystemMemory() );
 		CVRAMManager * pVRAMMan = CVRAMManager::Get();
 
-		// Allocate a handle.
-		// This function can be called even after a handle has been allocated. Not entirely sure
-		// why at the moment.
-		if( m_hTexture == INVALID_TEX_HANDLE )
-		{
-			m_hTexture = pVRAMMan->AllocateHandle();
-		}
-
 		// If the size is valid, we create the resource now.
-		if( ( m_size.X() != 1 ) || ( m_size.Y() != 1 ) )
+		if( bHasPixels || ( m_size.X() != 1 ) || ( m_size.Y() != 1 ) )
 		{
+			// Allocate a handle. Only here: without a texture it isn't taken, and the next surface would get the same one.
+			// This function can be called even after a handle has been allocated. Not entirely sure
+			// why at the moment.
+			if( m_hTexture == INVALID_TEX_HANDLE )
+			{
+				m_hTexture = pVRAMMan->AllocateHandle();
+			}
+
             hr = pVRAMMan->CreateTexture(m_hTexture,
                 d3dOverrideFormat != D3DFMT_UNKNOWN ? d3dOverrideFormat : m_ppf->GetEquivalentD3DFormat(),
                 m_size.X(),
@@ -129,10 +132,40 @@ public:
                 0,
                 bSystemMemory ? D3DPOOL_SCRATCH : D3DPOOL_MANAGED
             );
-            ZAssert( hr == D3D_OK );
+			if( FAILED( hr ) )
+			{
+				MakeEmpty( szTextureName, "has no texture", hr );
+				return false;
+			}
             m_ppf = new PixelFormat(pVRAMMan->GetTextureFormat(m_hTexture));
 			m_bSurfaceAllocated = true;
 		}
+		return true;
+	}
+
+    //////////////////////////////////////////////////////////////////////////////
+    // MakeEmpty()
+    // For a picture that can't have its pixels. Without a size nothing of it is drawn.
+    //////////////////////////////////////////////////////////////////////////////
+	void MakeEmpty( const char * szTextureName, const char * szWhy, HRESULT hr )
+	{
+		debugf( "Picture \"%s\", %d x %d, %s and stays empty, hr=0x%08x\n",
+			( szTextureName != NULL ) ? szTextureName : "", m_size.X(), m_size.Y(), szWhy, hr );
+		CVRAMManager::Get()->ReleaseHandle( m_hTexture );
+		m_hTexture = INVALID_TEX_HANDLE;		// the next texture can get the same handle
+		m_bSurfaceAllocated = false;
+		m_size = WinPoint( 0, 0 );
+	}
+
+	bool LockToFill( const char * szTextureName, D3DLOCKED_RECT & lockRect )
+	{
+		const HRESULT hr = CVRAMManager::Get()->LockTexture( m_hTexture, &lockRect );
+		if( FAILED( hr ) )
+		{
+			MakeEmpty( szTextureName, "can't be written to", hr );
+			return false;
+		}
+		return true;
 	}
 
     //////////////////////////////////////////////////////////////////////////////
@@ -269,7 +302,6 @@ public:
     // The binary representation in pdata.
     //////////////////////////////////////////////////////////////////////////////
 	PrivateSurfaceImpl( PrivateEngine *			pengine, 
-						const D3DXIMAGE_INFO *  pImageInfo, 
 						const WinPoint *		pTargetSize, 
 						IObject *				pobjectMemory, 
 						const bool				bColorKey, 
@@ -309,13 +341,11 @@ public:
 		if( m_hTexture == INVALID_TEX_HANDLE )
 		{
 			m_hTexture = CVRAMManager::Get()->AllocateHandle();
-			hr = CVRAMManager::Get()->CreateTextureD3DX(
+			hr = CVRAMManager::Get()->CreateTextureFromFile(
 				m_hTexture,
-				pImageInfo,
 				pTargetSize,
                 pobjectMemory,
 				bColorKey, 
-				cColorKey, 
 				szTemp );
             ZAssert( hr == D3D_OK );
 		}
@@ -364,6 +394,12 @@ public:
 			strcpy_s( szTemp, 32, &szTextureName[ 0 ] );
 		}
 
+		if( ( bSystemMemory == false ) && ( bColorKey == false ) &&
+			( AddToShrinkBatch( szTemp, pitch, pdata, pobjectMemory ) == true ) )
+		{
+			return;
+		}
+
 		// Need an alpha texture to implement colour keying.
 		// If the texture is 16 bit and the device supports the A1R5G5B5 texture format, we use one 
 		// of those, otherwise unfortunately we need to use a 32 bit A8R8G8B8 texture.
@@ -373,11 +409,10 @@ public:
 				( CD3DDevice9::Get()->GetDevFlags()->bSupportsA1R5G6B6Format == true ) )
 			{
 				// Create a A1R5G5B5 texture.
-				AllocateSurface( szTemp, D3DFMT_A1R5G5B5 );
-
                 D3DLOCKED_RECT lockRect;
                 HRESULT hr;
-                hr = CVRAMManager::Get()->LockTexture(m_hTexture, &lockRect);
+				if( !AllocateSurface( szTemp, D3DFMT_A1R5G5B5, true ) || !LockToFill( szTemp, lockRect ) )
+					return;
 
 				// Copy texture in, updating alpha for colour.
                 CImageTransfer::Transfer16BitTo16BitWithColourKey(pdata, pitch, (BYTE*)lockRect.pBits, lockRect.Pitch, WinPoint(0, 0), WinPoint(0, 0), size, cColorKey);
@@ -391,13 +426,11 @@ public:
                 ZAssert( ppf->PixelBytes() >= 2 );
 
 				// Create a A8R8G8B8 texture.
-				AllocateSurface( szTemp, D3DFMT_A8R8G8B8 );
-
-
                 // Lock target texture and copy over.
                 D3DLOCKED_RECT lockRect;
                 HRESULT hr;
-                hr = CVRAMManager::Get()->LockTexture(m_hTexture, &lockRect);
+				if( !AllocateSurface( szTemp, D3DFMT_A8R8G8B8, true ) || !LockToFill( szTemp, lockRect ) )
+					return;
 
 				switch( ppf->PixelBytes() )
 				{
@@ -417,16 +450,11 @@ public:
 		else
 		{
 			// Allocate a new D3D resource, and build texture from the passed in data.
-			AllocateSurface( szTemp );
-
-            ZAssert( m_hTexture != INVALID_TEX_HANDLE );
-
 			// Lock this texture and copy over.
 			D3DLOCKED_RECT lockRect;
 			HRESULT hr;
-
-			hr = CVRAMManager::Get()->LockTexture( m_hTexture, &lockRect );
-            ZAssert( hr == D3D_OK );
+			if( !AllocateSurface( szTemp, D3DFMT_UNKNOWN, true ) || !LockToFill( szTemp, lockRect ) )
+				return;
 
 			// Copy over data. Only works for 16 bit texture at the moment.
 			ZAssert( m_ppf->PixelBytes() >= 2 );
@@ -441,20 +469,10 @@ public:
 			switch( m_ppf->PixelBytes() )
 			{
 			case 2:
-				// Copy the data over. Need to invert the data in the y direction.
+				// Two pixels at a time, so an odd width copies one more.
 				for( y=0; y<m_size.Y(); y++ )
 				{
-					for( x=0; x<m_size.X(); x +=2 )
-					{
-	//					pDest[	( ( m_size.Y() - y - 1 ) * lockRect.Pitch ) + ( x * 2 ) + 0 ] = pSrc[ ( y * iPitch ) + ( x * 2 ) + 0 ];
-	//					pDest[	( ( m_size.Y() - y - 1 ) * lockRect.Pitch ) + ( x * 2 ) + 1 ] = pSrc[ ( y * iPitch ) + ( x * 2 ) + 1 ];
-	//					pDest[	( ( m_size.Y() - y - 1 ) * lockRect.Pitch ) + ( x * 2 ) + 2 ] = pSrc[ ( y * iPitch ) + ( x * 2 ) + 2 ];
-	//					pDest[	( ( m_size.Y() - y - 1 ) * lockRect.Pitch ) + ( x * 2 ) + 3 ] = pSrc[ ( y * iPitch ) + ( x * 2 ) + 3 ];
-						pDest[	( y * lockRect.Pitch ) + ( x * 2 ) + 0 ] = pSrc[ ( y * iPitch ) + ( x * 2 ) + 0 ];
-						pDest[	( y * lockRect.Pitch ) + ( x * 2 ) + 1 ] = pSrc[ ( y * iPitch ) + ( x * 2 ) + 1 ];
-						pDest[	( y * lockRect.Pitch ) + ( x * 2 ) + 2 ] = pSrc[ ( y * iPitch ) + ( x * 2 ) + 2 ];
-						pDest[	( y * lockRect.Pitch ) + ( x * 2 ) + 3 ] = pSrc[ ( y * iPitch ) + ( x * 2 ) + 3 ];
-					}
+					memcpy( &pDest[ y * lockRect.Pitch ], &pSrc[ y * iPitch ], ( ( m_size.X() + 1 ) / 2 ) * 4 );
 				}
 				break;
 
@@ -474,17 +492,9 @@ public:
 				break;
 
 			case 4:
-				// Copy the data over. Need to invert the data in the y direction.
 				for( y=0; y<m_size.Y(); y++ )
 				{
-					pCurr = (BYTE*) &pSrc[ y * iPitch ];
-					for( x=0; x<m_size.X(); x ++ )
-					{
-						pDest[	( y * lockRect.Pitch ) + ( x * 4 ) + 0 ] = *pCurr++;
-						pDest[	( y * lockRect.Pitch ) + ( x * 4 ) + 1 ] = *pCurr++;
-						pDest[	( y * lockRect.Pitch ) + ( x * 4 ) + 2 ] = *pCurr++;
-						pDest[	( y * lockRect.Pitch ) + ( x * 4 ) + 3 ] = *pCurr++;
-					}
+					memcpy( &pDest[ y * lockRect.Pitch ], &pSrc[ y * iPitch ], m_size.X() * 4 );
 				}
 				break;
 
@@ -499,59 +509,104 @@ public:
 		// Test if a resize is required.
 		if( bSystemMemory == false )
 		{
-			DWORD dwMaxTextureSize = CD3DDevice9::Get()->GetDeviceSetupParams()->dwMaxTextureSize;
+			WinPoint originalSize = m_size;
+			m_size = GetShrunkSize( originalSize );
 
-			if( dwMaxTextureSize != 0 )
+			if( m_size != originalSize )
 			{
-				// Only apply texture reduction to power of 2 textures, otherwise
-				// we assume it's by design for the UI.
-                ZAssert( dwMaxTextureSize <= 2048 );			// 2048 max for time being.
+				// Create another texture and resize into it.
+				HRESULT hr;
+				TEXHANDLE hOld = m_hTexture;
+				TRef<PixelFormat> ppfOld = m_ppf;
+				m_hTexture = INVALID_TEX_HANDLE;
 
-				if( ( ( m_size.x == 512 ) || ( m_size.x == 1024 ) || ( m_size.x == 2048 ) ) &&
-					( ( m_size.y == 512 ) || ( m_size.y == 1024 ) || ( m_size.y == 2048 ) ) )
+				hr = AllocateSurface( szTemp, CVRAMManager::Get()->GetTextureFormat( hOld ) )
+					? CVRAMManager::Get()->ResizeTexture( hOld, bColorKey, m_hTexture ) : E_FAIL;
+
+				if( FAILED( hr ) )
 				{
-					WinPoint originalSize = m_size;
+					// Show it at its full size instead.
+					debugf( "Picture %s can't be resized, hr=0x%08x\n", szTemp, hr );
+					CVRAMManager::Get()->ReleaseHandle( m_hTexture );
+					m_hTexture = hOld;
+					m_ppf = ppfOld;
+					m_size = originalSize;
+					return;
+				}
 
-					while(	( m_size.x > (LONG)dwMaxTextureSize ) ||
-							( m_size.y > (LONG)dwMaxTextureSize ) )
-					{
-						m_size.x = m_size.x >> 1;
-						m_size.y = m_size.y >> 1;
-					}
-
-					if( m_size != originalSize )
-					{
-						// Create another texture and use D3DX to resize.
-						HRESULT hr;
-						TEXHANDLE hOld = m_hTexture;
-						m_hTexture = INVALID_TEX_HANDLE;
-
-						AllocateSurface( szTemp, CVRAMManager::Get()->GetTextureFormat( hOld ) );
-                        ZAssert( m_hTexture != INVALID_TEX_HANDLE );
-						
-						DWORD dwColourKey = bColorKey ? 0xFF000000 : 0;
-						LPDIRECT3DSURFACE9 pDest, pSrc;
-						CVRAMManager::Get()->GetTextureSurface( hOld, &pSrc );
-						CVRAMManager::Get()->GetTextureSurface( m_hTexture, &pDest );
-						hr = D3DXLoadSurfaceFromSurface(	pDest, NULL, NULL,
-															pSrc, NULL, NULL, 
-															D3DX_DEFAULT, dwColourKey );
-						pDest->Release();
-						pSrc->Release();
-
-						CVRAMManager::Get()->ReleaseHandle( hOld );
+				CVRAMManager::Get()->ReleaseHandle( hOld );
 
 #ifdef _DEBUG
-						char szBuffer[256];
-						sprintf_s( szBuffer, 256, "Resized to %d x %d: %s\n",
-							m_size.x, m_size.y, szTemp );
-						OutputDebugString( szBuffer );
+				char szBuffer[256];
+				sprintf_s( szBuffer, 256, "Resized to %d x %d: %s\n",
+					m_size.x, m_size.y, szTemp );
+				OutputDebugString( szBuffer );
 #endif // _DEBUG
-					}
-				}
 			}
 		}
     }
+
+	//////////////////////////////////////////////////////////////////////////////
+	// GetShrunkSize()
+	// The size a picture gets with the largest texture size in the video settings.
+	//////////////////////////////////////////////////////////////////////////////
+	static WinPoint GetShrunkSize( WinPoint size )
+	{
+		DWORD dwMaxTextureSize = CD3DDevice9::Get()->GetDeviceSetupParams()->dwMaxTextureSize;
+
+		if( dwMaxTextureSize != 0 )
+		{
+			// Only apply texture reduction to power of 2 textures, otherwise
+			// we assume it's by design for the UI.
+            ZAssert( dwMaxTextureSize <= 2048 );			// 2048 max for time being.
+
+			if( ( ( size.x == 512 ) || ( size.x == 1024 ) || ( size.x == 2048 ) ) &&
+				( ( size.y == 512 ) || ( size.y == 1024 ) || ( size.y == 2048 ) ) )
+			{
+				while(	( size.x > (LONG)dwMaxTextureSize ) ||
+						( size.y > (LONG)dwMaxTextureSize ) )
+				{
+					size.x = size.x >> 1;
+					size.y = size.y >> 1;
+				}
+			}
+		}
+		return size;
+	}
+
+	//////////////////////////////////////////////////////////////////////////////
+	// AddToShrinkBatch()
+	// Creates the texture at its shrunk size and leaves the pixels to the ShrinkBatch.
+	// Returns false, with nothing changed, if the constructor should do the work itself.
+	//////////////////////////////////////////////////////////////////////////////
+	bool AddToShrinkBatch( const char * szTextureName, int pitch, const BYTE * pdata, IObject * pobjectMemory )
+	{
+		const WinPoint originalSize = m_size;
+		const WinPoint shrunkSize = GetShrunkSize( originalSize );
+
+		if( ( ShrinkBatch::IsActive() == false ) || ( pobjectMemory == NULL ) ||
+			( m_ppf->PixelBytes() != 2 ) || ( shrunkSize == originalSize ) )
+		{
+			return false;
+		}
+
+		TRef<PixelFormat> ppfOriginal = m_ppf;
+		const D3DFORMAT format = m_ppf->GetEquivalentD3DFormat();
+		m_size = shrunkSize;
+		if( AllocateSurface( szTextureName, format ) == false )
+			return true;
+
+		const bool bAdded = ShrinkBatch::Add( m_hTexture, format, originalSize, pitch, pdata, pobjectMemory );
+		if( bAdded == false )
+		{
+			CVRAMManager::Get()->ReleaseHandle( m_hTexture );
+			m_hTexture = INVALID_TEX_HANDLE;
+			m_bSurfaceAllocated = false;
+			m_size = originalSize;
+			m_ppf = ppfOriginal;
+		}
+		return bAdded;
+	}
 
     //////////////////////////////////////////////////////////////////////////////
     //
@@ -824,10 +879,13 @@ public:
 		else
 		{
 			// Note: this call also configures the stream.
-			CVertexGenerator::Get()->GenerateUITexturedVertices(	
+			if( CVertexGenerator::Get()->GenerateUITexturedVertices(	
 							psurfaceSourceOriginal->GetTexHandle(), 
 							rect, 
-							true );
+							true ) == false )
+			{
+				return;
+			}
 			// Render this pane.
 			pDev->SetRenderState( D3DRS_ZENABLE, D3DZB_FALSE );
 			hr = CVRAMManager::Get()->SetTexture( psurfaceSourceOriginal->GetTexHandle(), 0 );
@@ -882,9 +940,11 @@ public:
             ZAssert( hr == D3D_OK );
 
             D3DLOCKED_RECT lockRectSrc;
-            hr = CVRAMManager::Get()->LockTexture(psurfaceSource->GetTexHandle(), &lockRectSrc, 0, 0, &rectSource);
-            if (FAILED(hr))
+            hr = CVRAMManager::Get()->LockTextureToRead(psurfaceSource->GetTexHandle(), &lockRectSrc, &rectSource);
+            if (FAILED(hr)) {
+                CVRAMManager::Get()->UnlockTexture( m_hTexture );
                 return;
+            }
 			switch( psurfaceSource->GetPixelFormat()->GetD3DFormat() )
 			{
             case D3DFMT_A1R5G5B5:
@@ -1174,44 +1234,14 @@ public:
 			( true  ) )
 		{
 			// Clear render target colour and alpha.
-			LPDIRECT3DSURFACE9 pSurface = 0;
-
-			// BT - 7/15 - Added try catch to isolate a memory exception error when getting the surface during chat rendering. 
-			try
-			{
-				pVRAMMan->GetTextureSurface(m_hTexture, &pSurface);
-				//			pDev->ColorFill( pSurface, &rect, (DWORD) pixel.Value() );
-				pDev->ColorFill(pSurface, &rect, dwPixel);
-
-				pSurface->Release();
-			}
-			catch (...)
-			{
-				// BT - 7/15 - There was a memory access error when getting GetSurfaceLevel(0).
-				// It appears to happen when the chat window is being drawn while in full screen mode.
-				debugf("Error calling pVRAMMan->GetTextureSurface()\r\n");
-
-				if (pSurface > 0)
-					pSurface->Release();
-			}
-
-			//pVRAMMan->GetTextureSurface(m_hTexture, &pSurface);
-			////			pDev->ColorFill( pSurface, &rect, (DWORD) pixel.Value() );
-			//pDev->ColorFill(pSurface, &rect, dwPixel);
-
-
-			// Must remember to release the surface.
-			/*if (pSurface > 0)
-			pSurface->Release();*/
+			pVRAMMan->FillRenderTarget( m_hTexture, rect, dwPixel );
 		}
 		else
 		{
 			if( pDev->IsInScene() == true )
 			{
-				if (dwPixel != 0)
+				if (dwPixel != 0 && pVertGen->GenerateFillVerticesD3DColor((WinRect&)rect, true, (DWORD)pixel.Value()))
 				{
-					pVertGen->GenerateFillVerticesD3DColor((WinRect&)rect, true, (DWORD)pixel.Value());
-
 					pVRAMMan->SetTexture(INVALID_TEX_HANDLE, 0);
 					pDev->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
 					pDev->SetFVF(D3DFVF_UICOLOURVERT);
@@ -1229,7 +1259,11 @@ public:
 				D3DLOCKED_RECT lockRect;
 
 				hr = pVRAMMan->LockTexture( m_hTexture, &lockRect );
-                ZAssert( hr == D3D_OK );
+				if( FAILED( hr ) )
+				{
+					debugf( "Picture \"%s\", %d x %d, can't be filled, hr=0x%08x\n", (PCC)m_strName, m_size.X(), m_size.Y(), hr );
+					return;
+				}
 				ZAssert( ( m_ppf->PixelBytes() == 2) || ( m_ppf->PixelBytes() == 4) );
 
 				if( m_ppf->PixelBytes() == 2 )
@@ -1370,13 +1404,12 @@ TRef<PrivateSurface> CreatePrivateSurface(	PrivateEngine*  pengine,
 
 //////////////////////////////////////////////////////////////////////////////
 //
-// Used to create a surface from a memory mapped file, using D3DX to perform
-// image stretching if necessary. Supports bmp, png, dds, tga etc.
+// Used to create a surface from a memory mapped file, resized to the target
+// size if necessary. Supports png, jpg, bmp and dds.
 //
 //////////////////////////////////////////////////////////////////////////////
 TRef<PrivateSurface> CreatePrivateSurface(	
 					PrivateEngine*			pengine,
-					const D3DXIMAGE_INFO *	pImageInfo,
 					const WinPoint *		pTargetSize,
 					IObject *				pobjectMemory,
 					const bool				bColorKey,
@@ -1385,7 +1418,7 @@ TRef<PrivateSurface> CreatePrivateSurface(
 					const bool				bSystemMemory /*= false*/ )
 {
 	//imago 6/24/09 - fixed typo?
-	return new PrivateSurfaceImpl( pengine, pImageInfo, pTargetSize, pobjectMemory, bColorKey, Color(0,0,0), szTextureName, bSystemMemory );
+	return new PrivateSurfaceImpl( pengine, pTargetSize, pobjectMemory, bColorKey, Color(0,0,0), szTextureName, bSystemMemory );
 	
 }
 

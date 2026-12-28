@@ -1,4 +1,5 @@
 #include "enginewindow.h"
+#include "doubleclick.h"
 
 #include <token.h>
 
@@ -6,9 +7,14 @@
 #include "EngineSettings.h"
 #include "image.h"
 #include "engineapp.h"
+#include "FrameTimes.h"
 #include "LogFile.h"
 #include "enginep.h"
+#include <loadtimer.h>
 #include "D3DDevice9.h"
+#include "GameScreen.h"
+#include "VBIBManager.h"
+#include "VRAMManager.h"
 
 #include "regkey.h"
 
@@ -166,6 +172,7 @@ EngineWindow::EngineWindow(	EngineApp *			papp,
     g_bMDLLog = m_pConfiguration->GetBool("Debug.Mdl", false)->GetValue();
     g_bWindowLog = m_pConfiguration->GetBool("Debug.Window", false)->GetValue();
     g_bLuaDebug = m_pConfiguration->GetBool("Debug.Lua", false)->GetValue();
+    FrameTimes::SetOn(m_pConfiguration->GetBool("Debug.FrameTimes", false)->GetValue());
 
     //
     // Button Event Sink
@@ -184,12 +191,12 @@ EngineWindow::EngineWindow(	EngineApp *			papp,
 
     m_pinputEngine = CreateInputEngine(GetHWND());
     m_pinputEngine->SetFocus(true);
+    LogStartupStep("input devices found");
 
     //
     // Should we start fullscreen?
-	CD3DDevice9 * pDev = CD3DDevice9::Get();
 
-    m_pPreferredFullscreen = m_pConfiguration->GetBool("Graphics.Fullscreen", pDev->GetDeviceSetupParams()->bRunWindowed ? false : true);
+    m_pPreferredFullscreen = m_pConfiguration->GetBool("Graphics.Fullscreen", !GetGameScreen().bStartWindowed);
 
     bool bStartFullScreen = m_pPreferredFullscreen->GetValue();
     ParseCommandLine(strCommandLine, bStartFullScreen);
@@ -236,19 +243,12 @@ EngineWindow::EngineWindow(	EngineApp *			papp,
     // Start the callback
     EnableIdleFunction();
 
-	// Create the D3D device.
+	// Start the renderer.
 	HWND hWindow = GetHWND();
 
 	CLogFile devLog( "DeviceCreation.log" );
-	pDev->Initialise( &devLog );
-	if( pDev->CreateD3D9( &devLog ) != D3D_OK )
-	{
-        ZAssert( false );
-	}
-	if( pDev->CreateDevice( hWindow, &devLog ) != D3D_OK )
-	{
-        ZAssert( false );
-	}
+	const bool bStarted = GetScreen()->Start( hWindow, GetStartSettings(), &devLog );
+	ZAssert( bStarted );
 	devLog.OutputString( "Device creation finished.\n" );
 
 	// Initialise the various engine components.
@@ -263,7 +263,8 @@ EngineWindow::EngineWindow(	EngineApp *			papp,
 
 	devLog.OutputString("CVertexGenerator::Get()->Initialise( );\n");
 
-	pDev->ResetDevice(bStartFullscreen == false);
+	ResizeScreen(bStartFullscreen == false);
+	LogStartupStep("graphics device created");
 }
 
 EngineWindow::~EngineWindow()
@@ -386,8 +387,6 @@ void EngineWindow::UpdateSurfacePointer()
 {
 	//Imago 6/26/09
 
-    CD3DDevice9 * pDev = CD3DDevice9::Get();
-
     if (!m_pengine->IsFullscreen()) 
 	{
 		WinPoint size = GetClientRect().Size();
@@ -402,21 +401,21 @@ void EngineWindow::UpdateSurfacePointer()
 
 		m_psurface = m_pengine->CreateDummySurface( size, NULL );
 		ZAssert(m_psurface != NULL && m_psurface->IsValid());
-		if(pDev->IsDeviceValid()) {
+		if(GetGameScreen().bStarted) {
 			//imago 7/6/09
 			SetWindowPos(GetHWND(), HWND_NOTOPMOST, 0,0,0,0, SWP_NOMOVE|SWP_NOSIZE);
-			DDCall(pDev->ResetDevice(true,size.X(),size.Y()));
+			ZVerify(ResizeScreen(true,size.X(),size.Y()));
 		}
 
 	} else {
 		WinPoint point = m_pengine->GetFullscreenSize();
 		m_psurface = m_pengine->CreateDummySurface(point, NULL );
 		ZAssert(m_psurface != NULL && m_psurface->IsValid());
-		if(pDev->IsDeviceValid()) {
+		if(GetGameScreen().bStarted) {
 			//Imago 7/28/09
             SetWindowPos(GetHWND(),HWND_TOP,0,0,point.X(),point.Y(),0);
-			DDCall(pDev->ResetDevice(false,point.X(),point.Y(),g_DX9Settings.m_refreshrate));
-			if (pDev->GetDeviceSetupParams()->iAdapterID) {
+			ZVerify(ResizeScreen(false,point.X(),point.Y(),g_DX9Settings.m_refreshrate));
+			if (GetGameScreen().adapter) {
 				    ::ShowWindow(GetHWND(),SW_MINIMIZE);	 //imago 7/7/09 (workaround for one of the multimon bugs)
 				    ::ShowWindow(GetHWND(),SW_MAXIMIZE);
 			}
@@ -451,8 +450,7 @@ void EngineWindow::UpdateWindowStyle()
         WinPoint size = m_pengine->GetFullscreenSize();
 
         // get the currently selected monitor's resolution
-        CD3DDevice9 * pDev = CD3DDevice9::Get();
-        RECT rectWindow = pDev->GetDeviceSetupParams()->monitorInfo.rcMonitor;
+        const PixelRect rectWindow = GetGameScreen().monitor;
         LONG screenWidth = rectWindow.right - rectWindow.left;
         LONG screenHeight = rectWindow.bottom - rectWindow.top;
 
@@ -821,13 +819,14 @@ void EngineWindow::SetImage(Image* pimage)
 #define idmBrightnessUp        5
 #define idmBrightnessDown      6
 
-TRef<IPopup> EngineWindow::GetEngineMenu(IEngineFont* pfont)
+TRef<IPopup> EngineWindow::GetEngineMenu(IEngineFont* pfont, const std::shared_ptr<const MenuLook>& plook)
 {
     TRef<IMenu> pmenu =
         CreateMenu(
             GetModeler(),
             pfont,
-            m_pmenuCommandSink
+            m_pmenuCommandSink,
+            plook
         );
 
                                  pmenu->AddMenuItem(idmBrightnessUp       , "Brightness Up"                                   , 'U');
@@ -935,7 +934,8 @@ void EngineWindow::UpdatePerformanceCounters(Context* pcontext, Time timeCurrent
     if (m_bFPS) {
         if (m_frameCount == -1) {
 //            pcontext->ResetPerformanceCounters();
-			CD3DDevice9::Get()->ResetPerformanceCounters();
+			FrameCounts before;
+			GetScreen()->GetFrameCounts(before, true);
             m_frameCount    = 0;
             m_timeLastFrame = timeCurrent;
         }
@@ -943,14 +943,16 @@ void EngineWindow::UpdatePerformanceCounters(Context* pcontext, Time timeCurrent
         m_frameCount++;
 		if (m_timeCurrent - m_timeLastFrame > 1.0) 
 		{
+			FrameCounts counts;
+			GetScreen()->GetFrameCounts(counts, true);
 			float fOneOverFrameCount = 1.0f / m_frameCount;
-			float fNumPrims = (float)CD3DDevice9::Get()->GetPerformanceCounter( CD3DDevice9::eD9S_NumPrimsRendered );
+			float fNumPrims = (float)counts.shapes;
 			float fPrimsPerFrame = fNumPrims * fOneOverFrameCount;
 			float fPrimsPerSecond = fNumPrims / (timeCurrent - m_timeLastFrame);
-			float fDPsPerFrame = (float) CD3DDevice9::Get()->GetPerformanceCounter( CD3DDevice9::eD9S_NumDrawPrims );
-			float fStateChangesPerFrame = (float) CD3DDevice9::Get()->GetPerformanceCounter( CD3DDevice9::eD9S_NumStateChanges );
-			float fTextureChangesPerFrame = (float) CD3DDevice9::Get()->GetPerformanceCounter( CD3DDevice9::eD9S_NumTextureChanges );
-			float fShaderChangesPerFrame = (float) CD3DDevice9::Get()->GetPerformanceCounter( CD3DDevice9::eD9S_NumShaderChanges );
+			float fDPsPerFrame = (float) counts.draws;
+			float fStateChangesPerFrame = (float) counts.settings;
+			float fTextureChangesPerFrame = (float) counts.textures;
+			float fShaderChangesPerFrame = (float) counts.shaders;
 			fDPsPerFrame *= fOneOverFrameCount;
 			fStateChangesPerFrame *= fOneOverFrameCount;
 			fTextureChangesPerFrame *= fOneOverFrameCount;
@@ -998,7 +1000,6 @@ void EngineWindow::UpdatePerformanceCounters(Context* pcontext, Time timeCurrent
 
             m_frameCount    = 0;
             m_timeLastFrame = timeCurrent;
-			CD3DDevice9::Get()->ResetPerformanceCounters();
         }
     }
 }
@@ -1063,8 +1064,8 @@ bool EngineWindow::RenderFrame()
     PrivateEngine* pengine; CastTo(pengine, m_pengine);
     TRef<Surface> psurface;
 
-	HRESULT hr = CD3DDevice9::Get()->BeginScene();
-    ZAssert( hr == D3D_OK );
+	const bool bBegun = GetScreen()->BeginFrame();
+    ZAssert( bBegun );
     ZAssert( m_psurface != NULL );
 
 	TRef<Context> pcontext = m_psurface->GetContext();
@@ -1084,13 +1085,7 @@ bool EngineWindow::RenderFrame()
 		m_psurface->ReleaseContext(pcontext);
 		RenderPerformanceCounters(m_psurface);
 	}
-	hr = CD3DDevice9::Get()->EndScene();
-
-	if( hr == D3D_OK )
-	{
-		return true;
-	}
-    return false;
+	return GetScreen()->EndFrame();
 }
 
 void EngineWindow::OnPaint(HDC hdc, const WinRect& rect)
@@ -1117,6 +1112,48 @@ bool EngineWindow::ShouldDrawFrame()
     } else {
         return !m_bMinimized;
     }
+}
+
+// After the window or the device has changed
+void EngineWindow::UpdateWindow()
+{
+    m_bInvalid = false;
+
+    UpdateWindowStyle();
+    UpdateRectValues();
+    UpdateMenuStrings();
+    UpdateSurfacePointer();
+}
+
+bool EngineWindow::ShowPictureNow(const std::function<TRef<Image>()>& fnDraw)
+{
+    bool bChanges = false;
+    if (!m_pengine->IsDeviceReady(bChanges))
+        return false;
+    if (bChanges || m_bInvalid)
+        UpdateWindow();
+
+    TRef<Image> pimage;
+    if (ShouldDrawFrame())
+        pimage = fnDraw();
+    if (!pimage)
+        return false;
+    pimage->Update();
+
+    ClearScreen();
+    const bool bBegun = GetScreen()->BeginFrame();
+    ZAssert(bBegun);
+    TRef<Context> pcontext = m_psurface->GetContext();
+    if (pcontext) {
+        pcontext->Clip(m_pwrapRectValueRender->GetValue());
+        pcontext->SetBlendMode(BlendModeSourceAlpha);
+        pimage->Render(pcontext);
+        m_psurface->ReleaseContext(pcontext);
+    }
+    if (!GetScreen()->EndFrame() || !pcontext)
+        return false;
+    GetScreen()->ShowFrame();
+    return true;
 }
 
 void EngineWindow::DoIdle()
@@ -1157,36 +1194,35 @@ void EngineWindow::DoIdle()
     if (m_pengine->IsDeviceReady(bChanges)) 
 	{
         if (bChanges || m_bInvalid) 
-		{
-			m_bInvalid = false;
-
-			UpdateWindowStyle();
-			UpdateRectValues();
-			UpdateMenuStrings();
-			UpdateSurfacePointer();
-        }
+			UpdateWindow();
 
         //
         // Evaluation
         //
 
+        FrameTimes::Start();
         UpdateFrame();
+        FrameTimes::Done(FrameTimes::Update);
 
         //
         // Rendering
         if( ShouldDrawFrame() ) 
 		{
-			CD3DDevice9::Get()->ClearScreen( );
+			ClearScreen();
 
 			UpdateCursor();
+			FrameTimes::Done(FrameTimes::Clear);
 
 			// Render, and if successful, display.
 			if( RenderFrame() ) 
 			{
-				CD3DDevice9::Get()->RenderFinished( );
+				FrameTimes::Done(FrameTimes::Render);
+				GetScreen()->ShowFrame();
+				FrameTimes::Done(FrameTimes::Show);
 				return;
 			}
         }
+        FrameTimes::Finish();
     } else {
         //
         // We don't have access to the device just update the frame
@@ -1413,7 +1449,10 @@ void EngineWindow::HandleMouseMessage(UINT message, const Point& point, UINT nFl
 
             case WM_MOUSEMOVE:
                 m_timeLastMouseMove = m_timeCurrent;
-                m_timeLastClick     = 0;
+                // Not every move: a hand moves a little between two clicks, and Windows can report one when a press holds or lets go
+                // of the mouse, as the rows and buttons of the new screens do.
+                if (IsAwayFromClick(point.X() - m_pointLastClick.X(), point.Y() - m_pointLastClick.Y()))
+                    m_timeLastClick = 0;
                 m_ppointMouse->SetValue(point);
 
                 if (m_pengine->IsFullscreen()) {
@@ -1469,6 +1508,7 @@ void EngineWindow::HandleMouseMessage(UINT message, const Point& point, UINT nFl
             case WM_LBUTTONDOWN: 
                 mouseResult = pimage->Button(this, point, 0, m_bCaptured, m_bHit, true );
                 m_timeLastClick = m_timeCurrent;
+                m_pointLastClick = point;
                 break;
 
             case WM_LBUTTONUP:   

@@ -1,0 +1,2351 @@
+# Direct3D 9 call log, format 1, every call of 1 frame in 1
+frame 0, every call
+device1 = 64x48 X8R8G8B8, back buffers=1, smoothing=4/0, swap=1, windowed=1, depth=D24X8, flags=0x0, rate=0, interval=0x0
+device1.CreateVertexBuffer(98304 bytes, usage=0x218, vertices=0x104, DEFAULT, made vertices1) -> S_OK
+device1.CreateVertexBuffer(81920 bytes, usage=0x218, vertices=0x44, DEFAULT, made vertices2) -> S_OK
+device1.CreateVertexBuffer(344064 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices3) -> S_OK
+device1.CreateVertexBuffer(294912 bytes, usage=0x218, vertices=0x142, DEFAULT, made vertices4) -> S_OK
+device1.CreateVertexBuffer(114688 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices5) -> S_OK
+device1.CreateTexture(64x32, levels=1, usage=0x0, X8R8G8B8, MANAGED, made texture1) -> S_OK
+texture1.GetLevelDesc(level=0, X8R8G8B8, type=1, usage=0x0, pool=MANAGED, smoothing=0/0, 64x32) -> S_OK
+-- fills and pictures
+vertices2.Lock(offset=0, size=80, flags=0x1000) -> S_OK
+vertices2.Unlock(80 bytes #14cb6e1362701519) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.SetFVF(0x44) -> S_OK
+states c97535e92c1d790f = vertices=0x44
+samplers 743c0aee04729dd8 =
+combination 1 = shape=triangle states=c97535e92c1d790f samplers=743c0aee04729dd8 stride=20 target=X8R8G8B8 depth=D24X8 smoothing=4 pictures=none lights=0
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=0) -> S_OK
+constants c2b8e0a4d727b7f6 =
+  with states=c97535e92c1d790f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride20#14cb6e1362701519 from=vertices2+0
+vertices2.Lock(offset=80, size=80, flags=0x1000) -> S_OK
+vertices2.Unlock(80 bytes #56b56908523fc244) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=4) -> S_OK
+  with states=c97535e92c1d790f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride20#56b56908523fc244 from=vertices2+80
+vertices1.Lock(offset=0, size=96, flags=0x1000) -> S_OK
+vertices1.Unlock(96 bytes #40f2f409ae631ac5) -> S_OK
+device1.SetStreamSource(0, vertices1, offset=0, stride=24) -> S_OK
+device1.SetStreamSource(0, vertices1, offset=0, stride=24) -> S_OK
+device1.SetFVF(0x104) -> S_OK
+states 731081092e55ddaf = vertices=0x104
+combination 2 = shape=triangle states=731081092e55ddaf samplers=743c0aee04729dd8 stride=24 target=X8R8G8B8 depth=D24X8 smoothing=4 pictures=none lights=0
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=0) -> S_OK
+  with states=731081092e55ddaf samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride24#40f2f409ae631ac5 from=vertices1+0
+vertices2.Lock(offset=160, size=80, flags=0x1000) -> S_OK
+vertices2.Unlock(80 bytes #fb41304cc05049df) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.SetFVF(0x44) -> S_OK
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=8) -> S_OK
+  with states=c97535e92c1d790f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride20#fb41304cc05049df from=vertices2+160
+vertices2.Lock(offset=240, size=80, flags=0x1000) -> S_OK
+vertices2.Unlock(80 bytes #1e23f90b9290fd06) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=12) -> S_OK
+  with states=c97535e92c1d790f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride20#1e23f90b9290fd06 from=vertices2+240
+vertices1.Lock(offset=96, size=96, flags=0x1000) -> S_OK
+vertices1.Unlock(96 bytes #8ff36f2da7fe67a4) -> S_OK
+device1.SetStreamSource(0, vertices1, offset=0, stride=24) -> S_OK
+device1.SetFVF(0x104) -> S_OK
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=4) -> S_OK
+  with states=731081092e55ddaf samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride24#8ff36f2da7fe67a4 from=vertices1+96
+vertices2.Lock(offset=320, size=80, flags=0x1000) -> S_OK
+vertices2.Unlock(80 bytes #ac41f14a1eef9581) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.SetFVF(0x44) -> S_OK
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=16) -> S_OK
+  with states=c97535e92c1d790f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride20#ac41f14a1eef9581 from=vertices2+320
+vertices2.Lock(offset=400, size=80, flags=0x1000) -> S_OK
+vertices2.Unlock(80 bytes #49267cdc2bb44d80) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.SetStreamSource(0, vertices2, offset=0, stride=20) -> S_OK
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=20) -> S_OK
+  with states=c97535e92c1d790f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride20#49267cdc2bb44d80 from=vertices2+400
+vertices1.Lock(offset=192, size=96, flags=0x1000) -> S_OK
+vertices1.Unlock(96 bytes #cb136dfa16354254) -> S_OK
+device1.SetStreamSource(0, vertices1, offset=0, stride=24) -> S_OK
+device1.SetStreamSource(0, vertices1, offset=0, stride=24) -> S_OK
+device1.SetFVF(0x104) -> S_OK
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=8) -> S_OK
+  with states=731081092e55ddaf samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride24#cb136dfa16354254 from=vertices1+192
+-- around the end of the buffers
+vertices1.Lock(offset=288, size=36000, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 12, count 4096, format 260
+vertices1.Unlock(36000 bytes #5f97c444b4c58c1f) -> S_OK
+device1.SetStreamSource(0, vertices1, offset=0, stride=24) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=500, start=12) -> S_OK
+  with states=731081092e55ddaf samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride24#5f97c444b4c58c1f from=vertices1+288
+vertices3.Lock(offset=0, size=168000, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 0, count 12288, format 324
+vertices3.Unlock(168000 bytes #f1c56f11eccc0305) -> S_OK
+device1.SetStreamSource(0, vertices3, offset=0, stride=28) -> S_OK
+device1.SetFVF(0x144) -> S_OK
+states 00eeef692f0a8e8f = vertices=0x144
+combination 3 = shape=triangle states=00eeef692f0a8e8f samplers=743c0aee04729dd8 stride=28 target=X8R8G8B8 depth=D24X8 smoothing=4 pictures=none lights=0
+device1.DrawPrimitive(TRIANGLELIST, primitives=2000, start=0) -> S_OK
+  with states=00eeef692f0a8e8f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride28#f1c56f11eccc0305 from=vertices3+0
+vertices4.Lock(offset=0, size=98280, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 0, count 12288, format 322
+vertices4.Unlock(98280 bytes #be5970d8d7d97562) -> S_OK
+device1.SetStreamSource(0, vertices4, offset=0, stride=24) -> S_OK
+device1.SetFVF(0x142) -> S_OK
+states 4ba215107f876c78 = vertices=0x142
+combination 4 = shape=triangle states=4ba215107f876c78 samplers=743c0aee04729dd8 stride=24 target=X8R8G8B8 depth=D24X8 smoothing=4 pictures=none lights=0
+device1.DrawPrimitive(TRIANGLELIST, primitives=1365, start=0) -> S_OK
+  with states=4ba215107f876c78 samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride24#be5970d8d7d97562 from=vertices4+0
+vertices1.Lock(offset=36288, size=2400, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 1512, count 4096, format 260
+vertices1.Unlock(2400 bytes #158dd7b3932052f3) -> S_OK
+vertices5.Lock(offset=0, size=114688, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 0, count 4096, format 324
+vertices5.Unlock(114688 bytes #4977449cb603941e) -> S_OK
+vertices1.Lock(offset=38688, size=36000, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 1612, count 4096, format 260
+vertices1.Unlock(36000 bytes #7a35aa09f14427f7) -> S_OK
+device1.SetStreamSource(0, vertices1, offset=0, stride=24) -> S_OK
+device1.SetFVF(0x104) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=500, start=1612) -> S_OK
+  with states=731081092e55ddaf samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride24#7a35aa09f14427f7 from=vertices1+38688
+vertices3.Lock(offset=168000, size=168000, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 6000, count 12288, format 324
+vertices3.Unlock(168000 bytes #adab26d916e9ce05) -> S_OK
+device1.SetStreamSource(0, vertices3, offset=0, stride=28) -> S_OK
+device1.SetFVF(0x144) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=2000, start=6000) -> S_OK
+  with states=00eeef692f0a8e8f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride28#adab26d916e9ce05 from=vertices3+168000
+vertices4.Lock(offset=98280, size=98280, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 4095, count 12288, format 322
+vertices4.Unlock(98280 bytes #c8fd4c2d880f58b4) -> S_OK
+device1.SetStreamSource(0, vertices4, offset=0, stride=24) -> S_OK
+device1.SetFVF(0x142) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=1365, start=4095) -> S_OK
+  with states=4ba215107f876c78 samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride24#c8fd4c2d880f58b4 from=vertices4+98280
+vertices1.Lock(offset=74688, size=2400, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 3112, count 4096, format 260
+vertices1.Unlock(2400 bytes #ccf3f8453e763b99) -> S_OK
+vertices5.Lock(offset=0, size=114688, flags=0x2000) -> S_OK
+-- one-frame vertices: yes, first 0, count 4096, format 324
+vertices5.Unlock(114688 bytes #ebf69aee1b898334) -> S_OK
+vertices1.Lock(offset=0, size=36000, flags=0x2000) -> S_OK
+-- one-frame vertices: yes, first 0, count 4096, format 260
+vertices1.Unlock(36000 bytes #1d667d0ef9be3061) -> S_OK
+device1.SetStreamSource(0, vertices1, offset=0, stride=24) -> S_OK
+device1.SetFVF(0x104) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=500, start=0) -> S_OK
+  with states=731081092e55ddaf samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride24#1d667d0ef9be3061 from=vertices1+0
+vertices3.Lock(offset=0, size=168000, flags=0x2000) -> S_OK
+-- one-frame vertices: yes, first 0, count 12288, format 324
+vertices3.Unlock(168000 bytes #a1ce2c877f3c73ec) -> S_OK
+device1.SetStreamSource(0, vertices3, offset=0, stride=28) -> S_OK
+device1.SetFVF(0x144) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=2000, start=0) -> S_OK
+  with states=00eeef692f0a8e8f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride28#a1ce2c877f3c73ec from=vertices3+0
+vertices4.Lock(offset=196560, size=98280, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 8190, count 12288, format 322
+vertices4.Unlock(98280 bytes #0eea4d5614e7d8f0) -> S_OK
+device1.SetStreamSource(0, vertices4, offset=0, stride=24) -> S_OK
+device1.SetFVF(0x142) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=1365, start=8190) -> S_OK
+  with states=4ba215107f876c78 samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride24#0eea4d5614e7d8f0 from=vertices4+196560
+vertices1.Lock(offset=36000, size=2400, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 1500, count 4096, format 260
+vertices1.Unlock(2400 bytes #0cc5d1ab2054abba) -> S_OK
+vertices5.Lock(offset=0, size=114688, flags=0x2000) -> S_OK
+-- one-frame vertices: yes, first 0, count 4096, format 324
+vertices5.Unlock(114688 bytes #52c088e03f59b016) -> S_OK
+vertices1.Lock(offset=38400, size=36000, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 1600, count 4096, format 260
+vertices1.Unlock(36000 bytes #f4e2a7d8df7c0283) -> S_OK
+device1.SetStreamSource(0, vertices1, offset=0, stride=24) -> S_OK
+device1.SetFVF(0x104) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=500, start=1600) -> S_OK
+  with states=731081092e55ddaf samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride24#f4e2a7d8df7c0283 from=vertices1+38400
+vertices3.Lock(offset=168000, size=168000, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 6000, count 12288, format 324
+vertices3.Unlock(168000 bytes #f80b5f81c7555242) -> S_OK
+device1.SetStreamSource(0, vertices3, offset=0, stride=28) -> S_OK
+device1.SetFVF(0x144) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=2000, start=6000) -> S_OK
+  with states=00eeef692f0a8e8f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride28#f80b5f81c7555242 from=vertices3+168000
+vertices4.Lock(offset=0, size=98280, flags=0x2000) -> S_OK
+-- one-frame vertices: yes, first 0, count 12288, format 322
+vertices4.Unlock(98280 bytes #dddd4f2003f757b8) -> S_OK
+device1.SetStreamSource(0, vertices4, offset=0, stride=24) -> S_OK
+device1.SetFVF(0x142) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=1365, start=0) -> S_OK
+  with states=4ba215107f876c78 samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride24#dddd4f2003f757b8 from=vertices4+0
+vertices1.Lock(offset=74400, size=2400, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 3100, count 4096, format 260
+vertices1.Unlock(2400 bytes #461947f6d5fb8196) -> S_OK
+vertices5.Lock(offset=0, size=114688, flags=0x2000) -> S_OK
+-- one-frame vertices: yes, first 0, count 4096, format 324
+vertices5.Unlock(114688 bytes #8213ea023b36cad8) -> S_OK
+vertices1.Lock(offset=0, size=36000, flags=0x2000) -> S_OK
+-- one-frame vertices: yes, first 0, count 4096, format 260
+vertices1.Unlock(36000 bytes #425347e23dbc8d37) -> S_OK
+device1.SetStreamSource(0, vertices1, offset=0, stride=24) -> S_OK
+device1.SetFVF(0x104) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=500, start=0) -> S_OK
+  with states=731081092e55ddaf samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride24#425347e23dbc8d37 from=vertices1+0
+vertices3.Lock(offset=0, size=168000, flags=0x2000) -> S_OK
+-- one-frame vertices: yes, first 0, count 12288, format 324
+vertices3.Unlock(168000 bytes #44d6d487f689155c) -> S_OK
+device1.SetStreamSource(0, vertices3, offset=0, stride=28) -> S_OK
+device1.SetFVF(0x144) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=2000, start=0) -> S_OK
+  with states=00eeef692f0a8e8f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride28#44d6d487f689155c from=vertices3+0
+vertices4.Lock(offset=98280, size=98280, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 4095, count 12288, format 322
+vertices4.Unlock(98280 bytes #5ba2da9025bc2f52) -> S_OK
+device1.SetStreamSource(0, vertices4, offset=0, stride=24) -> S_OK
+device1.SetFVF(0x142) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=1365, start=4095) -> S_OK
+  with states=4ba215107f876c78 samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride24#5ba2da9025bc2f52 from=vertices4+98280
+vertices1.Lock(offset=36000, size=2400, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 1500, count 4096, format 260
+vertices1.Unlock(2400 bytes #b304ba03d7d23400) -> S_OK
+vertices5.Lock(offset=0, size=114688, flags=0x2000) -> S_OK
+-- one-frame vertices: yes, first 0, count 4096, format 324
+vertices5.Unlock(114688 bytes #d28b44aede690c6a) -> S_OK
+-- the screen changes size: the buffers go and come back
+vertices1.Release() -> 0
+vertices2.Release() -> 0
+vertices3.Release() -> 0
+vertices4.Release() -> 0
+vertices5.Release() -> 0
+device1.CreateVertexBuffer(344064 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices6) -> S_OK
+vertices6.Lock(offset=0, size=168, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 0, count 12288, format 324
+vertices6.Unlock(168 bytes #45927b4f7e768dd4) -> S_OK
+device1.SetStreamSource(0, vertices6, offset=0, stride=28) -> S_OK
+device1.SetFVF(0x144) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=2, start=0) -> S_OK
+  with states=00eeef692f0a8e8f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride28#45927b4f7e768dd4 from=vertices6+0
+device1.CreateVertexBuffer(81920 bytes, usage=0x218, vertices=0x44, DEFAULT, made vertices7) -> S_OK
+vertices7.Lock(offset=0, size=80, flags=0x1000) -> S_OK
+vertices7.Unlock(80 bytes #e929559313be6b57) -> S_OK
+device1.SetStreamSource(0, vertices7, offset=0, stride=20) -> S_OK
+device1.SetStreamSource(0, vertices7, offset=0, stride=20) -> S_OK
+device1.SetFVF(0x44) -> S_OK
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=0) -> S_OK
+  with states=c97535e92c1d790f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride20#e929559313be6b57 from=vertices7+0
+vertices6.Lock(offset=168, size=168, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 6, count 12288, format 324
+vertices6.Unlock(168 bytes #45927b4f7e768dd4) -> S_OK
+vertices7.Release() -> 0
+vertices6.Release() -> 0
+device1.CreateVertexBuffer(344064 bytes, usage=0x218, vertices=0x144, DEFAULT, made vertices8) -> S_OK
+vertices8.Lock(offset=0, size=168, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 0, count 12288, format 324
+vertices8.Unlock(168 bytes #45927b4f7e768dd4) -> S_OK
+device1.SetStreamSource(0, vertices8, offset=0, stride=28) -> S_OK
+device1.SetFVF(0x144) -> S_OK
+device1.DrawPrimitive(TRIANGLELIST, primitives=2, start=0) -> S_OK
+  with states=00eeef692f0a8e8f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride28#45927b4f7e768dd4 from=vertices8+0
+device1.CreateVertexBuffer(81920 bytes, usage=0x218, vertices=0x44, DEFAULT, made vertices9) -> S_OK
+vertices9.Lock(offset=0, size=80, flags=0x1000) -> S_OK
+vertices9.Unlock(80 bytes #e929559313be6b57) -> S_OK
+device1.SetStreamSource(0, vertices9, offset=0, stride=20) -> S_OK
+device1.SetStreamSource(0, vertices9, offset=0, stride=20) -> S_OK
+device1.SetFVF(0x44) -> S_OK
+device1.DrawPrimitive(TRIANGLESTRIP, primitives=2, start=0) -> S_OK
+  with states=c97535e92c1d790f samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride20#e929559313be6b57 from=vertices9+0
+vertices8.Lock(offset=168, size=168, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 6, count 12288, format 324
+vertices8.Unlock(168 bytes #45927b4f7e768dd4) -> S_OK
+vertices9.Release() -> 0
+vertices8.Release() -> 0
+-- a lock that fails
+device1.CreateVertexBuffer(98304 bytes, usage=0x218, vertices=0x104, DEFAULT, made vertices10) -> S_OK
+vertices10.Lock(offset=0, size=96, flags=0x1000) -> D3DERR_INVALIDCALL
+-- one-frame vertices: no, first 0, count 4096, format 0
+vertices10.Lock(offset=0, size=96, flags=0x1000) -> S_OK
+-- one-frame vertices: yes, first 0, count 4096, format 260
+vertices10.Unlock(96 bytes #4f6016c481b2beb2) -> S_OK
+texture1.Release() -> 0
+-- meshes that share a buffer
+device1.CreateVertexBuffer(1048576 bytes, usage=0x18, vertices=0x112, SYSTEMMEM, made vertices11) -> S_OK
+vertices11.Lock(offset=0, size=160, flags=0x0) -> S_OK
+vertices11.Unlock(160 bytes #00f4d22b9022de7d) -> S_OK
+-- vertices: yes, first 0, count 5, format 274
+device1.CreateIndexBuffer(65536 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices1) -> S_OK
+indices1.Lock(offset=0, size=24, flags=0x0) -> S_OK
+indices1.Unlock(24 bytes #9bcdc93685f0dee0) -> S_OK
+-- indices: yes, first 0, count 12, format 101
+vertices11.Lock(offset=160, size=3200, flags=0x0) -> S_OK
+vertices11.Unlock(3200 bytes #4494e45985adad14) -> S_OK
+-- vertices: yes, first 160, count 100, format 274
+indices1.Lock(offset=24, size=600, flags=0x0) -> S_OK
+indices1.Unlock(600 bytes #7362bfcc9c6116c8) -> S_OK
+-- indices: yes, first 24, count 300, format 101
+-- vertices: yes, first 4294967295, count 0, format 274
+-- indices: yes, first 4294967295, count 0, format 101
+device1.SetStreamSource(0, vertices11, offset=0, stride=32) -> S_OK
+device1.SetIndices(indices1) -> S_OK
+device1.SetFVF(0x112) -> S_OK
+states a13b4248f7157730 = vertices=0x112
+combination 5 = shape=triangle states=a13b4248f7157730 samplers=743c0aee04729dd8 stride=32 target=X8R8G8B8 depth=D24X8 smoothing=4 pictures=none lights=0
+device1.DrawIndexedPrimitive(TRIANGLELIST, primitives=4, vertices=5, min=0, base=0, start=0) -> S_OK
+  with states=a13b4248f7157730 samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride32#00f4d22b9022de7d indices=#9bcdc93685f0dee0 from=vertices11+0,indices1+0
+device1.SetStreamSource(0, vertices11, offset=160, stride=32) -> S_OK
+device1.SetIndices(indices1) -> S_OK
+device1.DrawIndexedPrimitive(TRIANGLELIST, primitives=100, vertices=100, min=0, base=0, start=12) -> S_OK
+  with states=a13b4248f7157730 samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride32#4494e45985adad14 indices=#7362bfcc9c6116c8 from=vertices11+160,indices1+24
+device1.SetStreamSource(0, vertices11, offset=0, stride=32) -> S_OK
+device1.SetIndices(indices1) -> S_OK
+device1.DrawIndexedPrimitive(TRIANGLELIST, primitives=4, vertices=5, min=0, base=0, start=0) -> S_OK
+  with states=a13b4248f7157730 samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride32#00f4d22b9022de7d indices=#9bcdc93685f0dee0 from=vertices11+0,indices1+0
+-- the kinds the engine converts first
+vertices11.Lock(offset=3360, size=1280, flags=0x0) -> S_OK
+vertices11.Unlock(1280 bytes #6012ba173b1b023a) -> S_OK
+-- plain: yes, first 3360, count 40, format 274
+indices1.Lock(offset=624, size=120, flags=0x0) -> S_OK
+indices1.Unlock(120 bytes #3f8422ab82e13b38) -> S_OK
+-- order: yes, first 624, count 60, format 101
+device1.CreateVertexBuffer(1048576 bytes, usage=0x18, vertices=0x1e2, SYSTEMMEM, made vertices12) -> S_OK
+vertices12.Lock(offset=0, size=1280, flags=0x0) -> S_OK
+vertices12.Unlock(1280 bytes #0d0fe2c4cacd4dce) -> S_OK
+-- lit: yes, first 0, count 40, format 482
+indices1.Lock(offset=744, size=120, flags=0x0) -> S_OK
+indices1.Unlock(120 bytes #3f8422ab82e13b38) -> S_OK
+-- order: yes, first 744, count 60, format 101
+device1.SetStreamSource(0, vertices11, offset=3360, stride=32) -> S_OK
+device1.SetIndices(indices1) -> S_OK
+device1.DrawIndexedPrimitive(TRIANGLELIST, primitives=20, vertices=40, min=0, base=0, start=312) -> S_OK
+  with states=a13b4248f7157730 samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride32#6012ba173b1b023a indices=#3f8422ab82e13b38 from=vertices11+3360,indices1+624
+device1.SetStreamSource(0, vertices12, offset=0, stride=32) -> S_OK
+device1.SetIndices(indices1) -> S_OK
+device1.SetFVF(0x1e2) -> S_OK
+states f6d46f808ee29e08 = vertices=0x1e2
+combination 6 = shape=triangle states=f6d46f808ee29e08 samplers=743c0aee04729dd8 stride=32 target=X8R8G8B8 depth=D24X8 smoothing=4 pictures=none lights=0
+device1.DrawIndexedPrimitive(TRIANGLELIST, primitives=20, vertices=40, min=0, base=0, start=372) -> S_OK
+  with states=f6d46f808ee29e08 samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride32#0d0fe2c4cacd4dce indices=#3f8422ab82e13b38 from=vertices12+0,indices1+744
+-- as a model file makes them
+vertices11.Lock(offset=4640, size=768, flags=0x0) -> S_OK
+vertices11.Unlock(768 bytes #9d34cd61d6a0be68) -> S_OK
+indices1.Lock(offset=864, size=72, flags=0x0) -> S_OK
+indices1.Unlock(72 bytes #6393a2e25bd3d5e1) -> S_OK
+vertices11.Lock(offset=5408, size=1280, flags=0x0) -> S_OK
+vertices11.Unlock(1280 bytes #6012ba173b1b023a) -> S_OK
+indices1.Lock(offset=936, size=120, flags=0x0) -> S_OK
+indices1.Unlock(120 bytes #3f8422ab82e13b38) -> S_OK
+vertices12.Lock(offset=1280, size=1280, flags=0x0) -> S_OK
+vertices12.Unlock(1280 bytes #0d0fe2c4cacd4dce) -> S_OK
+indices1.Lock(offset=1056, size=120, flags=0x0) -> S_OK
+indices1.Unlock(120 bytes #3f8422ab82e13b38) -> S_OK
+-- too big for what is left, then too big for any shared buffer
+vertices11.Lock(offset=6688, size=960000, flags=0x0) -> S_OK
+vertices11.Unlock(960000 bytes #9add946bb0ff82a2) -> S_OK
+-- vertices: yes, first 6688, count 30000, format 274
+indices1.Lock(offset=1176, size=60000, flags=0x0) -> S_OK
+indices1.Unlock(60000 bytes #3296e2cc92d3461c) -> S_OK
+-- indices: yes, first 1176, count 30000, format 101
+device1.CreateVertexBuffer(1280000 bytes, usage=0x18, vertices=0x112, SYSTEMMEM, made vertices13) -> S_OK
+vertices13.Lock(offset=0, size=1280000, flags=0x0) -> S_OK
+vertices13.Unlock(1280000 bytes #443b463ef3856ecd) -> S_OK
+-- vertices: yes, first 0, count 40000, format 274
+device1.CreateIndexBuffer(80000 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices2) -> S_OK
+indices2.Lock(offset=0, size=80000, flags=0x0) -> S_OK
+indices2.Unlock(80000 bytes #985970587afb8d7f) -> S_OK
+-- indices: yes, first 0, count 40000, format 101
+device1.CreateVertexBuffer(2097152 bytes, usage=0x18, vertices=0x112, SYSTEMMEM, made vertices14) -> S_OK
+vertices14.Lock(offset=0, size=2097152, flags=0x0) -> S_OK
+vertices14.Unlock(2097152 bytes #49f6db7c8f849282) -> S_OK
+-- vertices: yes, first 0, count 65536, format 274
+device1.CreateIndexBuffer(180000 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices3) -> S_OK
+indices3.Lock(offset=0, size=180000, flags=0x0) -> S_OK
+indices3.Unlock(180000 bytes #82aff44124c0d4c0) -> S_OK
+-- indices: yes, first 0, count 90000, format 101
+vertices11.Lock(offset=966688, size=160, flags=0x0) -> S_OK
+vertices11.Unlock(160 bytes #00f4d22b9022de7d) -> S_OK
+-- vertices: yes, first 966688, count 5, format 274
+indices1.Lock(offset=61176, size=24, flags=0x0) -> S_OK
+indices1.Unlock(24 bytes #9bcdc93685f0dee0) -> S_OK
+-- indices: yes, first 61176, count 12, format 101
+device1.SetStreamSource(0, vertices13, offset=0, stride=32) -> S_OK
+device1.SetIndices(indices2) -> S_OK
+device1.SetFVF(0x112) -> S_OK
+device1.DrawIndexedPrimitive(TRIANGLELIST, primitives=13333, vertices=40000, min=0, base=0, start=0) -> S_OK
+  with states=a13b4248f7157730 samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride32#443b463ef3856ecd indices=#e67583febda9e22b from=vertices13+0,indices2+0
+device1.SetStreamSource(0, vertices14, offset=0, stride=32) -> S_OK
+device1.SetIndices(indices3) -> S_OK
+device1.DrawIndexedPrimitive(TRIANGLELIST, primitives=30000, vertices=65536, min=0, base=0, start=0) -> S_OK
+  with states=a13b4248f7157730 samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride32#49f6db7c8f849282 indices=#82aff44124c0d4c0 from=vertices14+0,indices3+0
+-- too many corners
+-- vertices: no, first 4294967295, count 4294967295, format 0
+-- Direct3D refuses
+device1.CreateVertexBuffer(1920000 bytes, usage=0x18, vertices=0x112, SYSTEMMEM) -> E_OUTOFMEMORY
+-- vertices: no, first 4294967295, count 4294967295, format 0
+device1.CreateVertexBuffer(1920000 bytes, usage=0x18, vertices=0x112, SYSTEMMEM, made vertices15) -> S_OK
+vertices15.Lock(offset=0, size=1920000, flags=0x0) -> S_OK
+vertices15.Unlock(1920000 bytes #27d7d950f515f646) -> S_OK
+-- vertices: yes, first 0, count 60000, format 274
+device1.CreateIndexBuffer(120000 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices4) -> S_OK
+indices4.Lock(offset=0, size=120000, flags=0x0) -> S_OK
+indices4.Unlock(120000 bytes #d131f47e13d6fcd2) -> S_OK
+-- indices: yes, first 0, count 60000, format 101
+device1.CreateVertexBuffer(1920000 bytes, usage=0x18, vertices=0x112, SYSTEMMEM, made vertices16) -> S_OK
+vertices16.Lock(offset=0, size=1920000, flags=0x0) -> S_OK
+vertices16.Unlock(1920000 bytes #27d7d950f515f646) -> S_OK
+-- vertices: yes, first 0, count 60000, format 274
+device1.CreateIndexBuffer(120000 bytes, usage=0x18, INDEX16, SYSTEMMEM) -> E_OUTOFMEMORY
+-- indices: no, first 4294967295, count 4294967295, format 0
+device1.CreateVertexBuffer(1920000 bytes, usage=0x18, vertices=0x112, SYSTEMMEM, made vertices17) -> S_OK
+vertices17.Lock(offset=0, size=1920000, flags=0x0) -> S_OK
+vertices17.Unlock(1920000 bytes #27d7d950f515f646) -> S_OK
+-- vertices: yes, first 0, count 60000, format 274
+device1.CreateIndexBuffer(120000 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices5) -> S_OK
+indices5.Lock(offset=0, size=120000, flags=0x0) -> S_OK
+indices5.Unlock(120000 bytes #d131f47e13d6fcd2) -> S_OK
+-- indices: yes, first 0, count 60000, format 101
+device1.CreateVertexBuffer(1920000 bytes, usage=0x18, vertices=0x112, SYSTEMMEM, made vertices18) -> S_OK
+vertices18.Lock(offset=0, size=1920000, flags=0x0) -> E_OUTOFMEMORY
+-- vertices: no, first 4294967295, count 4294967295, format 0
+vertices18.Lock(offset=0, size=1920000, flags=0x0) -> S_OK
+vertices18.Unlock(1920000 bytes #27d7d950f515f646) -> S_OK
+-- vertices: yes, first 0, count 60000, format 274
+device1.CreateIndexBuffer(120000 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices6) -> S_OK
+indices6.Lock(offset=0, size=120000, flags=0x0) -> S_OK
+indices6.Unlock(120000 bytes #d131f47e13d6fcd2) -> S_OK
+-- indices: yes, first 0, count 60000, format 101
+-- every buffer in use
+vertices11.Lock(offset=966848, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 966848, count 3, format 274
+device1.CreateIndexBuffer(131070 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices7) -> S_OK
+indices7.Lock(offset=0, size=131070, flags=0x0) -> S_OK
+indices7.Unlock(131070 bytes #99941cf507e33f69) -> S_OK
+-- indices: yes, first 0, count 65535, format 101
+vertices11.Lock(offset=966944, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 966944, count 3, format 274
+device1.CreateIndexBuffer(131076 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices8) -> S_OK
+indices8.Lock(offset=0, size=131076, flags=0x0) -> S_OK
+indices8.Unlock(131076 bytes #e2d3b9801a4d8bf2) -> S_OK
+-- indices: yes, first 0, count 65538, format 101
+vertices11.Lock(offset=967040, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 967040, count 3, format 274
+device1.CreateIndexBuffer(131082 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices9) -> S_OK
+indices9.Lock(offset=0, size=131082, flags=0x0) -> S_OK
+indices9.Unlock(131082 bytes #54daea7809625e22) -> S_OK
+-- indices: yes, first 0, count 65541, format 101
+vertices11.Lock(offset=967136, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 967136, count 3, format 274
+device1.CreateIndexBuffer(131088 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices10) -> S_OK
+indices10.Lock(offset=0, size=131088, flags=0x0) -> S_OK
+indices10.Unlock(131088 bytes #3ad306ff5601da9d) -> S_OK
+-- indices: yes, first 0, count 65544, format 101
+vertices11.Lock(offset=967232, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 967232, count 3, format 274
+device1.CreateIndexBuffer(131094 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices11) -> S_OK
+indices11.Lock(offset=0, size=131094, flags=0x0) -> S_OK
+indices11.Unlock(131094 bytes #18be0da6f8e9df26) -> S_OK
+-- indices: yes, first 0, count 65547, format 101
+vertices11.Lock(offset=967328, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 967328, count 3, format 274
+device1.CreateIndexBuffer(131100 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices12) -> S_OK
+indices12.Lock(offset=0, size=131100, flags=0x0) -> S_OK
+indices12.Unlock(131100 bytes #08321a24e7d0bbfd) -> S_OK
+-- indices: yes, first 0, count 65550, format 101
+vertices11.Lock(offset=967424, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 967424, count 3, format 274
+device1.CreateIndexBuffer(131106 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices13) -> S_OK
+indices13.Lock(offset=0, size=131106, flags=0x0) -> S_OK
+indices13.Unlock(131106 bytes #2fab49962a7e049f) -> S_OK
+-- indices: yes, first 0, count 65553, format 101
+vertices11.Lock(offset=967520, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 967520, count 3, format 274
+device1.CreateIndexBuffer(131112 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices14) -> S_OK
+indices14.Lock(offset=0, size=131112, flags=0x0) -> S_OK
+indices14.Unlock(131112 bytes #13af1f54f1a39da0) -> S_OK
+-- indices: yes, first 0, count 65556, format 101
+vertices11.Lock(offset=967616, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 967616, count 3, format 274
+device1.CreateIndexBuffer(131118 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices15) -> S_OK
+indices15.Lock(offset=0, size=131118, flags=0x0) -> S_OK
+indices15.Unlock(131118 bytes #e3069ac7fb5d7a6b) -> S_OK
+-- indices: yes, first 0, count 65559, format 101
+vertices11.Lock(offset=967712, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 967712, count 3, format 274
+device1.CreateIndexBuffer(131124 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices16) -> S_OK
+indices16.Lock(offset=0, size=131124, flags=0x0) -> S_OK
+indices16.Unlock(131124 bytes #77e64d22a8d094a9) -> S_OK
+-- indices: yes, first 0, count 65562, format 101
+vertices11.Lock(offset=967808, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 967808, count 3, format 274
+device1.CreateIndexBuffer(131130 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices17) -> S_OK
+indices17.Lock(offset=0, size=131130, flags=0x0) -> S_OK
+indices17.Unlock(131130 bytes #4739d91ea3ec92b5) -> S_OK
+-- indices: yes, first 0, count 65565, format 101
+vertices11.Lock(offset=967904, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 967904, count 3, format 274
+device1.CreateIndexBuffer(131136 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices18) -> S_OK
+indices18.Lock(offset=0, size=131136, flags=0x0) -> S_OK
+indices18.Unlock(131136 bytes #c97239a4fa08b73b) -> S_OK
+-- indices: yes, first 0, count 65568, format 101
+vertices11.Lock(offset=968000, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 968000, count 3, format 274
+device1.CreateIndexBuffer(131142 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices19) -> S_OK
+indices19.Lock(offset=0, size=131142, flags=0x0) -> S_OK
+indices19.Unlock(131142 bytes #54acfb2c1cbad67a) -> S_OK
+-- indices: yes, first 0, count 65571, format 101
+vertices11.Lock(offset=968096, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 968096, count 3, format 274
+device1.CreateIndexBuffer(131148 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices20) -> S_OK
+indices20.Lock(offset=0, size=131148, flags=0x0) -> S_OK
+indices20.Unlock(131148 bytes #62309dfbe9273ab0) -> S_OK
+-- indices: yes, first 0, count 65574, format 101
+vertices11.Lock(offset=968192, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 968192, count 3, format 274
+device1.CreateIndexBuffer(131154 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices21) -> S_OK
+indices21.Lock(offset=0, size=131154, flags=0x0) -> S_OK
+indices21.Unlock(131154 bytes #840213b36b3a4dc7) -> S_OK
+-- indices: yes, first 0, count 65577, format 101
+vertices11.Lock(offset=968288, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 968288, count 3, format 274
+device1.CreateIndexBuffer(131160 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices22) -> S_OK
+indices22.Lock(offset=0, size=131160, flags=0x0) -> S_OK
+indices22.Unlock(131160 bytes #e6b78f589effce5e) -> S_OK
+-- indices: yes, first 0, count 65580, format 101
+vertices11.Lock(offset=968384, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 968384, count 3, format 274
+device1.CreateIndexBuffer(131166 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices23) -> S_OK
+indices23.Lock(offset=0, size=131166, flags=0x0) -> S_OK
+indices23.Unlock(131166 bytes #caf2223b8976f957) -> S_OK
+-- indices: yes, first 0, count 65583, format 101
+vertices11.Lock(offset=968480, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 968480, count 3, format 274
+device1.CreateIndexBuffer(131172 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices24) -> S_OK
+indices24.Lock(offset=0, size=131172, flags=0x0) -> S_OK
+indices24.Unlock(131172 bytes #e582bcf620ac3e9a) -> S_OK
+-- indices: yes, first 0, count 65586, format 101
+vertices11.Lock(offset=968576, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 968576, count 3, format 274
+device1.CreateIndexBuffer(131178 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices25) -> S_OK
+indices25.Lock(offset=0, size=131178, flags=0x0) -> S_OK
+indices25.Unlock(131178 bytes #62097f5b58434dc2) -> S_OK
+-- indices: yes, first 0, count 65589, format 101
+vertices11.Lock(offset=968672, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 968672, count 3, format 274
+device1.CreateIndexBuffer(131184 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices26) -> S_OK
+indices26.Lock(offset=0, size=131184, flags=0x0) -> S_OK
+indices26.Unlock(131184 bytes #c075d7736660e7da) -> S_OK
+-- indices: yes, first 0, count 65592, format 101
+vertices11.Lock(offset=968768, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 968768, count 3, format 274
+device1.CreateIndexBuffer(131190 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices27) -> S_OK
+indices27.Lock(offset=0, size=131190, flags=0x0) -> S_OK
+indices27.Unlock(131190 bytes #62d8c2ea9b6857e9) -> S_OK
+-- indices: yes, first 0, count 65595, format 101
+vertices11.Lock(offset=968864, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 968864, count 3, format 274
+device1.CreateIndexBuffer(131196 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices28) -> S_OK
+indices28.Lock(offset=0, size=131196, flags=0x0) -> S_OK
+indices28.Unlock(131196 bytes #8ccfc5e457abf3b3) -> S_OK
+-- indices: yes, first 0, count 65598, format 101
+vertices11.Lock(offset=968960, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 968960, count 3, format 274
+device1.CreateIndexBuffer(131202 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices29) -> S_OK
+indices29.Lock(offset=0, size=131202, flags=0x0) -> S_OK
+indices29.Unlock(131202 bytes #461a318d8fc111b5) -> S_OK
+-- indices: yes, first 0, count 65601, format 101
+vertices11.Lock(offset=969056, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 969056, count 3, format 274
+device1.CreateIndexBuffer(131208 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices30) -> S_OK
+indices30.Lock(offset=0, size=131208, flags=0x0) -> S_OK
+indices30.Unlock(131208 bytes #8d5809fa4eea8e53) -> S_OK
+-- indices: yes, first 0, count 65604, format 101
+vertices11.Lock(offset=969152, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 969152, count 3, format 274
+device1.CreateIndexBuffer(131214 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices31) -> S_OK
+indices31.Lock(offset=0, size=131214, flags=0x0) -> S_OK
+indices31.Unlock(131214 bytes #6c31a325a0e2401e) -> S_OK
+-- indices: yes, first 0, count 65607, format 101
+vertices11.Lock(offset=969248, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 969248, count 3, format 274
+device1.CreateIndexBuffer(131220 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices32) -> S_OK
+indices32.Lock(offset=0, size=131220, flags=0x0) -> S_OK
+indices32.Unlock(131220 bytes #e72c0d38697138e9) -> S_OK
+-- indices: yes, first 0, count 65610, format 101
+vertices11.Lock(offset=969344, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 969344, count 3, format 274
+device1.CreateIndexBuffer(131226 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices33) -> S_OK
+indices33.Lock(offset=0, size=131226, flags=0x0) -> S_OK
+indices33.Unlock(131226 bytes #0ce1a7957bd49635) -> S_OK
+-- indices: yes, first 0, count 65613, format 101
+vertices11.Lock(offset=969440, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 969440, count 3, format 274
+device1.CreateIndexBuffer(131232 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices34) -> S_OK
+indices34.Lock(offset=0, size=131232, flags=0x0) -> S_OK
+indices34.Unlock(131232 bytes #f2912b0a316e48a3) -> S_OK
+-- indices: yes, first 0, count 65616, format 101
+vertices11.Lock(offset=969536, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 969536, count 3, format 274
+device1.CreateIndexBuffer(131238 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices35) -> S_OK
+indices35.Lock(offset=0, size=131238, flags=0x0) -> S_OK
+indices35.Unlock(131238 bytes #8f89377c3ecc4b51) -> S_OK
+-- indices: yes, first 0, count 65619, format 101
+vertices11.Lock(offset=969632, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 969632, count 3, format 274
+device1.CreateIndexBuffer(131244 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices36) -> S_OK
+indices36.Lock(offset=0, size=131244, flags=0x0) -> S_OK
+indices36.Unlock(131244 bytes #cc80f78ccf1f107f) -> S_OK
+-- indices: yes, first 0, count 65622, format 101
+vertices11.Lock(offset=969728, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 969728, count 3, format 274
+device1.CreateIndexBuffer(131250 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices37) -> S_OK
+indices37.Lock(offset=0, size=131250, flags=0x0) -> S_OK
+indices37.Unlock(131250 bytes #65bb8690fcb5f770) -> S_OK
+-- indices: yes, first 0, count 65625, format 101
+vertices11.Lock(offset=969824, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 969824, count 3, format 274
+device1.CreateIndexBuffer(131256 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices38) -> S_OK
+indices38.Lock(offset=0, size=131256, flags=0x0) -> S_OK
+indices38.Unlock(131256 bytes #fb75e332af458b46) -> S_OK
+-- indices: yes, first 0, count 65628, format 101
+vertices11.Lock(offset=969920, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 969920, count 3, format 274
+device1.CreateIndexBuffer(131262 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices39) -> S_OK
+indices39.Lock(offset=0, size=131262, flags=0x0) -> S_OK
+indices39.Unlock(131262 bytes #5c79f399289caca6) -> S_OK
+-- indices: yes, first 0, count 65631, format 101
+vertices11.Lock(offset=970016, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 970016, count 3, format 274
+device1.CreateIndexBuffer(131268 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices40) -> S_OK
+indices40.Lock(offset=0, size=131268, flags=0x0) -> S_OK
+indices40.Unlock(131268 bytes #94ea22f5763cb962) -> S_OK
+-- indices: yes, first 0, count 65634, format 101
+vertices11.Lock(offset=970112, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 970112, count 3, format 274
+device1.CreateIndexBuffer(131274 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices41) -> S_OK
+indices41.Lock(offset=0, size=131274, flags=0x0) -> S_OK
+indices41.Unlock(131274 bytes #35f1c1403c1dcb9a) -> S_OK
+-- indices: yes, first 0, count 65637, format 101
+vertices11.Lock(offset=970208, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 970208, count 3, format 274
+device1.CreateIndexBuffer(131280 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices42) -> S_OK
+indices42.Lock(offset=0, size=131280, flags=0x0) -> S_OK
+indices42.Unlock(131280 bytes #6389ae2495cbe740) -> S_OK
+-- indices: yes, first 0, count 65640, format 101
+vertices11.Lock(offset=970304, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 970304, count 3, format 274
+device1.CreateIndexBuffer(131286 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices43) -> S_OK
+indices43.Lock(offset=0, size=131286, flags=0x0) -> S_OK
+indices43.Unlock(131286 bytes #96949ba062a84fd9) -> S_OK
+-- indices: yes, first 0, count 65643, format 101
+vertices11.Lock(offset=970400, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 970400, count 3, format 274
+device1.CreateIndexBuffer(131292 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices44) -> S_OK
+indices44.Lock(offset=0, size=131292, flags=0x0) -> S_OK
+indices44.Unlock(131292 bytes #2c559b46526885b7) -> S_OK
+-- indices: yes, first 0, count 65646, format 101
+vertices11.Lock(offset=970496, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 970496, count 3, format 274
+device1.CreateIndexBuffer(131298 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices45) -> S_OK
+indices45.Lock(offset=0, size=131298, flags=0x0) -> S_OK
+indices45.Unlock(131298 bytes #c2e89f467211dec8) -> S_OK
+-- indices: yes, first 0, count 65649, format 101
+vertices11.Lock(offset=970592, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 970592, count 3, format 274
+device1.CreateIndexBuffer(131304 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices46) -> S_OK
+indices46.Lock(offset=0, size=131304, flags=0x0) -> S_OK
+indices46.Unlock(131304 bytes #410a0303734f9cf8) -> S_OK
+-- indices: yes, first 0, count 65652, format 101
+vertices11.Lock(offset=970688, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 970688, count 3, format 274
+device1.CreateIndexBuffer(131310 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices47) -> S_OK
+indices47.Lock(offset=0, size=131310, flags=0x0) -> S_OK
+indices47.Unlock(131310 bytes #3993bac4442fd221) -> S_OK
+-- indices: yes, first 0, count 65655, format 101
+vertices11.Lock(offset=970784, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 970784, count 3, format 274
+device1.CreateIndexBuffer(131316 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices48) -> S_OK
+indices48.Lock(offset=0, size=131316, flags=0x0) -> S_OK
+indices48.Unlock(131316 bytes #d911ee6889ffb6d1) -> S_OK
+-- indices: yes, first 0, count 65658, format 101
+vertices11.Lock(offset=970880, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 970880, count 3, format 274
+device1.CreateIndexBuffer(131322 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices49) -> S_OK
+indices49.Lock(offset=0, size=131322, flags=0x0) -> S_OK
+indices49.Unlock(131322 bytes #86c6c4cb6c2ea3b8) -> S_OK
+-- indices: yes, first 0, count 65661, format 101
+vertices11.Lock(offset=970976, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 970976, count 3, format 274
+device1.CreateIndexBuffer(131328 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices50) -> S_OK
+indices50.Lock(offset=0, size=131328, flags=0x0) -> S_OK
+indices50.Unlock(131328 bytes #44baf0e6b7be4b3d) -> S_OK
+-- indices: yes, first 0, count 65664, format 101
+vertices11.Lock(offset=971072, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 971072, count 3, format 274
+device1.CreateIndexBuffer(131334 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices51) -> S_OK
+indices51.Lock(offset=0, size=131334, flags=0x0) -> S_OK
+indices51.Unlock(131334 bytes #653ffb83a43f45a9) -> S_OK
+-- indices: yes, first 0, count 65667, format 101
+vertices11.Lock(offset=971168, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 971168, count 3, format 274
+device1.CreateIndexBuffer(131340 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices52) -> S_OK
+indices52.Lock(offset=0, size=131340, flags=0x0) -> S_OK
+indices52.Unlock(131340 bytes #7f026c9f13dd21ef) -> S_OK
+-- indices: yes, first 0, count 65670, format 101
+vertices11.Lock(offset=971264, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 971264, count 3, format 274
+device1.CreateIndexBuffer(131346 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices53) -> S_OK
+indices53.Lock(offset=0, size=131346, flags=0x0) -> S_OK
+indices53.Unlock(131346 bytes #0bfc0922f6a5d4d5) -> S_OK
+-- indices: yes, first 0, count 65673, format 101
+vertices11.Lock(offset=971360, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 971360, count 3, format 274
+device1.CreateIndexBuffer(131352 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices54) -> S_OK
+indices54.Lock(offset=0, size=131352, flags=0x0) -> S_OK
+indices54.Unlock(131352 bytes #753c35956d8fd735) -> S_OK
+-- indices: yes, first 0, count 65676, format 101
+vertices11.Lock(offset=971456, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 971456, count 3, format 274
+device1.CreateIndexBuffer(131358 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices55) -> S_OK
+indices55.Lock(offset=0, size=131358, flags=0x0) -> S_OK
+indices55.Unlock(131358 bytes #66950de5c4160fa3) -> S_OK
+-- indices: yes, first 0, count 65679, format 101
+vertices11.Lock(offset=971552, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 971552, count 3, format 274
+device1.CreateIndexBuffer(131364 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices56) -> S_OK
+indices56.Lock(offset=0, size=131364, flags=0x0) -> S_OK
+indices56.Unlock(131364 bytes #350347ad64952927) -> S_OK
+-- indices: yes, first 0, count 65682, format 101
+vertices11.Lock(offset=971648, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 971648, count 3, format 274
+device1.CreateIndexBuffer(131370 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices57) -> S_OK
+indices57.Lock(offset=0, size=131370, flags=0x0) -> S_OK
+indices57.Unlock(131370 bytes #da28fd0936b288fe) -> S_OK
+-- indices: yes, first 0, count 65685, format 101
+vertices11.Lock(offset=971744, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 971744, count 3, format 274
+device1.CreateIndexBuffer(131376 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices58) -> S_OK
+indices58.Lock(offset=0, size=131376, flags=0x0) -> S_OK
+indices58.Unlock(131376 bytes #f111695f95b6f7b6) -> S_OK
+-- indices: yes, first 0, count 65688, format 101
+vertices11.Lock(offset=971840, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 971840, count 3, format 274
+device1.CreateIndexBuffer(131382 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices59) -> S_OK
+indices59.Lock(offset=0, size=131382, flags=0x0) -> S_OK
+indices59.Unlock(131382 bytes #18d732a124a3b06e) -> S_OK
+-- indices: yes, first 0, count 65691, format 101
+vertices11.Lock(offset=971936, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 971936, count 3, format 274
+device1.CreateIndexBuffer(131388 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices60) -> S_OK
+indices60.Lock(offset=0, size=131388, flags=0x0) -> S_OK
+indices60.Unlock(131388 bytes #4e4cb3fc754c8723) -> S_OK
+-- indices: yes, first 0, count 65694, format 101
+vertices11.Lock(offset=972032, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 972032, count 3, format 274
+device1.CreateIndexBuffer(131394 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices61) -> S_OK
+indices61.Lock(offset=0, size=131394, flags=0x0) -> S_OK
+indices61.Unlock(131394 bytes #f9c88315c1777b26) -> S_OK
+-- indices: yes, first 0, count 65697, format 101
+vertices11.Lock(offset=972128, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 972128, count 3, format 274
+device1.CreateIndexBuffer(131400 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices62) -> S_OK
+indices62.Lock(offset=0, size=131400, flags=0x0) -> S_OK
+indices62.Unlock(131400 bytes #59fe63d4e6af1813) -> S_OK
+-- indices: yes, first 0, count 65700, format 101
+vertices11.Lock(offset=972224, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 972224, count 3, format 274
+device1.CreateIndexBuffer(131406 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices63) -> S_OK
+indices63.Lock(offset=0, size=131406, flags=0x0) -> S_OK
+indices63.Unlock(131406 bytes #1e2f74517864d134) -> S_OK
+-- indices: yes, first 0, count 65703, format 101
+vertices11.Lock(offset=972320, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 972320, count 3, format 274
+device1.CreateIndexBuffer(131412 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices64) -> S_OK
+indices64.Lock(offset=0, size=131412, flags=0x0) -> S_OK
+indices64.Unlock(131412 bytes #b7e4470f2c7adaed) -> S_OK
+-- indices: yes, first 0, count 65706, format 101
+vertices11.Lock(offset=972416, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 972416, count 3, format 274
+device1.CreateIndexBuffer(131418 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices65) -> S_OK
+indices65.Lock(offset=0, size=131418, flags=0x0) -> S_OK
+indices65.Unlock(131418 bytes #05a82d11a4aa0c6c) -> S_OK
+-- indices: yes, first 0, count 65709, format 101
+vertices11.Lock(offset=972512, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 972512, count 3, format 274
+device1.CreateIndexBuffer(131424 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices66) -> S_OK
+indices66.Lock(offset=0, size=131424, flags=0x0) -> S_OK
+indices66.Unlock(131424 bytes #5247a35c2aacebf3) -> S_OK
+-- indices: yes, first 0, count 65712, format 101
+vertices11.Lock(offset=972608, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 972608, count 3, format 274
+device1.CreateIndexBuffer(131430 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices67) -> S_OK
+indices67.Lock(offset=0, size=131430, flags=0x0) -> S_OK
+indices67.Unlock(131430 bytes #a8aa1baeec599f25) -> S_OK
+-- indices: yes, first 0, count 65715, format 101
+vertices11.Lock(offset=972704, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 972704, count 3, format 274
+device1.CreateIndexBuffer(131436 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices68) -> S_OK
+indices68.Lock(offset=0, size=131436, flags=0x0) -> S_OK
+indices68.Unlock(131436 bytes #73295a51070ace92) -> S_OK
+-- indices: yes, first 0, count 65718, format 101
+vertices11.Lock(offset=972800, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 972800, count 3, format 274
+device1.CreateIndexBuffer(131442 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices69) -> S_OK
+indices69.Lock(offset=0, size=131442, flags=0x0) -> S_OK
+indices69.Unlock(131442 bytes #6aa62ce4770cad7a) -> S_OK
+-- indices: yes, first 0, count 65721, format 101
+vertices11.Lock(offset=972896, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 972896, count 3, format 274
+device1.CreateIndexBuffer(131448 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices70) -> S_OK
+indices70.Lock(offset=0, size=131448, flags=0x0) -> S_OK
+indices70.Unlock(131448 bytes #370dd6fa83a06341) -> S_OK
+-- indices: yes, first 0, count 65724, format 101
+vertices11.Lock(offset=972992, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 972992, count 3, format 274
+device1.CreateIndexBuffer(131454 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices71) -> S_OK
+indices71.Lock(offset=0, size=131454, flags=0x0) -> S_OK
+indices71.Unlock(131454 bytes #cd7619541bd7e1c0) -> S_OK
+-- indices: yes, first 0, count 65727, format 101
+vertices11.Lock(offset=973088, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 973088, count 3, format 274
+device1.CreateIndexBuffer(131460 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices72) -> S_OK
+indices72.Lock(offset=0, size=131460, flags=0x0) -> S_OK
+indices72.Unlock(131460 bytes #0ea0b361f0e82205) -> S_OK
+-- indices: yes, first 0, count 65730, format 101
+vertices11.Lock(offset=973184, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 973184, count 3, format 274
+device1.CreateIndexBuffer(131466 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices73) -> S_OK
+indices73.Lock(offset=0, size=131466, flags=0x0) -> S_OK
+indices73.Unlock(131466 bytes #969fb3d6d2e6ff57) -> S_OK
+-- indices: yes, first 0, count 65733, format 101
+vertices11.Lock(offset=973280, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 973280, count 3, format 274
+device1.CreateIndexBuffer(131472 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices74) -> S_OK
+indices74.Lock(offset=0, size=131472, flags=0x0) -> S_OK
+indices74.Unlock(131472 bytes #9f5f843cf8773a88) -> S_OK
+-- indices: yes, first 0, count 65736, format 101
+vertices11.Lock(offset=973376, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 973376, count 3, format 274
+device1.CreateIndexBuffer(131478 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices75) -> S_OK
+indices75.Lock(offset=0, size=131478, flags=0x0) -> S_OK
+indices75.Unlock(131478 bytes #5125ded63fe77e17) -> S_OK
+-- indices: yes, first 0, count 65739, format 101
+vertices11.Lock(offset=973472, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 973472, count 3, format 274
+device1.CreateIndexBuffer(131484 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices76) -> S_OK
+indices76.Lock(offset=0, size=131484, flags=0x0) -> S_OK
+indices76.Unlock(131484 bytes #4a318a7619262747) -> S_OK
+-- indices: yes, first 0, count 65742, format 101
+vertices11.Lock(offset=973568, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 973568, count 3, format 274
+device1.CreateIndexBuffer(131490 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices77) -> S_OK
+indices77.Lock(offset=0, size=131490, flags=0x0) -> S_OK
+indices77.Unlock(131490 bytes #7dc7ea64d92b0937) -> S_OK
+-- indices: yes, first 0, count 65745, format 101
+vertices11.Lock(offset=973664, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 973664, count 3, format 274
+device1.CreateIndexBuffer(131496 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices78) -> S_OK
+indices78.Lock(offset=0, size=131496, flags=0x0) -> S_OK
+indices78.Unlock(131496 bytes #3917ddec35d1fabd) -> S_OK
+-- indices: yes, first 0, count 65748, format 101
+vertices11.Lock(offset=973760, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 973760, count 3, format 274
+device1.CreateIndexBuffer(131502 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices79) -> S_OK
+indices79.Lock(offset=0, size=131502, flags=0x0) -> S_OK
+indices79.Unlock(131502 bytes #32467f17148999e5) -> S_OK
+-- indices: yes, first 0, count 65751, format 101
+vertices11.Lock(offset=973856, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 973856, count 3, format 274
+device1.CreateIndexBuffer(131508 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices80) -> S_OK
+indices80.Lock(offset=0, size=131508, flags=0x0) -> S_OK
+indices80.Unlock(131508 bytes #eef195499272d5e7) -> S_OK
+-- indices: yes, first 0, count 65754, format 101
+vertices11.Lock(offset=973952, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 973952, count 3, format 274
+device1.CreateIndexBuffer(131514 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices81) -> S_OK
+indices81.Lock(offset=0, size=131514, flags=0x0) -> S_OK
+indices81.Unlock(131514 bytes #a19795b6e5d50220) -> S_OK
+-- indices: yes, first 0, count 65757, format 101
+vertices11.Lock(offset=974048, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 974048, count 3, format 274
+device1.CreateIndexBuffer(131520 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices82) -> S_OK
+indices82.Lock(offset=0, size=131520, flags=0x0) -> S_OK
+indices82.Unlock(131520 bytes #9520a1d39771f6f9) -> S_OK
+-- indices: yes, first 0, count 65760, format 101
+vertices11.Lock(offset=974144, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 974144, count 3, format 274
+device1.CreateIndexBuffer(131526 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices83) -> S_OK
+indices83.Lock(offset=0, size=131526, flags=0x0) -> S_OK
+indices83.Unlock(131526 bytes #1a29019db025cd05) -> S_OK
+-- indices: yes, first 0, count 65763, format 101
+vertices11.Lock(offset=974240, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 974240, count 3, format 274
+device1.CreateIndexBuffer(131532 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices84) -> S_OK
+indices84.Lock(offset=0, size=131532, flags=0x0) -> S_OK
+indices84.Unlock(131532 bytes #b04fe5dfc509da89) -> S_OK
+-- indices: yes, first 0, count 65766, format 101
+vertices11.Lock(offset=974336, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 974336, count 3, format 274
+device1.CreateIndexBuffer(131538 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices85) -> S_OK
+indices85.Lock(offset=0, size=131538, flags=0x0) -> S_OK
+indices85.Unlock(131538 bytes #dd098893869a2bc3) -> S_OK
+-- indices: yes, first 0, count 65769, format 101
+vertices11.Lock(offset=974432, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 974432, count 3, format 274
+device1.CreateIndexBuffer(131544 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices86) -> S_OK
+indices86.Lock(offset=0, size=131544, flags=0x0) -> S_OK
+indices86.Unlock(131544 bytes #88ce0103427c56c3) -> S_OK
+-- indices: yes, first 0, count 65772, format 101
+vertices11.Lock(offset=974528, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 974528, count 3, format 274
+device1.CreateIndexBuffer(131550 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices87) -> S_OK
+indices87.Lock(offset=0, size=131550, flags=0x0) -> S_OK
+indices87.Unlock(131550 bytes #8b1ddbc6e411aacd) -> S_OK
+-- indices: yes, first 0, count 65775, format 101
+vertices11.Lock(offset=974624, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 974624, count 3, format 274
+device1.CreateIndexBuffer(131556 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices88) -> S_OK
+indices88.Lock(offset=0, size=131556, flags=0x0) -> S_OK
+indices88.Unlock(131556 bytes #c688356a91d5a7fe) -> S_OK
+-- indices: yes, first 0, count 65778, format 101
+vertices11.Lock(offset=974720, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 974720, count 3, format 274
+device1.CreateIndexBuffer(131562 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices89) -> S_OK
+indices89.Lock(offset=0, size=131562, flags=0x0) -> S_OK
+indices89.Unlock(131562 bytes #066a7d0ffb8e23d7) -> S_OK
+-- indices: yes, first 0, count 65781, format 101
+vertices11.Lock(offset=974816, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 974816, count 3, format 274
+device1.CreateIndexBuffer(131568 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices90) -> S_OK
+indices90.Lock(offset=0, size=131568, flags=0x0) -> S_OK
+indices90.Unlock(131568 bytes #9c610065f18bf333) -> S_OK
+-- indices: yes, first 0, count 65784, format 101
+vertices11.Lock(offset=974912, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 974912, count 3, format 274
+device1.CreateIndexBuffer(131574 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices91) -> S_OK
+indices91.Lock(offset=0, size=131574, flags=0x0) -> S_OK
+indices91.Unlock(131574 bytes #70be8d0b69ced3f9) -> S_OK
+-- indices: yes, first 0, count 65787, format 101
+vertices11.Lock(offset=975008, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 975008, count 3, format 274
+device1.CreateIndexBuffer(131580 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices92) -> S_OK
+indices92.Lock(offset=0, size=131580, flags=0x0) -> S_OK
+indices92.Unlock(131580 bytes #4167483abe048d23) -> S_OK
+-- indices: yes, first 0, count 65790, format 101
+vertices11.Lock(offset=975104, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 975104, count 3, format 274
+device1.CreateIndexBuffer(131586 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices93) -> S_OK
+indices93.Lock(offset=0, size=131586, flags=0x0) -> S_OK
+indices93.Unlock(131586 bytes #e30a48622ef182ea) -> S_OK
+-- indices: yes, first 0, count 65793, format 101
+vertices11.Lock(offset=975200, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 975200, count 3, format 274
+device1.CreateIndexBuffer(131592 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices94) -> S_OK
+indices94.Lock(offset=0, size=131592, flags=0x0) -> S_OK
+indices94.Unlock(131592 bytes #f297f2a8b8840645) -> S_OK
+-- indices: yes, first 0, count 65796, format 101
+vertices11.Lock(offset=975296, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 975296, count 3, format 274
+device1.CreateIndexBuffer(131598 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices95) -> S_OK
+indices95.Lock(offset=0, size=131598, flags=0x0) -> S_OK
+indices95.Unlock(131598 bytes #0eeb38253e800e91) -> S_OK
+-- indices: yes, first 0, count 65799, format 101
+vertices11.Lock(offset=975392, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 975392, count 3, format 274
+device1.CreateIndexBuffer(131604 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices96) -> S_OK
+indices96.Lock(offset=0, size=131604, flags=0x0) -> S_OK
+indices96.Unlock(131604 bytes #a62570ebd05beef3) -> S_OK
+-- indices: yes, first 0, count 65802, format 101
+vertices11.Lock(offset=975488, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 975488, count 3, format 274
+device1.CreateIndexBuffer(131610 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices97) -> S_OK
+indices97.Lock(offset=0, size=131610, flags=0x0) -> S_OK
+indices97.Unlock(131610 bytes #82dbe33443f6061c) -> S_OK
+-- indices: yes, first 0, count 65805, format 101
+vertices11.Lock(offset=975584, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 975584, count 3, format 274
+device1.CreateIndexBuffer(131616 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices98) -> S_OK
+indices98.Lock(offset=0, size=131616, flags=0x0) -> S_OK
+indices98.Unlock(131616 bytes #1a147f92eaac4b66) -> S_OK
+-- indices: yes, first 0, count 65808, format 101
+vertices11.Lock(offset=975680, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 975680, count 3, format 274
+device1.CreateIndexBuffer(131622 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices99) -> S_OK
+indices99.Lock(offset=0, size=131622, flags=0x0) -> S_OK
+indices99.Unlock(131622 bytes #92045541911d6928) -> S_OK
+-- indices: yes, first 0, count 65811, format 101
+vertices11.Lock(offset=975776, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 975776, count 3, format 274
+device1.CreateIndexBuffer(131628 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices100) -> S_OK
+indices100.Lock(offset=0, size=131628, flags=0x0) -> S_OK
+indices100.Unlock(131628 bytes #94fe5aad6582a07c) -> S_OK
+-- indices: yes, first 0, count 65814, format 101
+vertices11.Lock(offset=975872, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 975872, count 3, format 274
+device1.CreateIndexBuffer(131634 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices101) -> S_OK
+indices101.Lock(offset=0, size=131634, flags=0x0) -> S_OK
+indices101.Unlock(131634 bytes #074221495ebebf3b) -> S_OK
+-- indices: yes, first 0, count 65817, format 101
+vertices11.Lock(offset=975968, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 975968, count 3, format 274
+device1.CreateIndexBuffer(131640 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices102) -> S_OK
+indices102.Lock(offset=0, size=131640, flags=0x0) -> S_OK
+indices102.Unlock(131640 bytes #5c5fbf979fba53f0) -> S_OK
+-- indices: yes, first 0, count 65820, format 101
+vertices11.Lock(offset=976064, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 976064, count 3, format 274
+device1.CreateIndexBuffer(131646 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices103) -> S_OK
+indices103.Lock(offset=0, size=131646, flags=0x0) -> S_OK
+indices103.Unlock(131646 bytes #3c697c60f6b9b162) -> S_OK
+-- indices: yes, first 0, count 65823, format 101
+vertices11.Lock(offset=976160, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 976160, count 3, format 274
+device1.CreateIndexBuffer(131652 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices104) -> S_OK
+indices104.Lock(offset=0, size=131652, flags=0x0) -> S_OK
+indices104.Unlock(131652 bytes #88212d7d6900e0ed) -> S_OK
+-- indices: yes, first 0, count 65826, format 101
+vertices11.Lock(offset=976256, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 976256, count 3, format 274
+device1.CreateIndexBuffer(131658 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices105) -> S_OK
+indices105.Lock(offset=0, size=131658, flags=0x0) -> S_OK
+indices105.Unlock(131658 bytes #19785856c590d1da) -> S_OK
+-- indices: yes, first 0, count 65829, format 101
+vertices11.Lock(offset=976352, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 976352, count 3, format 274
+device1.CreateIndexBuffer(131664 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices106) -> S_OK
+indices106.Lock(offset=0, size=131664, flags=0x0) -> S_OK
+indices106.Unlock(131664 bytes #3bea7dad4bdfab65) -> S_OK
+-- indices: yes, first 0, count 65832, format 101
+vertices11.Lock(offset=976448, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 976448, count 3, format 274
+device1.CreateIndexBuffer(131670 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices107) -> S_OK
+indices107.Lock(offset=0, size=131670, flags=0x0) -> S_OK
+indices107.Unlock(131670 bytes #eb8d5c62e86758d8) -> S_OK
+-- indices: yes, first 0, count 65835, format 101
+vertices11.Lock(offset=976544, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 976544, count 3, format 274
+device1.CreateIndexBuffer(131676 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices108) -> S_OK
+indices108.Lock(offset=0, size=131676, flags=0x0) -> S_OK
+indices108.Unlock(131676 bytes #8229036be6139ba4) -> S_OK
+-- indices: yes, first 0, count 65838, format 101
+vertices11.Lock(offset=976640, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 976640, count 3, format 274
+device1.CreateIndexBuffer(131682 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices109) -> S_OK
+indices109.Lock(offset=0, size=131682, flags=0x0) -> S_OK
+indices109.Unlock(131682 bytes #9763d397d8565cd5) -> S_OK
+-- indices: yes, first 0, count 65841, format 101
+vertices11.Lock(offset=976736, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 976736, count 3, format 274
+device1.CreateIndexBuffer(131688 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices110) -> S_OK
+indices110.Lock(offset=0, size=131688, flags=0x0) -> S_OK
+indices110.Unlock(131688 bytes #751ad59d89734148) -> S_OK
+-- indices: yes, first 0, count 65844, format 101
+vertices11.Lock(offset=976832, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 976832, count 3, format 274
+device1.CreateIndexBuffer(131694 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices111) -> S_OK
+indices111.Lock(offset=0, size=131694, flags=0x0) -> S_OK
+indices111.Unlock(131694 bytes #c9dc4ea08338a78f) -> S_OK
+-- indices: yes, first 0, count 65847, format 101
+vertices11.Lock(offset=976928, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 976928, count 3, format 274
+device1.CreateIndexBuffer(131700 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices112) -> S_OK
+indices112.Lock(offset=0, size=131700, flags=0x0) -> S_OK
+indices112.Unlock(131700 bytes #f229e89eb348947f) -> S_OK
+-- indices: yes, first 0, count 65850, format 101
+vertices11.Lock(offset=977024, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 977024, count 3, format 274
+device1.CreateIndexBuffer(131706 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices113) -> S_OK
+indices113.Lock(offset=0, size=131706, flags=0x0) -> S_OK
+indices113.Unlock(131706 bytes #9c4231eb00a78182) -> S_OK
+-- indices: yes, first 0, count 65853, format 101
+vertices11.Lock(offset=977120, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 977120, count 3, format 274
+device1.CreateIndexBuffer(131712 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices114) -> S_OK
+indices114.Lock(offset=0, size=131712, flags=0x0) -> S_OK
+indices114.Unlock(131712 bytes #b5edf0054bb087ee) -> S_OK
+-- indices: yes, first 0, count 65856, format 101
+vertices11.Lock(offset=977216, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 977216, count 3, format 274
+device1.CreateIndexBuffer(131718 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices115) -> S_OK
+indices115.Lock(offset=0, size=131718, flags=0x0) -> S_OK
+indices115.Unlock(131718 bytes #4c40128086c6f9f6) -> S_OK
+-- indices: yes, first 0, count 65859, format 101
+vertices11.Lock(offset=977312, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 977312, count 3, format 274
+device1.CreateIndexBuffer(131724 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices116) -> S_OK
+indices116.Lock(offset=0, size=131724, flags=0x0) -> S_OK
+indices116.Unlock(131724 bytes #607de52a7f22ab93) -> S_OK
+-- indices: yes, first 0, count 65862, format 101
+vertices11.Lock(offset=977408, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 977408, count 3, format 274
+device1.CreateIndexBuffer(131730 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices117) -> S_OK
+indices117.Lock(offset=0, size=131730, flags=0x0) -> S_OK
+indices117.Unlock(131730 bytes #ca3c4a38b2003ef4) -> S_OK
+-- indices: yes, first 0, count 65865, format 101
+vertices11.Lock(offset=977504, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 977504, count 3, format 274
+device1.CreateIndexBuffer(131736 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices118) -> S_OK
+indices118.Lock(offset=0, size=131736, flags=0x0) -> S_OK
+indices118.Unlock(131736 bytes #7cddc48a26ba0ed1) -> S_OK
+-- indices: yes, first 0, count 65868, format 101
+vertices11.Lock(offset=977600, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 977600, count 3, format 274
+device1.CreateIndexBuffer(131742 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices119) -> S_OK
+indices119.Lock(offset=0, size=131742, flags=0x0) -> S_OK
+indices119.Unlock(131742 bytes #4cbbe3d45ea1de68) -> S_OK
+-- indices: yes, first 0, count 65871, format 101
+vertices11.Lock(offset=977696, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 977696, count 3, format 274
+device1.CreateIndexBuffer(131748 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices120) -> S_OK
+indices120.Lock(offset=0, size=131748, flags=0x0) -> S_OK
+indices120.Unlock(131748 bytes #3c7fb6693c53bb2f) -> S_OK
+-- indices: yes, first 0, count 65874, format 101
+vertices11.Lock(offset=977792, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 977792, count 3, format 274
+device1.CreateIndexBuffer(131754 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices121) -> S_OK
+indices121.Lock(offset=0, size=131754, flags=0x0) -> S_OK
+indices121.Unlock(131754 bytes #46e76870bef530f2) -> S_OK
+-- indices: yes, first 0, count 65877, format 101
+vertices11.Lock(offset=977888, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 977888, count 3, format 274
+device1.CreateIndexBuffer(131760 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices122) -> S_OK
+indices122.Lock(offset=0, size=131760, flags=0x0) -> S_OK
+indices122.Unlock(131760 bytes #3f917d70733f8a20) -> S_OK
+-- indices: yes, first 0, count 65880, format 101
+vertices11.Lock(offset=977984, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 977984, count 3, format 274
+device1.CreateIndexBuffer(131766 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices123) -> S_OK
+indices123.Lock(offset=0, size=131766, flags=0x0) -> S_OK
+indices123.Unlock(131766 bytes #4d39b949ad1ff405) -> S_OK
+-- indices: yes, first 0, count 65883, format 101
+vertices11.Lock(offset=978080, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 978080, count 3, format 274
+device1.CreateIndexBuffer(131772 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices124) -> S_OK
+indices124.Lock(offset=0, size=131772, flags=0x0) -> S_OK
+indices124.Unlock(131772 bytes #de8b7e36fa63c25a) -> S_OK
+-- indices: yes, first 0, count 65886, format 101
+vertices11.Lock(offset=978176, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 978176, count 3, format 274
+device1.CreateIndexBuffer(131778 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices125) -> S_OK
+indices125.Lock(offset=0, size=131778, flags=0x0) -> S_OK
+indices125.Unlock(131778 bytes #4fc6a2ae5be3db88) -> S_OK
+-- indices: yes, first 0, count 65889, format 101
+vertices11.Lock(offset=978272, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 978272, count 3, format 274
+device1.CreateIndexBuffer(131784 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices126) -> S_OK
+indices126.Lock(offset=0, size=131784, flags=0x0) -> S_OK
+indices126.Unlock(131784 bytes #8e768e2acda73bd1) -> S_OK
+-- indices: yes, first 0, count 65892, format 101
+vertices11.Lock(offset=978368, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 978368, count 3, format 274
+device1.CreateIndexBuffer(131790 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices127) -> S_OK
+indices127.Lock(offset=0, size=131790, flags=0x0) -> S_OK
+indices127.Unlock(131790 bytes #7216df8c86b53a86) -> S_OK
+-- indices: yes, first 0, count 65895, format 101
+vertices11.Lock(offset=978464, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 978464, count 3, format 274
+device1.CreateIndexBuffer(131796 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices128) -> S_OK
+indices128.Lock(offset=0, size=131796, flags=0x0) -> S_OK
+indices128.Unlock(131796 bytes #80f5de1005e2b9b0) -> S_OK
+-- indices: yes, first 0, count 65898, format 101
+vertices11.Lock(offset=978560, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 978560, count 3, format 274
+device1.CreateIndexBuffer(131802 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices129) -> S_OK
+indices129.Lock(offset=0, size=131802, flags=0x0) -> S_OK
+indices129.Unlock(131802 bytes #d8ff4be9c08f4526) -> S_OK
+-- indices: yes, first 0, count 65901, format 101
+vertices11.Lock(offset=978656, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 978656, count 3, format 274
+device1.CreateIndexBuffer(131808 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices130) -> S_OK
+indices130.Lock(offset=0, size=131808, flags=0x0) -> S_OK
+indices130.Unlock(131808 bytes #f48cec4dafe7269e) -> S_OK
+-- indices: yes, first 0, count 65904, format 101
+vertices11.Lock(offset=978752, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 978752, count 3, format 274
+device1.CreateIndexBuffer(131814 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices131) -> S_OK
+indices131.Lock(offset=0, size=131814, flags=0x0) -> S_OK
+indices131.Unlock(131814 bytes #6b16eb55d52f3978) -> S_OK
+-- indices: yes, first 0, count 65907, format 101
+vertices11.Lock(offset=978848, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 978848, count 3, format 274
+device1.CreateIndexBuffer(131820 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices132) -> S_OK
+indices132.Lock(offset=0, size=131820, flags=0x0) -> S_OK
+indices132.Unlock(131820 bytes #ade659b51fb83ce4) -> S_OK
+-- indices: yes, first 0, count 65910, format 101
+vertices11.Lock(offset=978944, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 978944, count 3, format 274
+device1.CreateIndexBuffer(131826 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices133) -> S_OK
+indices133.Lock(offset=0, size=131826, flags=0x0) -> S_OK
+indices133.Unlock(131826 bytes #271fac0019849955) -> S_OK
+-- indices: yes, first 0, count 65913, format 101
+vertices11.Lock(offset=979040, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 979040, count 3, format 274
+device1.CreateIndexBuffer(131832 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices134) -> S_OK
+indices134.Lock(offset=0, size=131832, flags=0x0) -> S_OK
+indices134.Unlock(131832 bytes #9b14c1a83caed4bc) -> S_OK
+-- indices: yes, first 0, count 65916, format 101
+vertices11.Lock(offset=979136, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 979136, count 3, format 274
+device1.CreateIndexBuffer(131838 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices135) -> S_OK
+indices135.Lock(offset=0, size=131838, flags=0x0) -> S_OK
+indices135.Unlock(131838 bytes #cb3360475d570e65) -> S_OK
+-- indices: yes, first 0, count 65919, format 101
+vertices11.Lock(offset=979232, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 979232, count 3, format 274
+device1.CreateIndexBuffer(131844 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices136) -> S_OK
+indices136.Lock(offset=0, size=131844, flags=0x0) -> S_OK
+indices136.Unlock(131844 bytes #67545e92b5dca815) -> S_OK
+-- indices: yes, first 0, count 65922, format 101
+vertices11.Lock(offset=979328, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 979328, count 3, format 274
+device1.CreateIndexBuffer(131850 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices137) -> S_OK
+indices137.Lock(offset=0, size=131850, flags=0x0) -> S_OK
+indices137.Unlock(131850 bytes #4fbf93d6aa8bead7) -> S_OK
+-- indices: yes, first 0, count 65925, format 101
+vertices11.Lock(offset=979424, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 979424, count 3, format 274
+device1.CreateIndexBuffer(131856 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices138) -> S_OK
+indices138.Lock(offset=0, size=131856, flags=0x0) -> S_OK
+indices138.Unlock(131856 bytes #3511730964405576) -> S_OK
+-- indices: yes, first 0, count 65928, format 101
+vertices11.Lock(offset=979520, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 979520, count 3, format 274
+device1.CreateIndexBuffer(131862 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices139) -> S_OK
+indices139.Lock(offset=0, size=131862, flags=0x0) -> S_OK
+indices139.Unlock(131862 bytes #79e192d476809fb2) -> S_OK
+-- indices: yes, first 0, count 65931, format 101
+vertices11.Lock(offset=979616, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 979616, count 3, format 274
+device1.CreateIndexBuffer(131868 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices140) -> S_OK
+indices140.Lock(offset=0, size=131868, flags=0x0) -> S_OK
+indices140.Unlock(131868 bytes #90b54617a720caa7) -> S_OK
+-- indices: yes, first 0, count 65934, format 101
+vertices11.Lock(offset=979712, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 979712, count 3, format 274
+device1.CreateIndexBuffer(131874 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices141) -> S_OK
+indices141.Lock(offset=0, size=131874, flags=0x0) -> S_OK
+indices141.Unlock(131874 bytes #e923eb8411be320f) -> S_OK
+-- indices: yes, first 0, count 65937, format 101
+vertices11.Lock(offset=979808, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 979808, count 3, format 274
+device1.CreateIndexBuffer(131880 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices142) -> S_OK
+indices142.Lock(offset=0, size=131880, flags=0x0) -> S_OK
+indices142.Unlock(131880 bytes #6a33a35b8ed4227f) -> S_OK
+-- indices: yes, first 0, count 65940, format 101
+vertices11.Lock(offset=979904, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 979904, count 3, format 274
+device1.CreateIndexBuffer(131886 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices143) -> S_OK
+indices143.Lock(offset=0, size=131886, flags=0x0) -> S_OK
+indices143.Unlock(131886 bytes #4cab3bdc7064a02d) -> S_OK
+-- indices: yes, first 0, count 65943, format 101
+vertices11.Lock(offset=980000, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 980000, count 3, format 274
+device1.CreateIndexBuffer(131892 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices144) -> S_OK
+indices144.Lock(offset=0, size=131892, flags=0x0) -> S_OK
+indices144.Unlock(131892 bytes #6918566ac2ecaedb) -> S_OK
+-- indices: yes, first 0, count 65946, format 101
+vertices11.Lock(offset=980096, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 980096, count 3, format 274
+device1.CreateIndexBuffer(131898 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices145) -> S_OK
+indices145.Lock(offset=0, size=131898, flags=0x0) -> S_OK
+indices145.Unlock(131898 bytes #cd020951e470db0e) -> S_OK
+-- indices: yes, first 0, count 65949, format 101
+vertices11.Lock(offset=980192, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 980192, count 3, format 274
+device1.CreateIndexBuffer(131904 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices146) -> S_OK
+indices146.Lock(offset=0, size=131904, flags=0x0) -> S_OK
+indices146.Unlock(131904 bytes #3d805b252598c7b3) -> S_OK
+-- indices: yes, first 0, count 65952, format 101
+vertices11.Lock(offset=980288, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 980288, count 3, format 274
+device1.CreateIndexBuffer(131910 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices147) -> S_OK
+indices147.Lock(offset=0, size=131910, flags=0x0) -> S_OK
+indices147.Unlock(131910 bytes #cf126c81c03a07c4) -> S_OK
+-- indices: yes, first 0, count 65955, format 101
+vertices11.Lock(offset=980384, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 980384, count 3, format 274
+device1.CreateIndexBuffer(131916 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices148) -> S_OK
+indices148.Lock(offset=0, size=131916, flags=0x0) -> S_OK
+indices148.Unlock(131916 bytes #d3ee83d68e71413d) -> S_OK
+-- indices: yes, first 0, count 65958, format 101
+vertices11.Lock(offset=980480, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 980480, count 3, format 274
+device1.CreateIndexBuffer(131922 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices149) -> S_OK
+indices149.Lock(offset=0, size=131922, flags=0x0) -> S_OK
+indices149.Unlock(131922 bytes #0bef90adc8878694) -> S_OK
+-- indices: yes, first 0, count 65961, format 101
+vertices11.Lock(offset=980576, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 980576, count 3, format 274
+device1.CreateIndexBuffer(131928 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices150) -> S_OK
+indices150.Lock(offset=0, size=131928, flags=0x0) -> S_OK
+indices150.Unlock(131928 bytes #0d40f48b9aca96c4) -> S_OK
+-- indices: yes, first 0, count 65964, format 101
+vertices11.Lock(offset=980672, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 980672, count 3, format 274
+device1.CreateIndexBuffer(131934 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices151) -> S_OK
+indices151.Lock(offset=0, size=131934, flags=0x0) -> S_OK
+indices151.Unlock(131934 bytes #7ad0e964aa1831ae) -> S_OK
+-- indices: yes, first 0, count 65967, format 101
+vertices11.Lock(offset=980768, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 980768, count 3, format 274
+device1.CreateIndexBuffer(131940 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices152) -> S_OK
+indices152.Lock(offset=0, size=131940, flags=0x0) -> S_OK
+indices152.Unlock(131940 bytes #603c6600f165abfd) -> S_OK
+-- indices: yes, first 0, count 65970, format 101
+vertices11.Lock(offset=980864, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 980864, count 3, format 274
+device1.CreateIndexBuffer(131946 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices153) -> S_OK
+indices153.Lock(offset=0, size=131946, flags=0x0) -> S_OK
+indices153.Unlock(131946 bytes #cdd28f93569cfcb8) -> S_OK
+-- indices: yes, first 0, count 65973, format 101
+vertices11.Lock(offset=980960, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 980960, count 3, format 274
+device1.CreateIndexBuffer(131952 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices154) -> S_OK
+indices154.Lock(offset=0, size=131952, flags=0x0) -> S_OK
+indices154.Unlock(131952 bytes #74cf1dcf68269e90) -> S_OK
+-- indices: yes, first 0, count 65976, format 101
+vertices11.Lock(offset=981056, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 981056, count 3, format 274
+device1.CreateIndexBuffer(131958 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices155) -> S_OK
+indices155.Lock(offset=0, size=131958, flags=0x0) -> S_OK
+indices155.Unlock(131958 bytes #4675237ea1a21ad6) -> S_OK
+-- indices: yes, first 0, count 65979, format 101
+vertices11.Lock(offset=981152, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 981152, count 3, format 274
+device1.CreateIndexBuffer(131964 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices156) -> S_OK
+indices156.Lock(offset=0, size=131964, flags=0x0) -> S_OK
+indices156.Unlock(131964 bytes #372e03d95b45579a) -> S_OK
+-- indices: yes, first 0, count 65982, format 101
+vertices11.Lock(offset=981248, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 981248, count 3, format 274
+device1.CreateIndexBuffer(131970 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices157) -> S_OK
+indices157.Lock(offset=0, size=131970, flags=0x0) -> S_OK
+indices157.Unlock(131970 bytes #0d041b974a74e212) -> S_OK
+-- indices: yes, first 0, count 65985, format 101
+vertices11.Lock(offset=981344, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 981344, count 3, format 274
+device1.CreateIndexBuffer(131976 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices158) -> S_OK
+indices158.Lock(offset=0, size=131976, flags=0x0) -> S_OK
+indices158.Unlock(131976 bytes #96284207c0b36d2c) -> S_OK
+-- indices: yes, first 0, count 65988, format 101
+vertices11.Lock(offset=981440, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 981440, count 3, format 274
+device1.CreateIndexBuffer(131982 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices159) -> S_OK
+indices159.Lock(offset=0, size=131982, flags=0x0) -> S_OK
+indices159.Unlock(131982 bytes #7a3671faa43bc6db) -> S_OK
+-- indices: yes, first 0, count 65991, format 101
+vertices11.Lock(offset=981536, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 981536, count 3, format 274
+device1.CreateIndexBuffer(131988 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices160) -> S_OK
+indices160.Lock(offset=0, size=131988, flags=0x0) -> S_OK
+indices160.Unlock(131988 bytes #25ef8fc10b2d9c23) -> S_OK
+-- indices: yes, first 0, count 65994, format 101
+vertices11.Lock(offset=981632, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 981632, count 3, format 274
+device1.CreateIndexBuffer(131994 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices161) -> S_OK
+indices161.Lock(offset=0, size=131994, flags=0x0) -> S_OK
+indices161.Unlock(131994 bytes #950b2180e6b15211) -> S_OK
+-- indices: yes, first 0, count 65997, format 101
+vertices11.Lock(offset=981728, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 981728, count 3, format 274
+device1.CreateIndexBuffer(132000 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices162) -> S_OK
+indices162.Lock(offset=0, size=132000, flags=0x0) -> S_OK
+indices162.Unlock(132000 bytes #7fe620dbab2fa81f) -> S_OK
+-- indices: yes, first 0, count 66000, format 101
+vertices11.Lock(offset=981824, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 981824, count 3, format 274
+device1.CreateIndexBuffer(132006 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices163) -> S_OK
+indices163.Lock(offset=0, size=132006, flags=0x0) -> S_OK
+indices163.Unlock(132006 bytes #062605ad6fa54e44) -> S_OK
+-- indices: yes, first 0, count 66003, format 101
+vertices11.Lock(offset=981920, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 981920, count 3, format 274
+device1.CreateIndexBuffer(132012 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices164) -> S_OK
+indices164.Lock(offset=0, size=132012, flags=0x0) -> S_OK
+indices164.Unlock(132012 bytes #da6247a1ba1c200d) -> S_OK
+-- indices: yes, first 0, count 66006, format 101
+vertices11.Lock(offset=982016, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 982016, count 3, format 274
+device1.CreateIndexBuffer(132018 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices165) -> S_OK
+indices165.Lock(offset=0, size=132018, flags=0x0) -> S_OK
+indices165.Unlock(132018 bytes #d63cdc8168b50bbd) -> S_OK
+-- indices: yes, first 0, count 66009, format 101
+vertices11.Lock(offset=982112, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 982112, count 3, format 274
+device1.CreateIndexBuffer(132024 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices166) -> S_OK
+indices166.Lock(offset=0, size=132024, flags=0x0) -> S_OK
+indices166.Unlock(132024 bytes #09a958e63bf2671f) -> S_OK
+-- indices: yes, first 0, count 66012, format 101
+vertices11.Lock(offset=982208, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 982208, count 3, format 274
+device1.CreateIndexBuffer(132030 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices167) -> S_OK
+indices167.Lock(offset=0, size=132030, flags=0x0) -> S_OK
+indices167.Unlock(132030 bytes #de1f40ade0263aa2) -> S_OK
+-- indices: yes, first 0, count 66015, format 101
+vertices11.Lock(offset=982304, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 982304, count 3, format 274
+device1.CreateIndexBuffer(132036 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices168) -> S_OK
+indices168.Lock(offset=0, size=132036, flags=0x0) -> S_OK
+indices168.Unlock(132036 bytes #9c6ddeebd304f0db) -> S_OK
+-- indices: yes, first 0, count 66018, format 101
+vertices11.Lock(offset=982400, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 982400, count 3, format 274
+device1.CreateIndexBuffer(132042 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices169) -> S_OK
+indices169.Lock(offset=0, size=132042, flags=0x0) -> S_OK
+indices169.Unlock(132042 bytes #e8a405f9b691c209) -> S_OK
+-- indices: yes, first 0, count 66021, format 101
+vertices11.Lock(offset=982496, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 982496, count 3, format 274
+device1.CreateIndexBuffer(132048 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices170) -> S_OK
+indices170.Lock(offset=0, size=132048, flags=0x0) -> S_OK
+indices170.Unlock(132048 bytes #3039f48e9092404a) -> S_OK
+-- indices: yes, first 0, count 66024, format 101
+vertices11.Lock(offset=982592, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 982592, count 3, format 274
+device1.CreateIndexBuffer(132054 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices171) -> S_OK
+indices171.Lock(offset=0, size=132054, flags=0x0) -> S_OK
+indices171.Unlock(132054 bytes #5d15368ac6aa602d) -> S_OK
+-- indices: yes, first 0, count 66027, format 101
+vertices11.Lock(offset=982688, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 982688, count 3, format 274
+device1.CreateIndexBuffer(132060 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices172) -> S_OK
+indices172.Lock(offset=0, size=132060, flags=0x0) -> S_OK
+indices172.Unlock(132060 bytes #e1959d30c0516261) -> S_OK
+-- indices: yes, first 0, count 66030, format 101
+vertices11.Lock(offset=982784, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 982784, count 3, format 274
+device1.CreateIndexBuffer(132066 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices173) -> S_OK
+indices173.Lock(offset=0, size=132066, flags=0x0) -> S_OK
+indices173.Unlock(132066 bytes #d207093e17604452) -> S_OK
+-- indices: yes, first 0, count 66033, format 101
+vertices11.Lock(offset=982880, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 982880, count 3, format 274
+device1.CreateIndexBuffer(132072 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices174) -> S_OK
+indices174.Lock(offset=0, size=132072, flags=0x0) -> S_OK
+indices174.Unlock(132072 bytes #89771e728a05c375) -> S_OK
+-- indices: yes, first 0, count 66036, format 101
+vertices11.Lock(offset=982976, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 982976, count 3, format 274
+device1.CreateIndexBuffer(132078 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices175) -> S_OK
+indices175.Lock(offset=0, size=132078, flags=0x0) -> S_OK
+indices175.Unlock(132078 bytes #286a5e6cb0a2c66e) -> S_OK
+-- indices: yes, first 0, count 66039, format 101
+vertices11.Lock(offset=983072, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 983072, count 3, format 274
+device1.CreateIndexBuffer(132084 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices176) -> S_OK
+indices176.Lock(offset=0, size=132084, flags=0x0) -> S_OK
+indices176.Unlock(132084 bytes #5107fc890f7e671b) -> S_OK
+-- indices: yes, first 0, count 66042, format 101
+vertices11.Lock(offset=983168, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 983168, count 3, format 274
+device1.CreateIndexBuffer(132090 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices177) -> S_OK
+indices177.Lock(offset=0, size=132090, flags=0x0) -> S_OK
+indices177.Unlock(132090 bytes #d09d9e5e2d973f2e) -> S_OK
+-- indices: yes, first 0, count 66045, format 101
+vertices11.Lock(offset=983264, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 983264, count 3, format 274
+device1.CreateIndexBuffer(132096 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices178) -> S_OK
+indices178.Lock(offset=0, size=132096, flags=0x0) -> S_OK
+indices178.Unlock(132096 bytes #6125a83d3f100b9f) -> S_OK
+-- indices: yes, first 0, count 66048, format 101
+vertices11.Lock(offset=983360, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 983360, count 3, format 274
+device1.CreateIndexBuffer(132102 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices179) -> S_OK
+indices179.Lock(offset=0, size=132102, flags=0x0) -> S_OK
+indices179.Unlock(132102 bytes #0aa3e69ad2f7b5f5) -> S_OK
+-- indices: yes, first 0, count 66051, format 101
+vertices11.Lock(offset=983456, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 983456, count 3, format 274
+device1.CreateIndexBuffer(132108 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices180) -> S_OK
+indices180.Lock(offset=0, size=132108, flags=0x0) -> S_OK
+indices180.Unlock(132108 bytes #5ea353344a2a9b70) -> S_OK
+-- indices: yes, first 0, count 66054, format 101
+vertices11.Lock(offset=983552, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 983552, count 3, format 274
+device1.CreateIndexBuffer(132114 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices181) -> S_OK
+indices181.Lock(offset=0, size=132114, flags=0x0) -> S_OK
+indices181.Unlock(132114 bytes #61658eeb5679100c) -> S_OK
+-- indices: yes, first 0, count 66057, format 101
+vertices11.Lock(offset=983648, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 983648, count 3, format 274
+device1.CreateIndexBuffer(132120 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices182) -> S_OK
+indices182.Lock(offset=0, size=132120, flags=0x0) -> S_OK
+indices182.Unlock(132120 bytes #ead7bc1f4e95bab1) -> S_OK
+-- indices: yes, first 0, count 66060, format 101
+vertices11.Lock(offset=983744, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 983744, count 3, format 274
+device1.CreateIndexBuffer(132126 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices183) -> S_OK
+indices183.Lock(offset=0, size=132126, flags=0x0) -> S_OK
+indices183.Unlock(132126 bytes #080e07030abc0c2f) -> S_OK
+-- indices: yes, first 0, count 66063, format 101
+vertices11.Lock(offset=983840, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 983840, count 3, format 274
+device1.CreateIndexBuffer(132132 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices184) -> S_OK
+indices184.Lock(offset=0, size=132132, flags=0x0) -> S_OK
+indices184.Unlock(132132 bytes #89c38daa1702d6c0) -> S_OK
+-- indices: yes, first 0, count 66066, format 101
+vertices11.Lock(offset=983936, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 983936, count 3, format 274
+device1.CreateIndexBuffer(132138 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices185) -> S_OK
+indices185.Lock(offset=0, size=132138, flags=0x0) -> S_OK
+indices185.Unlock(132138 bytes #c9baafeb1845144e) -> S_OK
+-- indices: yes, first 0, count 66069, format 101
+vertices11.Lock(offset=984032, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 984032, count 3, format 274
+device1.CreateIndexBuffer(132144 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices186) -> S_OK
+indices186.Lock(offset=0, size=132144, flags=0x0) -> S_OK
+indices186.Unlock(132144 bytes #2a7776c6071595f4) -> S_OK
+-- indices: yes, first 0, count 66072, format 101
+vertices11.Lock(offset=984128, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 984128, count 3, format 274
+device1.CreateIndexBuffer(132150 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices187) -> S_OK
+indices187.Lock(offset=0, size=132150, flags=0x0) -> S_OK
+indices187.Unlock(132150 bytes #df6d39856d13e98a) -> S_OK
+-- indices: yes, first 0, count 66075, format 101
+vertices11.Lock(offset=984224, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 984224, count 3, format 274
+device1.CreateIndexBuffer(132156 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices188) -> S_OK
+indices188.Lock(offset=0, size=132156, flags=0x0) -> S_OK
+indices188.Unlock(132156 bytes #49670d47e7f46273) -> S_OK
+-- indices: yes, first 0, count 66078, format 101
+vertices11.Lock(offset=984320, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 984320, count 3, format 274
+device1.CreateIndexBuffer(132162 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices189) -> S_OK
+indices189.Lock(offset=0, size=132162, flags=0x0) -> S_OK
+indices189.Unlock(132162 bytes #6c87bce734bb8465) -> S_OK
+-- indices: yes, first 0, count 66081, format 101
+vertices11.Lock(offset=984416, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 984416, count 3, format 274
+device1.CreateIndexBuffer(132168 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices190) -> S_OK
+indices190.Lock(offset=0, size=132168, flags=0x0) -> S_OK
+indices190.Unlock(132168 bytes #51060757edb10253) -> S_OK
+-- indices: yes, first 0, count 66084, format 101
+vertices11.Lock(offset=984512, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 984512, count 3, format 274
+device1.CreateIndexBuffer(132174 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices191) -> S_OK
+indices191.Lock(offset=0, size=132174, flags=0x0) -> S_OK
+indices191.Unlock(132174 bytes #59c7b505cad6f3a0) -> S_OK
+-- indices: yes, first 0, count 66087, format 101
+vertices11.Lock(offset=984608, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 984608, count 3, format 274
+device1.CreateIndexBuffer(132180 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices192) -> S_OK
+indices192.Lock(offset=0, size=132180, flags=0x0) -> S_OK
+indices192.Unlock(132180 bytes #35aed84f4c3c6c2b) -> S_OK
+-- indices: yes, first 0, count 66090, format 101
+vertices11.Lock(offset=984704, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 984704, count 3, format 274
+device1.CreateIndexBuffer(132186 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices193) -> S_OK
+indices193.Lock(offset=0, size=132186, flags=0x0) -> S_OK
+indices193.Unlock(132186 bytes #be28b36b51850588) -> S_OK
+-- indices: yes, first 0, count 66093, format 101
+vertices11.Lock(offset=984800, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 984800, count 3, format 274
+device1.CreateIndexBuffer(132192 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices194) -> S_OK
+indices194.Lock(offset=0, size=132192, flags=0x0) -> S_OK
+indices194.Unlock(132192 bytes #a1a2bf0429017a70) -> S_OK
+-- indices: yes, first 0, count 66096, format 101
+vertices11.Lock(offset=984896, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 984896, count 3, format 274
+device1.CreateIndexBuffer(132198 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices195) -> S_OK
+indices195.Lock(offset=0, size=132198, flags=0x0) -> S_OK
+indices195.Unlock(132198 bytes #3806db9d47172ed8) -> S_OK
+-- indices: yes, first 0, count 66099, format 101
+vertices11.Lock(offset=984992, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 984992, count 3, format 274
+device1.CreateIndexBuffer(132204 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices196) -> S_OK
+indices196.Lock(offset=0, size=132204, flags=0x0) -> S_OK
+indices196.Unlock(132204 bytes #d0eb6fa7d149b5cf) -> S_OK
+-- indices: yes, first 0, count 66102, format 101
+vertices11.Lock(offset=985088, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 985088, count 3, format 274
+device1.CreateIndexBuffer(132210 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices197) -> S_OK
+indices197.Lock(offset=0, size=132210, flags=0x0) -> S_OK
+indices197.Unlock(132210 bytes #aca034f036da0d33) -> S_OK
+-- indices: yes, first 0, count 66105, format 101
+vertices11.Lock(offset=985184, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 985184, count 3, format 274
+device1.CreateIndexBuffer(132216 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices198) -> S_OK
+indices198.Lock(offset=0, size=132216, flags=0x0) -> S_OK
+indices198.Unlock(132216 bytes #074dc2ad2d12045d) -> S_OK
+-- indices: yes, first 0, count 66108, format 101
+vertices11.Lock(offset=985280, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 985280, count 3, format 274
+device1.CreateIndexBuffer(132222 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices199) -> S_OK
+indices199.Lock(offset=0, size=132222, flags=0x0) -> S_OK
+indices199.Unlock(132222 bytes #dedf5fbce6b8538b) -> S_OK
+-- indices: yes, first 0, count 66111, format 101
+vertices11.Lock(offset=985376, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 985376, count 3, format 274
+device1.CreateIndexBuffer(132228 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices200) -> S_OK
+indices200.Lock(offset=0, size=132228, flags=0x0) -> S_OK
+indices200.Unlock(132228 bytes #063f231931c21f0f) -> S_OK
+-- indices: yes, first 0, count 66114, format 101
+vertices11.Lock(offset=985472, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 985472, count 3, format 274
+device1.CreateIndexBuffer(132234 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices201) -> S_OK
+indices201.Lock(offset=0, size=132234, flags=0x0) -> S_OK
+indices201.Unlock(132234 bytes #4fc6ab1bff5b1efc) -> S_OK
+-- indices: yes, first 0, count 66117, format 101
+vertices11.Lock(offset=985568, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 985568, count 3, format 274
+device1.CreateIndexBuffer(132240 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices202) -> S_OK
+indices202.Lock(offset=0, size=132240, flags=0x0) -> S_OK
+indices202.Unlock(132240 bytes #00a3918c15d41f42) -> S_OK
+-- indices: yes, first 0, count 66120, format 101
+vertices11.Lock(offset=985664, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 985664, count 3, format 274
+device1.CreateIndexBuffer(132246 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices203) -> S_OK
+indices203.Lock(offset=0, size=132246, flags=0x0) -> S_OK
+indices203.Unlock(132246 bytes #04c3b520b4e91714) -> S_OK
+-- indices: yes, first 0, count 66123, format 101
+vertices11.Lock(offset=985760, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 985760, count 3, format 274
+device1.CreateIndexBuffer(132252 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices204) -> S_OK
+indices204.Lock(offset=0, size=132252, flags=0x0) -> S_OK
+indices204.Unlock(132252 bytes #79f481b33dae1311) -> S_OK
+-- indices: yes, first 0, count 66126, format 101
+vertices11.Lock(offset=985856, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 985856, count 3, format 274
+device1.CreateIndexBuffer(132258 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices205) -> S_OK
+indices205.Lock(offset=0, size=132258, flags=0x0) -> S_OK
+indices205.Unlock(132258 bytes #319e4772feeee062) -> S_OK
+-- indices: yes, first 0, count 66129, format 101
+vertices11.Lock(offset=985952, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 985952, count 3, format 274
+device1.CreateIndexBuffer(132264 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices206) -> S_OK
+indices206.Lock(offset=0, size=132264, flags=0x0) -> S_OK
+indices206.Unlock(132264 bytes #55d3fc16b73ce4fa) -> S_OK
+-- indices: yes, first 0, count 66132, format 101
+vertices11.Lock(offset=986048, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 986048, count 3, format 274
+device1.CreateIndexBuffer(132270 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices207) -> S_OK
+indices207.Lock(offset=0, size=132270, flags=0x0) -> S_OK
+indices207.Unlock(132270 bytes #b5cba689545c343e) -> S_OK
+-- indices: yes, first 0, count 66135, format 101
+vertices11.Lock(offset=986144, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 986144, count 3, format 274
+device1.CreateIndexBuffer(132276 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices208) -> S_OK
+indices208.Lock(offset=0, size=132276, flags=0x0) -> S_OK
+indices208.Unlock(132276 bytes #703cae47e63bf8f3) -> S_OK
+-- indices: yes, first 0, count 66138, format 101
+vertices11.Lock(offset=986240, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 986240, count 3, format 274
+device1.CreateIndexBuffer(132282 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices209) -> S_OK
+indices209.Lock(offset=0, size=132282, flags=0x0) -> S_OK
+indices209.Unlock(132282 bytes #96df155e6f8426b7) -> S_OK
+-- indices: yes, first 0, count 66141, format 101
+vertices11.Lock(offset=986336, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 986336, count 3, format 274
+device1.CreateIndexBuffer(132288 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices210) -> S_OK
+indices210.Lock(offset=0, size=132288, flags=0x0) -> S_OK
+indices210.Unlock(132288 bytes #dcbe001d49a00018) -> S_OK
+-- indices: yes, first 0, count 66144, format 101
+vertices11.Lock(offset=986432, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 986432, count 3, format 274
+device1.CreateIndexBuffer(132294 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices211) -> S_OK
+indices211.Lock(offset=0, size=132294, flags=0x0) -> S_OK
+indices211.Unlock(132294 bytes #7ba247b708a91ac1) -> S_OK
+-- indices: yes, first 0, count 66147, format 101
+vertices11.Lock(offset=986528, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 986528, count 3, format 274
+device1.CreateIndexBuffer(132300 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices212) -> S_OK
+indices212.Lock(offset=0, size=132300, flags=0x0) -> S_OK
+indices212.Unlock(132300 bytes #a2bc11c799dfa46d) -> S_OK
+-- indices: yes, first 0, count 66150, format 101
+vertices11.Lock(offset=986624, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 986624, count 3, format 274
+device1.CreateIndexBuffer(132306 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices213) -> S_OK
+indices213.Lock(offset=0, size=132306, flags=0x0) -> S_OK
+indices213.Unlock(132306 bytes #1db2312f48133af1) -> S_OK
+-- indices: yes, first 0, count 66153, format 101
+vertices11.Lock(offset=986720, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 986720, count 3, format 274
+device1.CreateIndexBuffer(132312 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices214) -> S_OK
+indices214.Lock(offset=0, size=132312, flags=0x0) -> S_OK
+indices214.Unlock(132312 bytes #104902ce1ef4cb04) -> S_OK
+-- indices: yes, first 0, count 66156, format 101
+vertices11.Lock(offset=986816, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 986816, count 3, format 274
+device1.CreateIndexBuffer(132318 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices215) -> S_OK
+indices215.Lock(offset=0, size=132318, flags=0x0) -> S_OK
+indices215.Unlock(132318 bytes #ffb37e69a4a689a5) -> S_OK
+-- indices: yes, first 0, count 66159, format 101
+vertices11.Lock(offset=986912, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 986912, count 3, format 274
+device1.CreateIndexBuffer(132324 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices216) -> S_OK
+indices216.Lock(offset=0, size=132324, flags=0x0) -> S_OK
+indices216.Unlock(132324 bytes #5ec7c0eb689dda01) -> S_OK
+-- indices: yes, first 0, count 66162, format 101
+vertices11.Lock(offset=987008, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 987008, count 3, format 274
+device1.CreateIndexBuffer(132330 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices217) -> S_OK
+indices217.Lock(offset=0, size=132330, flags=0x0) -> S_OK
+indices217.Unlock(132330 bytes #10a4d9f86a482d85) -> S_OK
+-- indices: yes, first 0, count 66165, format 101
+vertices11.Lock(offset=987104, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 987104, count 3, format 274
+device1.CreateIndexBuffer(132336 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices218) -> S_OK
+indices218.Lock(offset=0, size=132336, flags=0x0) -> S_OK
+indices218.Unlock(132336 bytes #3300724150aa5e16) -> S_OK
+-- indices: yes, first 0, count 66168, format 101
+vertices11.Lock(offset=987200, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 987200, count 3, format 274
+device1.CreateIndexBuffer(132342 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices219) -> S_OK
+indices219.Lock(offset=0, size=132342, flags=0x0) -> S_OK
+indices219.Unlock(132342 bytes #7732933a338f193e) -> S_OK
+-- indices: yes, first 0, count 66171, format 101
+vertices11.Lock(offset=987296, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 987296, count 3, format 274
+device1.CreateIndexBuffer(132348 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices220) -> S_OK
+indices220.Lock(offset=0, size=132348, flags=0x0) -> S_OK
+indices220.Unlock(132348 bytes #f429ec5630d0ae68) -> S_OK
+-- indices: yes, first 0, count 66174, format 101
+vertices11.Lock(offset=987392, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 987392, count 3, format 274
+device1.CreateIndexBuffer(132354 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices221) -> S_OK
+indices221.Lock(offset=0, size=132354, flags=0x0) -> S_OK
+indices221.Unlock(132354 bytes #21fc8c21c5c625b6) -> S_OK
+-- indices: yes, first 0, count 66177, format 101
+vertices11.Lock(offset=987488, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 987488, count 3, format 274
+device1.CreateIndexBuffer(132360 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices222) -> S_OK
+indices222.Lock(offset=0, size=132360, flags=0x0) -> S_OK
+indices222.Unlock(132360 bytes #fc095f8ed8483c69) -> S_OK
+-- indices: yes, first 0, count 66180, format 101
+vertices11.Lock(offset=987584, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 987584, count 3, format 274
+device1.CreateIndexBuffer(132366 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices223) -> S_OK
+indices223.Lock(offset=0, size=132366, flags=0x0) -> S_OK
+indices223.Unlock(132366 bytes #3ad497dd6be6ada3) -> S_OK
+-- indices: yes, first 0, count 66183, format 101
+vertices11.Lock(offset=987680, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 987680, count 3, format 274
+device1.CreateIndexBuffer(132372 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices224) -> S_OK
+indices224.Lock(offset=0, size=132372, flags=0x0) -> S_OK
+indices224.Unlock(132372 bytes #2b0a035c6c2dc411) -> S_OK
+-- indices: yes, first 0, count 66186, format 101
+vertices11.Lock(offset=987776, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 987776, count 3, format 274
+device1.CreateIndexBuffer(132378 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices225) -> S_OK
+indices225.Lock(offset=0, size=132378, flags=0x0) -> S_OK
+indices225.Unlock(132378 bytes #a5f734ebb4ff7158) -> S_OK
+-- indices: yes, first 0, count 66189, format 101
+vertices11.Lock(offset=987872, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 987872, count 3, format 274
+device1.CreateIndexBuffer(132384 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices226) -> S_OK
+indices226.Lock(offset=0, size=132384, flags=0x0) -> S_OK
+indices226.Unlock(132384 bytes #1e0202eb96e74012) -> S_OK
+-- indices: yes, first 0, count 66192, format 101
+vertices11.Lock(offset=987968, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 987968, count 3, format 274
+device1.CreateIndexBuffer(132390 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices227) -> S_OK
+indices227.Lock(offset=0, size=132390, flags=0x0) -> S_OK
+indices227.Unlock(132390 bytes #a66874dfe1a6b049) -> S_OK
+-- indices: yes, first 0, count 66195, format 101
+vertices11.Lock(offset=988064, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 988064, count 3, format 274
+device1.CreateIndexBuffer(132396 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices228) -> S_OK
+indices228.Lock(offset=0, size=132396, flags=0x0) -> S_OK
+indices228.Unlock(132396 bytes #f3d294a21bdb7270) -> S_OK
+-- indices: yes, first 0, count 66198, format 101
+vertices11.Lock(offset=988160, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 988160, count 3, format 274
+device1.CreateIndexBuffer(132402 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices229) -> S_OK
+indices229.Lock(offset=0, size=132402, flags=0x0) -> S_OK
+indices229.Unlock(132402 bytes #fd8a237f08637c91) -> S_OK
+-- indices: yes, first 0, count 66201, format 101
+vertices11.Lock(offset=988256, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 988256, count 3, format 274
+device1.CreateIndexBuffer(132408 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices230) -> S_OK
+indices230.Lock(offset=0, size=132408, flags=0x0) -> S_OK
+indices230.Unlock(132408 bytes #cce0c1812b4837db) -> S_OK
+-- indices: yes, first 0, count 66204, format 101
+vertices11.Lock(offset=988352, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 988352, count 3, format 274
+device1.CreateIndexBuffer(132414 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices231) -> S_OK
+indices231.Lock(offset=0, size=132414, flags=0x0) -> S_OK
+indices231.Unlock(132414 bytes #b2be619e03242af5) -> S_OK
+-- indices: yes, first 0, count 66207, format 101
+vertices11.Lock(offset=988448, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 988448, count 3, format 274
+device1.CreateIndexBuffer(132420 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices232) -> S_OK
+indices232.Lock(offset=0, size=132420, flags=0x0) -> S_OK
+indices232.Unlock(132420 bytes #3e5b5f6b757cf2bb) -> S_OK
+-- indices: yes, first 0, count 66210, format 101
+vertices11.Lock(offset=988544, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 988544, count 3, format 274
+device1.CreateIndexBuffer(132426 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices233) -> S_OK
+indices233.Lock(offset=0, size=132426, flags=0x0) -> S_OK
+indices233.Unlock(132426 bytes #ba5a469709e32926) -> S_OK
+-- indices: yes, first 0, count 66213, format 101
+vertices11.Lock(offset=988640, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 988640, count 3, format 274
+device1.CreateIndexBuffer(132432 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices234) -> S_OK
+indices234.Lock(offset=0, size=132432, flags=0x0) -> S_OK
+indices234.Unlock(132432 bytes #7aedce745265f53b) -> S_OK
+-- indices: yes, first 0, count 66216, format 101
+vertices11.Lock(offset=988736, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 988736, count 3, format 274
+device1.CreateIndexBuffer(132438 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices235) -> S_OK
+indices235.Lock(offset=0, size=132438, flags=0x0) -> S_OK
+indices235.Unlock(132438 bytes #5264deaac242c332) -> S_OK
+-- indices: yes, first 0, count 66219, format 101
+vertices11.Lock(offset=988832, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 988832, count 3, format 274
+device1.CreateIndexBuffer(132444 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices236) -> S_OK
+indices236.Lock(offset=0, size=132444, flags=0x0) -> S_OK
+indices236.Unlock(132444 bytes #d29b0de6f82b540b) -> S_OK
+-- indices: yes, first 0, count 66222, format 101
+vertices11.Lock(offset=988928, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 988928, count 3, format 274
+device1.CreateIndexBuffer(132450 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices237) -> S_OK
+indices237.Lock(offset=0, size=132450, flags=0x0) -> S_OK
+indices237.Unlock(132450 bytes #aed72762055eabbc) -> S_OK
+-- indices: yes, first 0, count 66225, format 101
+vertices11.Lock(offset=989024, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 989024, count 3, format 274
+device1.CreateIndexBuffer(132456 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices238) -> S_OK
+indices238.Lock(offset=0, size=132456, flags=0x0) -> S_OK
+indices238.Unlock(132456 bytes #dfafd70372dc91bb) -> S_OK
+-- indices: yes, first 0, count 66228, format 101
+vertices11.Lock(offset=989120, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 989120, count 3, format 274
+device1.CreateIndexBuffer(132462 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices239) -> S_OK
+indices239.Lock(offset=0, size=132462, flags=0x0) -> S_OK
+indices239.Unlock(132462 bytes #36237e795f655d28) -> S_OK
+-- indices: yes, first 0, count 66231, format 101
+vertices11.Lock(offset=989216, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 989216, count 3, format 274
+device1.CreateIndexBuffer(132468 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices240) -> S_OK
+indices240.Lock(offset=0, size=132468, flags=0x0) -> S_OK
+indices240.Unlock(132468 bytes #a61c037a6a283b92) -> S_OK
+-- indices: yes, first 0, count 66234, format 101
+vertices11.Lock(offset=989312, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 989312, count 3, format 274
+device1.CreateIndexBuffer(132474 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices241) -> S_OK
+indices241.Lock(offset=0, size=132474, flags=0x0) -> S_OK
+indices241.Unlock(132474 bytes #40f7c9c0e3876586) -> S_OK
+-- indices: yes, first 0, count 66237, format 101
+vertices11.Lock(offset=989408, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 989408, count 3, format 274
+device1.CreateIndexBuffer(132480 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices242) -> S_OK
+indices242.Lock(offset=0, size=132480, flags=0x0) -> S_OK
+indices242.Unlock(132480 bytes #3b77e75f9cc3e4fe) -> S_OK
+-- indices: yes, first 0, count 66240, format 101
+vertices11.Lock(offset=989504, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 989504, count 3, format 274
+device1.CreateIndexBuffer(132486 bytes, usage=0x18, INDEX16, SYSTEMMEM, made indices243) -> S_OK
+indices243.Lock(offset=0, size=132486, flags=0x0) -> S_OK
+indices243.Unlock(132486 bytes #515e4f9d68360298) -> S_OK
+-- indices: yes, first 0, count 66243, format 101
+vertices11.Lock(offset=989600, size=96, flags=0x0) -> S_OK
+vertices11.Unlock(96 bytes #efe9aef0f4ea958b) -> S_OK
+-- vertices: yes, first 989600, count 3, format 274
+-- indices: no, first 4294967295, count 4294967295, format 0
+-- one-frame vertices: no, first 4294967295, count 4294967295, format 0
+vertices11.Lock(offset=989696, size=160, flags=0x0) -> S_OK
+vertices11.Unlock(160 bytes #00f4d22b9022de7d) -> S_OK
+-- vertices: yes, first 989696, count 5, format 274
+indices1.Lock(offset=61200, size=24, flags=0x0) -> S_OK
+indices1.Unlock(24 bytes #9bcdc93685f0dee0) -> S_OK
+-- indices: yes, first 61200, count 12, format 101
+device1.SetStreamSource(0, vertices11, offset=989696, stride=32) -> S_OK
+device1.SetIndices(indices1) -> S_OK
+device1.DrawIndexedPrimitive(TRIANGLELIST, primitives=4, vertices=5, min=0, base=0, start=30600) -> S_OK
+  with states=a13b4248f7157730 samplers=743c0aee04729dd8 constants=c2b8e0a4d727b7f6 target0=backbuffer0[X8R8G8B8,64x48,smoothing4] depth=autodepth[D24X8,64x48,smoothing4] viewport=(0,0,64,48,0,1) scissor=off(0,0,64,48) world=unset view=unset projection=unset material=0000000000000000 lights=0 stream0=stride32#00f4d22b9022de7d indices=#9bcdc93685f0dee0 from=vertices11+989696,indices1+61200
+-- the end
+vertices10.Release() -> 0
+vertices11.Release() -> 0
+indices1.Release() -> 0
+vertices12.Release() -> 0
+vertices13.Release() -> 0
+indices2.Release() -> 0
+vertices14.Release() -> 0
+indices3.Release() -> 0
+vertices15.Release() -> 0
+indices4.Release() -> 0
+vertices16.Release() -> 0
+vertices17.Release() -> 0
+indices5.Release() -> 0
+vertices18.Release() -> 0
+indices6.Release() -> 0
+indices7.Release() -> 0
+indices8.Release() -> 0
+indices9.Release() -> 0
+indices10.Release() -> 0
+indices11.Release() -> 0
+indices12.Release() -> 0
+indices13.Release() -> 0
+indices14.Release() -> 0
+indices15.Release() -> 0
+indices16.Release() -> 0
+indices17.Release() -> 0
+indices18.Release() -> 0
+indices19.Release() -> 0
+indices20.Release() -> 0
+indices21.Release() -> 0
+indices22.Release() -> 0
+indices23.Release() -> 0
+indices24.Release() -> 0
+indices25.Release() -> 0
+indices26.Release() -> 0
+indices27.Release() -> 0
+indices28.Release() -> 0
+indices29.Release() -> 0
+indices30.Release() -> 0
+indices31.Release() -> 0
+indices32.Release() -> 0
+indices33.Release() -> 0
+indices34.Release() -> 0
+indices35.Release() -> 0
+indices36.Release() -> 0
+indices37.Release() -> 0
+indices38.Release() -> 0
+indices39.Release() -> 0
+indices40.Release() -> 0
+indices41.Release() -> 0
+indices42.Release() -> 0
+indices43.Release() -> 0
+indices44.Release() -> 0
+indices45.Release() -> 0
+indices46.Release() -> 0
+indices47.Release() -> 0
+indices48.Release() -> 0
+indices49.Release() -> 0
+indices50.Release() -> 0
+indices51.Release() -> 0
+indices52.Release() -> 0
+indices53.Release() -> 0
+indices54.Release() -> 0
+indices55.Release() -> 0
+indices56.Release() -> 0
+indices57.Release() -> 0
+indices58.Release() -> 0
+indices59.Release() -> 0
+indices60.Release() -> 0
+indices61.Release() -> 0
+indices62.Release() -> 0
+indices63.Release() -> 0
+indices64.Release() -> 0
+indices65.Release() -> 0
+indices66.Release() -> 0
+indices67.Release() -> 0
+indices68.Release() -> 0
+indices69.Release() -> 0
+indices70.Release() -> 0
+indices71.Release() -> 0
+indices72.Release() -> 0
+indices73.Release() -> 0
+indices74.Release() -> 0
+indices75.Release() -> 0
+indices76.Release() -> 0
+indices77.Release() -> 0
+indices78.Release() -> 0
+indices79.Release() -> 0
+indices80.Release() -> 0
+indices81.Release() -> 0
+indices82.Release() -> 0
+indices83.Release() -> 0
+indices84.Release() -> 0
+indices85.Release() -> 0
+indices86.Release() -> 0
+indices87.Release() -> 0
+indices88.Release() -> 0
+indices89.Release() -> 0
+indices90.Release() -> 0
+indices91.Release() -> 0
+indices92.Release() -> 0
+indices93.Release() -> 0
+indices94.Release() -> 0
+indices95.Release() -> 0
+indices96.Release() -> 0
+indices97.Release() -> 0
+indices98.Release() -> 0
+indices99.Release() -> 0
+indices100.Release() -> 0
+indices101.Release() -> 0
+indices102.Release() -> 0
+indices103.Release() -> 0
+indices104.Release() -> 0
+indices105.Release() -> 0
+indices106.Release() -> 0
+indices107.Release() -> 0
+indices108.Release() -> 0
+indices109.Release() -> 0
+indices110.Release() -> 0
+indices111.Release() -> 0
+indices112.Release() -> 0
+indices113.Release() -> 0
+indices114.Release() -> 0
+indices115.Release() -> 0
+indices116.Release() -> 0
+indices117.Release() -> 0
+indices118.Release() -> 0
+indices119.Release() -> 0
+indices120.Release() -> 0
+indices121.Release() -> 0
+indices122.Release() -> 0
+indices123.Release() -> 0
+indices124.Release() -> 0
+indices125.Release() -> 0
+indices126.Release() -> 0
+indices127.Release() -> 0
+indices128.Release() -> 0
+indices129.Release() -> 0
+indices130.Release() -> 0
+indices131.Release() -> 0
+indices132.Release() -> 0
+indices133.Release() -> 0
+indices134.Release() -> 0
+indices135.Release() -> 0
+indices136.Release() -> 0
+indices137.Release() -> 0
+indices138.Release() -> 0
+indices139.Release() -> 0
+indices140.Release() -> 0
+indices141.Release() -> 0
+indices142.Release() -> 0
+indices143.Release() -> 0
+indices144.Release() -> 0
+indices145.Release() -> 0
+indices146.Release() -> 0
+indices147.Release() -> 0
+indices148.Release() -> 0
+indices149.Release() -> 0
+indices150.Release() -> 0
+indices151.Release() -> 0
+indices152.Release() -> 0
+indices153.Release() -> 0
+indices154.Release() -> 0
+indices155.Release() -> 0
+indices156.Release() -> 0
+indices157.Release() -> 0
+indices158.Release() -> 0
+indices159.Release() -> 0
+indices160.Release() -> 0
+indices161.Release() -> 0
+indices162.Release() -> 0
+indices163.Release() -> 0
+indices164.Release() -> 0
+indices165.Release() -> 0
+indices166.Release() -> 0
+indices167.Release() -> 0
+indices168.Release() -> 0
+indices169.Release() -> 0
+indices170.Release() -> 0
+indices171.Release() -> 0
+indices172.Release() -> 0
+indices173.Release() -> 0
+indices174.Release() -> 0
+indices175.Release() -> 0
+indices176.Release() -> 0
+indices177.Release() -> 0
+indices178.Release() -> 0
+indices179.Release() -> 0
+indices180.Release() -> 0
+indices181.Release() -> 0
+indices182.Release() -> 0
+indices183.Release() -> 0
+indices184.Release() -> 0
+indices185.Release() -> 0
+indices186.Release() -> 0
+indices187.Release() -> 0
+indices188.Release() -> 0
+indices189.Release() -> 0
+indices190.Release() -> 0
+indices191.Release() -> 0
+indices192.Release() -> 0
+indices193.Release() -> 0
+indices194.Release() -> 0
+indices195.Release() -> 0
+indices196.Release() -> 0
+indices197.Release() -> 0
+indices198.Release() -> 0
+indices199.Release() -> 0
+indices200.Release() -> 0
+indices201.Release() -> 0
+indices202.Release() -> 0
+indices203.Release() -> 0
+indices204.Release() -> 0
+indices205.Release() -> 0
+indices206.Release() -> 0
+indices207.Release() -> 0
+indices208.Release() -> 0
+indices209.Release() -> 0
+indices210.Release() -> 0
+indices211.Release() -> 0
+indices212.Release() -> 0
+indices213.Release() -> 0
+indices214.Release() -> 0
+indices215.Release() -> 0
+indices216.Release() -> 0
+indices217.Release() -> 0
+indices218.Release() -> 0
+indices219.Release() -> 0
+indices220.Release() -> 0
+indices221.Release() -> 0
+indices222.Release() -> 0
+indices223.Release() -> 0
+indices224.Release() -> 0
+indices225.Release() -> 0
+indices226.Release() -> 0
+indices227.Release() -> 0
+indices228.Release() -> 0
+indices229.Release() -> 0
+indices230.Release() -> 0
+indices231.Release() -> 0
+indices232.Release() -> 0
+indices233.Release() -> 0
+indices234.Release() -> 0
+indices235.Release() -> 0
+indices236.Release() -> 0
+indices237.Release() -> 0
+indices238.Release() -> 0
+indices239.Release() -> 0
+indices240.Release() -> 0
+indices241.Release() -> 0
+indices242.Release() -> 0
+indices243.Release() -> 0
+device1.SetTexture(0, none) -> S_OK
+device1.SetTexture(1, none) -> S_OK
+device1.SetTexture(2, none) -> S_OK
+device1.SetTexture(3, none) -> S_OK
+device1.SetTexture(4, none) -> S_OK
+device1.SetTexture(5, none) -> S_OK
+device1.SetTexture(6, none) -> S_OK
+device1.SetTexture(7, none) -> S_OK

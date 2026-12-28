@@ -224,7 +224,7 @@ public:
         pdata->m_pdataNext = m_pdata;
         m_pdata = pdata;
 
-        if (ppopupOwner == NULL) {
+        if (ppopupOwner == NULL && !ppopup->LetsClicksThrough()) {
             pdata->m_ppickImage = new PickImage(this);
             m_pgroup->AddImageToTop(pdata->m_ppickImage);
         }
@@ -241,6 +241,11 @@ public:
 
     void OpenPopup(IPopup* ppopup, const Rect& rect, bool bCloseAll, bool bCascadeDown, IPopup* ppopupOwner)
     {
+        if (ppopup->FillsWindow()) {
+            OpenPopup(ppopup, Point(0, 0), bCloseAll, ppopupOwner);
+            return;
+        }
+
         //
         // Figure out where the popup should go
         //
@@ -338,6 +343,11 @@ public:
 
     void OpenPopup(IPopup* ppopup, bool bCloseAll, IPopup* ppopupOwner)
     {
+        if (ppopup->FillsWindow()) {
+            OpenPopup(ppopup, Point(0, 0), bCloseAll, ppopupOwner);
+            return;
+        }
+
         OpenPopup(
             ppopup,
             new CenterRectPoint(m_prectValue, new RectValue(ppopup->GetRect())),

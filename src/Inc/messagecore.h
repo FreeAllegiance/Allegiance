@@ -45,6 +45,57 @@ struct FEDMESSAGE
   // actual message data immediately follows. 
 };
 
+// Whether a whole message starts at pv, when cbLeft bytes of its packet are left. Check this before reading a received message.
+inline bool IsWholeMessage(const void * pv, size_t cbLeft)
+{
+  if (cbLeft < sizeof(FEDMESSAGE))
+    return false;
+  const FEDMESSAGE * pfm = static_cast<const FEDMESSAGE *>(pv);
+  return pfm->fmid > 0 && pfm->cbmsg >= sizeof(FEDMESSAGE) && pfm->cbmsg <= cbLeft;
+}
+
+// The size of the Steam ticket in a received logon message (FMD_C_LOGONREQ or FMD_C_LOGON_LOBBY), or 0, meaning no ticket, if the
+// message can't hold a ticket of the size it gives. Steam then turns the logon down as it does any without a valid ticket.
+template <class TLogon> unsigned int GetSteamTicketSize(const TLogon & fmLogon)
+{
+  if (fmLogon.cbmsg < sizeof(TLogon) || fmLogon.steamAuthTicketLength > sizeof(fmLogon.steamAuthTicket))
+    return 0;
+  return fmLogon.steamAuthTicketLength;
+}
+
+// The text that takes up cb bytes of a received message, ib bytes from its start. NULL if there is none, if it doesn't end inside
+// the message, or if it doesn't fit in cbRoom bytes with its ending zero. For a variable length item, use FM_VAR_TEXT.
+inline const char * GetMessageText(const FEDMESSAGE & fm, size_t ib, size_t cb, size_t cbRoom)
+{
+  if (cb == 0 || ib < sizeof(FEDMESSAGE) || ib + cb > fm.cbmsg)
+    return NULL;
+  const char * psz = reinterpret_cast<const char *>(&fm) + ib;
+  return memchr(psz, 0, cb < cbRoom ? cb : cbRoom) ? psz : NULL;
+}
+
+// Makes sure that a fixed size text in a received message ends inside its own room
+template <size_t N> void EndText(char (&sz)[N])
+{
+  sz[N - 1] = '\0';
+}
+
+// How many ranks to read when a message says it has cRanks, and cSent of them are in it
+inline short GetUsableRankCount(int cRanks, size_t cSent)
+{
+  return static_cast<short>(cRanks < 0 ? 0 : static_cast<size_t>(cRanks) < cSent ? cRanks : cSent);
+}
+
+// Writes a rank's name, with n in place of the first %d. The name comes from the server, so it isn't used as a format.
+template <size_t N> void FormatRankName(char (&szOut)[N], const char * szName, int n)
+{
+  const char * szNumber = strstr(szName, "%d");
+  if (szNumber)
+    _snprintf(szOut, N, "%.*s%d%s", static_cast<int>(szNumber - szName), szName, n, szNumber + 2);
+  else
+    _snprintf(szOut, N, "%s", szName);
+  EndText(szOut);
+}
+
 /* A packet is just an arbitrary number of messages strung together. Since we
    know how big each message is, we can easily visit each message. It also 
    makes it easy for the client to string messages together.
@@ -93,6 +144,8 @@ protected:
   CFMRecipient(const char * szName, DPID dpid) :
     m_dpid(dpid)
   {
+    if (!szName) // whoever connects chooses it, or doesn't
+      szName = "";
 	  // BT - Fixing compiler warning.
     m_szName = new char[strlen(szName) + 1];
     strcpy(m_szName, szName);
@@ -105,7 +158,7 @@ protected:
 
 private:
   char * m_szName;
-  uint64_t m_steamID; // BT - STEAM
+  uint64_t m_steamID = 0; // BT - STEAM. 0 until it's confirmed
 
 protected: // groups set their own dpid since they're not pre-created.
   void      SetDPID(DPID dpid) {m_dpid = dpid;}
@@ -184,7 +237,13 @@ public:
   // end wOdk4
 
 
+  // whether the game server is still finding out if they may log on
+  void SetLogonPending(bool f) {m_fLogonPending = f;}
+  bool GetLogonPending() {return m_fLogonPending;}
+
 private:
+  bool    m_fLogonPending = false;
+
   CFMConnection(FedMessaging * fm, const char * szName, DPID dpid); // only FedMessaging::CreateConnection can create these things
   ~CFMConnection() {} // you can't delete these directly. You must use Delete()
 
@@ -248,6 +307,7 @@ private:
 
 
 const CB c_cbBuff = 16<<10; // 16K
+const CB c_cbMsgMax = c_cbBuff - sizeof(int); // the largest message: what fits in a buffer with its crc
 
 enum FMGuaranteed
 {
@@ -308,8 +368,27 @@ public:
   FedMessaging(IFedMessagingSite * pfmSite);
   ~FedMessaging();
   HRESULT             Connect(const char * szAddress);
+  // Before JoinSession: which of this computer's ports it uses. Without it, DirectPlay picks one of 2302 to 2400
+  void                SetLocalPort(DWORD dwPort) { m_dwLocalPort = dwPort; }
   HRESULT             HostSession(GUID guidApplication, bool fKeepAlive, HANDLE hEventServer, bool fProtocol, DWORD dwPort = 0 );	// mdvalley: added optional dwPort. Set for lobby. Game servers should leave it at 0.
   HRESULT             JoinSession(GUID guidApplication, const char * szServer, const char * szName, DWORD dwPort = 6073);			// 6073 is the standard enum port, and should be used when a specfic one is not known/not available
+  void                SetCancelJoin(bool fCancel)   // from another thread: make a running JoinSession give up. Stays set until cleared.
+  {
+    m_fCancelJoin = fCancel;
+  }
+  // The same as JoinSession and JoinSessionInstance, but nobody waits: after BeginJoin the caller calls StepJoin once a frame, until that
+  // returns something other than S_FALSE. After a failure nothing is left of it. Shutdown gives up at any time.
+  HRESULT             BeginJoin(GUID guidApplication, const char * szServer, const char * szName, DWORD dwPort = 6073);
+  HRESULT             BeginJoinInstance(GUID guidInstance, const char * szName);  // at the address that was found last, as JoinSessionInstance does
+  HRESULT             StepJoin();     // S_FALSE while it goes on, S_OK once connected
+  bool                IsJoining() const
+  {
+    return m_joinStep != joinNone;
+  }
+  void                CloseNow()      // the next Shutdown doesn't wait for a server that may not answer
+  {
+    m_fCloseNow = true;
+  }
   HRESULT             JoinSessionInstance(GUID guidInstance, const char * szName);
 //  HRESULT             JoinSessionInstance( GUID guidApplication, GUID guidInstance, IDirectPlay8Address* addr, const char * szName );
   HRESULT             JoinSessionInstance(GUID guidApplication, GUID guidInstance, IDirectPlay8Address* addr, IDirectPlay8Address* device, const char * szName );	// mdvalley: added device argument, aquired from enum response
@@ -560,7 +639,13 @@ private:
   bool            KillSvr();
   HRESULT         ConnectToDPAddress(LPVOID pAddress);
   HRESULT         OnSysMessage( const DPlayMsg& msg );
-  HRESULT         EnumHostsInternal(GUID guidApplication, const char * szServer, DWORD dwPort = 6073);	// mdvalley: dwPort defaults to standard enumeration port
+  DWORD           m_dwLocalPort = 0;
+  HRESULT         EnumHostsInternal(GUID guidApplication, const char * szServer, DWORD dwPort = 6073, bool fNeverWait = false);	// mdvalley: dwPort defaults to standard enumeration port
+  HRESULT         StartConnect(GUID guidInstance, IDirectPlay8Address* addr, IDirectPlay8Address* device);
+  void            SetJoined(GUID guidInstance, const char * szName);
+
+  // where a join begun with BeginJoin is. Only the main thread changes it.
+  enum JoinStep { joinNone, joinFinding, joinConnecting };
   
   //  <NKM> 08-Aug-2004
   // No enum sessions in DX9 - probably need EnumHosts.
@@ -584,6 +669,15 @@ private:
   bool                m_fConnected    : 1;
   bool                m_fSecondaryOut : 1;
   bool                m_fSessionCallback : 1;
+  volatile bool       m_fCancelJoin;                // see SetCancelJoin
+  bool                m_fCloseNow = false;          // see CloseNow
+  JoinStep            m_joinStep = joinNone;
+  GUID                m_guidJoin = {};              // the application, for StartConnect
+  ZString             m_strJoinName;
+  Time                m_timeJoinBegan;
+  DWORD_PTR           m_idConnect = 0;              // tells the answer to this connect from that to an earlier one
+  volatile bool       m_fConnectDone = false;       // DirectPlay's thread sets this after m_hrConnect
+  volatile HRESULT    m_hrConnect = E_FAIL;
   CFMConnection *     m_pcnxnMe;                   // this connection is NOT in the list m_listCnxns, and no site events fire on it.
   CFMConnection *     m_pcnxnServer;               // same as above, used only by GetServerConnection
   CFMGroup *          m_pgrpEveryone;
@@ -680,23 +774,51 @@ private:
   { \
   public:
 #else
+// GetMsgShape gives AddMsg the message's size and its number of variable length items, for IsSoundMessage. It has to be declared
+// before the message, but as a friend it's written inside it, where both are known. The items are counted with __COUNTER__.
 #define DEFINE_FEDMSG(TYPE, SHORTNAME, NUMBER) \
   CFEDMSGID FM_##TYPE##_##SHORTNAME = NUMBER; \
-  static AddMsg AM_##TYPE##_##SHORTNAME(NUMBER, "FM_" #TYPE "_" #SHORTNAME); \
+  struct FMD_##TYPE##_##SHORTNAME; \
+  inline MsgShape GetMsgShape(const FMD_##TYPE##_##SHORTNAME *); \
+  static AddMsg AM_##TYPE##_##SHORTNAME(NUMBER, "FM_" #TYPE "_" #SHORTNAME, \
+    GetMsgShape(static_cast<const FMD_##TYPE##_##SHORTNAME *>(NULL))); \
   struct FMD_##TYPE##_##SHORTNAME : public FEDMESSAGE \
-  { 
+  { \
+    enum { c_iMsgBegin = __COUNTER__ }; \
+    friend inline MsgShape GetMsgShape(const FMD_##TYPE##_##SHORTNAME *) \
+    { \
+      MsgShape shape = { sizeof(FMD_##TYPE##_##SHORTNAME), c_iMsgEnd - c_iMsgBegin - 1 }; \
+      return shape; \
+    }
 #endif
 
+#ifdef _M_CEE
 #define END_FEDMSG };
 
 // Only use this to create variable length fields. NO fixed-size members can precede this
 #define FM_VAR_ITEM(NAME) IB ib##NAME; CB cb##NAME
+#else
+#define END_FEDMSG enum { c_iMsgEnd = __COUNTER__ }; };
+
+// Only use this to create variable length fields. NO fixed-size members can precede this
+#define FM_VAR_ITEM(NAME) IB ib##NAME; CB cb##NAME; enum { c_iMsgItem##NAME = __COUNTER__ }
+#endif
 
 // Use this to actually reference existing var-length props
 #define FM_VAR_REF(PFM, NAME) ((PFM)->cb##NAME ? (char*)(PFM) + (PFM)->ib##NAME : NULL)
 
-// Use this to handle nulls when using std::string.
-#define FM_VAR_REF_STDSTRING(PFM, NAME) ((PFM)->cb##NAME ? std::string((char*)(PFM) + (PFM)->ib##NAME) : std::string(""))
+// Use this for a received text that has to fit in ROOM bytes with its ending zero. NULL if it's missing, too long or damaged.
+#define FM_VAR_TEXT(PFM, NAME, ROOM) GetMessageText(*(PFM), (PFM)->ib##NAME, (PFM)->cb##NAME, ROOM)
+
+// The same for a text that goes somewhere without a size limit
+#define FM_VAR_TEXT_ANY(PFM, NAME) FM_VAR_TEXT(PFM, NAME, (PFM)->cb##NAME)
+
+// Use this for a received text that may be left out: true if it's missing or ends inside the message, false if it's damaged.
+#define FM_VAR_TEXT_OK(PFM, NAME) ((PFM)->cb##NAME == 0 || FM_VAR_TEXT(PFM, NAME, (PFM)->cb##NAME) != NULL)
+
+// Use this to handle nulls when using std::string. A text without an ending zero stops at the end of its item.
+#define FM_VAR_REF_STDSTRING(PFM, NAME) ((PFM)->cb##NAME ? \
+  std::string((char*)(PFM) + (PFM)->ib##NAME, strnlen((char*)(PFM) + (PFM)->ib##NAME, (PFM)->cb##NAME)) : std::string(""))
 
 /* For each message structure, the variable length items MUST go first, then the 
    fixed length items
@@ -718,7 +840,50 @@ private:
 extern const char * g_rgszMsgNames[];
 
 #define MAXMESSAGES 400
-#define ALLOC_MSG_LIST const char * g_rgszMsgNames[MAXMESSAGES + 1]
+#define ALLOC_MSG_LIST const char * g_rgszMsgNames[MAXMESSAGES + 1]; MsgShape g_rgMsgShapes[MAXMESSAGES + 1]
+
+// The parts of a message that are the same every time it's sent
+struct MsgShape
+{
+  size_t cbFixed; // the size without what its variable length items hold. 0 for a number that this program has no message for
+  size_t cItems;  // variable length items, whose ib/cb pairs come first in the message
+};
+
+extern MsgShape g_rgMsgShapes[];
+
+inline MsgShape GetMsgShapeFromId(FEDMSGID fmid)
+{
+  MsgShape shapeNone = { 0, 0 };
+  return fmid <= MAXMESSAGES ? g_rgMsgShapes[fmid] : shapeNone;
+}
+
+// Whether a received message can be read as the message its number says it is: its size is possible, and each variable length item
+// is either empty or inside the message, after the fixed part. Check IsWholeMessage first. This doesn't look at what an item holds.
+inline bool IsSoundMessage(const FEDMESSAGE & fm)
+{
+  if (fm.cbmsg > c_cbMsgMax)
+    return false; // it couldn't be passed on
+  const MsgShape shape = GetMsgShapeFromId(fm.fmid);
+  if (shape.cbFixed == 0)
+    return true; // nothing here reads it
+  if (fm.cbmsg < shape.cbFixed)
+    return false;
+  const CB * pib = reinterpret_cast<const CB *>(&fm + 1); // relies on ib/cb pairs starting immediately after fm, like PFedMsgCreate
+  for (size_t i = 0; i < shape.cItems; i++, pib += 2)
+  {
+    const size_t ib = pib[0];
+    const size_t cb = pib[1];
+    if (cb != 0 && (ib < shape.cbFixed || ib + cb > fm.cbmsg))
+      return false;
+  }
+  return true;
+}
+
+// The name of a message, for logs. A received message can have any number, so use this instead of the list itself.
+inline const char * GetMessageName(FEDMSGID fmid)
+{
+  return fmid <= MAXMESSAGES && g_rgszMsgNames[fmid] ? g_rgszMsgNames[fmid] : "<unknown>";
+}
 
 /*-------------------------------------------------------------------------
  * AddMsg
@@ -736,6 +901,12 @@ public:
   {
     assert (fmid <= MAXMESSAGES);
     g_rgszMsgNames[fmid] = szMsgName;
+  }
+  AddMsg(FEDMSGID fmid, const char * szMsgName, const MsgShape & shape)
+  {
+    assert (fmid <= MAXMESSAGES);
+    g_rgszMsgNames[fmid] = szMsgName;
+    g_rgMsgShapes[fmid] = shape;
   }
 };
 

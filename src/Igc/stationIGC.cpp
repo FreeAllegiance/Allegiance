@@ -123,10 +123,10 @@ DamageResult    CstationIGC::ReceiveDamage(DamageTypeID            type,
     IsideIGC*   pside = GetSide();
 
     const MissionParams*  pmp = GetMyMission()->GetMissionParams();
-    if (pmp->bInvulnerableStations ||
+    if (pmp->AreStationsInvulnerable() ||
         (m_myStationType.HasCapability(c_sabmPedestal)) ||
         (launcher && (amount >= 0.0f) &&
-         (!GetMyMission()->GetMissionParams()->bAllowFriendlyFire) &&
+         (!GetMyMission()->GetMissionParams()->IsFriendlyFireOn()) &&
          (IsideIGC::AlliedSides(pside,launcher->GetSide())))) //Andon: #Ally - Fixes Friendly Fire bug with stations
     {
         return c_drNoDamage;
@@ -252,6 +252,8 @@ void                CstationIGC::SetBaseStationType(IstationTypeIGC*    pst)
     SetSignature(m_myStationType.GetSignature());
 
     m_undockPosition = 0;
+    for (Time& timeUsed : m_rgtimeDoorUsed)
+        timeUsed = Time(0);
 
     IsideIGC*   pside = GetSide();
     if (pside)
@@ -296,7 +298,7 @@ const ShipListIGC*        CstationIGC::GetShips(void) const
     return &m_shipsDocked;
 }
 
-void CstationIGC::Launch(IshipIGC* pship)
+void CstationIGC::Launch(IshipIGC* pship, int door)
 {
 	Orientation orientation;
     const float maxRandomOffset = 5.0f;
@@ -347,23 +349,24 @@ void CstationIGC::Launch(IshipIGC* pship)
     }
     else
     { 
-        position += m_myStationType.GetLaunchPosition(m_undockPosition) * o;
-        forward = m_myStationType.GetLaunchDirection(m_undockPosition) * o;
+        const int slot = PickDoor(door, m_undockPosition, nLaunchSlots);
+        position += m_myStationType.GetLaunchPosition(slot) * o;
+        forward = m_myStationType.GetLaunchDirection(slot) * o;
 
 		//Imago 6/10
 		Time    lastUpdate = pcluster->GetLastUpdate();
 		Time    lastLaunch = GetLastLaunch();
 		float	m_fDeltaTime = (float)(lastUpdate - lastLaunch);
 		//debugf(" *** %s(%i) launch time cluster delta = %f\n\n", m_myStationType.GetName(), m_myStationType.GetObjectID(), m_fDeltaTime);
-		if (m_fDeltaTime <= 0.1f) {
-			 position += forward * (pship->GetRadius() + vLaunch * 0.85f + maxRandomOffset);
-			 //debugf("*** %s(%i) position adjusted to ensure smooth take-off\n",pship->GetName(),pship->GetObjectID());
-		} else {
-			 position += forward * (pship->GetRadius() + vLaunch * 0.5f + maxRandomOffset);
-		}
+		const float distance = vLaunch * (m_fDeltaTime <= 0.1f ? 0.85f : 0.5f) + maxRandomOffset;	// farther out for a smooth take-off if one has just left
+		position += forward * (pship->GetRadius() + distance);
 		//
 
-        m_undockPosition = (m_undockPosition + 1) % nLaunchSlots;
+        const Time timeNow = Time::Now();
+        position += forward * m_rgDoorRoom[slot].Take(HasDoor(door, nLaunchSlots), timeNow - m_rgtimeDoorUsed[slot], vLaunch, pship->GetRadius(), distance);
+        m_rgtimeDoorUsed[slot] = timeNow;
+
+        m_undockPosition = GetNextTurn(door, m_undockPosition, nLaunchSlots);
     }
 
     orientation.Set(forward, o.GetForward());

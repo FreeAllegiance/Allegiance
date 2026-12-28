@@ -1,0 +1,6 @@
+// The saved pictures of render12_tests.cpp, built into the test program so it finds them wherever it runs
+render12_clear        RCDATA "pictures\\render12_clear.bmp"
+render12_triangle     RCDATA "pictures\\render12_triangle.bmp"
+render12_square       RCDATA "pictures\\render12_square.bmp"
+render12_letters      RCDATA "pictures\\render12_letters.bmp"
+render12_perspective  RCDATA "pictures\\render12_perspective.bmp"

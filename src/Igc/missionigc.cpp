@@ -91,15 +91,28 @@ void    DumpIGCFile (FILE* file, ImissionIGC* pMission, int64_t iMaskExportTypes
 }
 
 //------------------------------------------------------------------------------
-void    LoadIGCFile (FILE* file, ImissionIGC* pMission, void (*munge)(int size, char* data))
+// False if the file is damaged. Then nothing of it is in the mission.
+static bool    LoadIGCFile (FILE* file, ImissionIGC* pMission, void (*munge)(int size, char* data))
 {
     Time            now = pMission->GetLastUpdate();
     int             iDatasize;
-    int             iReadCount = fread (&iDatasize, sizeof(iDatasize), 1, file);
-    assert (iReadCount == 1);
+    if (fread (&iDatasize, sizeof(iDatasize), 1, file) != 1)
+        return false;
+
+    // the size in the file can be anything, so compare it with what is there before making room for it
+    const long      lStart = ftell (file);
+    if (lStart < 0 || fseek (file, 0, SEEK_END) != 0)
+        return false;
+    const long      lEnd = ftell (file);
+    if (fseek (file, lStart, SEEK_SET) != 0 || !IsIGCDataSize (iDatasize, lEnd - lStart))
+        return false;
+
     char*           pData = new char[iDatasize+4];      //leave a little extra space for the encryption (which takes dword chunks)
-    iReadCount = fread (pData, sizeof(char), iDatasize, file);
-    assert (iReadCount == iDatasize);
+    if (fread (pData, sizeof(char), iDatasize, file) != (size_t)iDatasize)
+    {
+        delete [] pData;
+        return false;
+    }
 
     if (munge)
     {
@@ -108,6 +121,7 @@ void    LoadIGCFile (FILE* file, ImissionIGC* pMission, void (*munge)(int size, 
 
     pMission->Import (now, -1, pData, iDatasize);
     delete [] pData;
+    return true;
 }
 
 //Imago
@@ -2338,10 +2352,12 @@ bool    LoadIGCFile (const char* name, ImissionIGC* pMission, void (*munge)(int 
     FILE*       file = fopen(szFilename, "rb");
     if (file)
     {
-        LoadIGCFile (file, pMission, munge);
+        const bool  bLoaded = LoadIGCFile (file, pMission, munge);
         fclose (file);
+        if (!bLoaded)
+            debugf ("%s is damaged\n", szFilename);
 
-        return true;
+        return bLoaded;
     }
     else
     {
@@ -2419,7 +2435,12 @@ int     LoadIGCStaticCore (const char* name, ImissionIGC* pMission, bool fGetVer
         {
             pMission->SetStaticCore(NULL);
 
-            LoadIGCFile (file, pMission, munge);
+            if (!LoadIGCFile (file, pMission, munge))
+            {
+                debugf ("%s is damaged\n", szFilename);
+                fclose (file);
+                return NA;
+            }
 
             CachedLink* pcl = new CachedLink;
 
@@ -3023,9 +3044,9 @@ void TerminateStatic(CstaticIGC*  pStatic)
 		pStatic->Terminate();
 #ifndef __GNUC__
     }
-	__except (StackTracer::ExceptionFilter(GetExceptionInformation()))
+	__except (CrashLog::Keep(GetExceptionInformation()))
 	{
-		StackTracer::OutputStackTraceToDebugF();
+		CrashLog::Write();
 	}
 #endif
 }
@@ -3750,6 +3771,8 @@ void                        CmissionIGC::UpdateSides(Time now,
     {
         IcivilizationIGC*   pcivilization = GetCivilization(pmp->rgCivID[sid]);
         assert (pcivilization);
+        if (!pcivilization)
+            break; // a side can't be without one. The settings can come from a message
 
         DataSideIGC ds;
         ds.sideID = sid;
@@ -3759,7 +3782,7 @@ void                        CmissionIGC::UpdateSides(Time now,
                          sideColors[sid][1],
                          sideColors[sid][2]);
         memset(ds.name, 0x00, sizeof(ds.name));
-        strcpy(ds.name, sideNames[sid]);
+        strncpy(ds.name, sideNames[sid], sizeof(ds.name) - 1); // a side's name can be longer in the mission's settings
         ds.ttbmDevelopmentTechs.ClearAll();
         ds.ttbmInitialTechs.ClearAll();
         ds.conquest = 0;
@@ -3784,6 +3807,8 @@ void                        CmissionIGC::UpdateSides(Time now,
         for (SideID sid = GetSides()->n() - 1; sid >= pmp->nTeams; sid--)
         {
             IsideIGC* pside = GetSide(sid);
+            if (!pside)
+                break;
             assert(pside->GetShips()->n() == 0); // side should be empty
             pside->Terminate();
         }
@@ -3900,7 +3925,11 @@ void                    CmissionIGC::GenerateMission(Time                   now,
     }
 
     // check for custom map, and make sure it exists.
-    if (pmp->szCustomMapFile[0] == '\0' || !LoadIGCFile(pmp->szCustomMapFile, this))
+    if (TryModernMap(now, pmp, this))
+    {
+        // The map maker has made the sectors and activated the sides already
+    }
+    else if (pmp->szCustomMapFile[0] == '\0' || !LoadIGCFile(pmp->szCustomMapFile, this))
     {
         ImapMakerIGC::Create(now, pmp, this);
     }

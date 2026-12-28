@@ -177,32 +177,38 @@ namespace {
             if (!pht || (pht->GetCapabilities() & c_habmLifepod))
                 return false;
 
-            IpartIGC* ppart = pship->GetMountedPart(NA, mount);
-            IpartTypeIGC *ppartType = ppart ? ppart->GetPartType() : NULL;
-
             // If this is ammo/missiles/etc, only show the first instance of this part
-            ObjectType ot = ppart ? ppart->GetObjectType() : NA;
-            if (ppart == NULL || ot == OT_pack || ot == OT_magazine || ot == OT_dispenser)
-            {
-                for (Mount mountPrev = mount + 1; mountPrev < 0; ++mountPrev)
-                {
-                    IpartIGC *ppartPrev = pship->GetMountedPart(NA, mountPrev);
-                    IpartTypeIGC *ppartTypePrev = ppartPrev ? ppartPrev->GetPartType() : NULL;
-
-                    if (ppartType == ppartTypePrev)
-                    {
-                        return false;
-                        break;
-                    }
-                }
-            }
-
-            return true;
+            return trekClient.IsCargoItem(pship, mount);
         };
+
+        // A cargo line like a part's, with no model file of its own
+        TRef<Pane> CreateCashPane(short amount, const char* szKey)
+        {
+            TRef<Pane> ppane = new ImagePane(GetModeler()->LoadImage("inventorylinebkgndbmp", false));
+            TRef<Pane> ppaneIcon = new ImagePane(GetModeler()->LoadImage("invcargoiconbmp", true));
+            TRef<StringPane> ppaneText = new StringPane("Cash $" + ZString((int)amount), TrekResources::SmallFont(), WinPoint(120, 12));
+            TRef<StringPane> ppaneKey = new StringPane(szKey, TrekResources::SmallFont(), WinPoint(12, 12));
+            ppaneText->SetTextColor(Color::White());
+            ppaneKey->SetTextColor(Color::White());
+
+            // where invdefault.mdl has them
+            ppaneIcon->SetOffset(WinPoint(5, 5));
+            ppaneText->SetOffset(WinPoint(35, 5));
+            ppaneKey->SetOffset(WinPoint(23, 5));
+            ppane->InsertAtBottom(ppaneIcon);
+            ppane->InsertAtBottom(ppaneText);
+            ppane->InsertAtBottom(ppaneKey);
+            return ppane;
+        }
 
         void ProcessCargo(Pane* paneParent, IshipIGC* pship, Mount mount, const char* szKey)
         {
-            if (ShowCargoSlot(pship, mount))
+            if (!ShowCargoSlot(pship, mount))
+                return;
+
+            if (short amount = pship->GetCash(CashSlotFromMount(mount)))
+                paneParent->InsertAtBottom(CreateCashPane(amount, szKey));
+            else
             {
                 IpartIGC* ppart = pship->GetMountedPart(NA, mount);
 
@@ -338,14 +344,17 @@ namespace {
             ProcessPart(pColumnPane, pship, ET_Afterburner, 0, "9.");
             ProcessPart(pColumnPane, pship, ET_Dispenser, 0, "0.");
 
-            ProcessCargo(pColumnPane, pship, trekClient.GetSelectedCargoMount(), "S.");
-            for (int nCargoOffset = 1; nCargoOffset < c_maxCargo; nCargoOffset++)
+            // the selected slot first, then the others in the order the key goes through them, which skips c_mountNA
+            const Mount mountLast = MountFromCashSlot(c_cCashOnlyMax - 1);
+            const Mount mountSelected = trekClient.GetSelectedCargoMount();
+            Mount mountCargo = mountSelected;
+            do
             {
-                Mount mountCargo = trekClient.GetSelectedCargoMount() - nCargoOffset;
-                if (mountCargo < -c_maxCargo)
-                    mountCargo += c_maxCargo;
-                ProcessCargo(pColumnPane, pship, mountCargo, "");
+                ProcessCargo(pColumnPane, pship, mountCargo, mountCargo == mountSelected ? "S." : "");
+                if (--mountCargo < mountLast)
+                    mountCargo = -1;
             }
+            while (mountCargo != mountSelected);
 
             //ProcessCargo(pColumnPane, pship, "S.");
             SetImage(CreatePaneImage(GetEngine(), true, pColumnPane));

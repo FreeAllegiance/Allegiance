@@ -3,9 +3,9 @@
 #include <window.h>
 #include <zassert.h>
 
-#include "D3DDevice9.h"
 #include "EngineSettings.h"
 #include "enginep.h"
+#include "GameScreen.h"
 #include "value.h"
 
 HWND g_hwndMainWindow;
@@ -80,8 +80,8 @@ private:
 public:
     EngineImpl(bool bAllow3DAcceleration, bool bAllowSecondary, DWORD dwBPP, HWND hWindow) :
         m_sizeResolution(new ModifiableWinPointValue(WinPoint(
-			int(CD3DDevice9::Get()->GetDeviceSetupParams()->sFullScreenMode.mode.Width), 
-			int(CD3DDevice9::Get()->GetDeviceSetupParams()->sFullScreenMode.mode.Height)
+			int(GetGameScreen().fullscreenWidth), 
+			int(GetGameScreen().fullscreenHeight)
 		))),
         m_pointFullscreenCurrent(0, 0),
         m_bFullscreen(new ModifiableBoolean(false)),
@@ -148,10 +148,7 @@ public:
             m_dwBPP = ddsd.ddpfPixelFormat.dwRGBBitCount;
             if (m_dwBPP != 32) m_dwBPP = 16; // fallback to 16 if desktop bpp isnt 32
         }*/
-		if( ( CD3DDevice9::Get()->GetCurrentMode()->mode.Format == D3DFMT_A8B8G8R8 ) ||
-			( CD3DDevice9::Get()->GetCurrentMode()->mode.Format == D3DFMT_A8R8G8B8 ) ||
-			( CD3DDevice9::Get()->GetCurrentMode()->mode.Format == D3DFMT_X8B8G8R8 ) ||
-			( CD3DDevice9::Get()->GetCurrentMode()->mode.Format == D3DFMT_X8R8G8B8 ) )
+		if( GetGameScreen().colorBits == 32 )
 		{
 			m_ppf = new PixelFormat(32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000); //Fix memory leak -Imago 8/2/09
 			m_dwBPP = 32;
@@ -165,12 +162,12 @@ public:
 
 		//imago 6/24/09 - 6/29/09 - 7/1/09
 #pragma warning(disable:4244)
-		int i; int width; int height; int rate;
-		for( i=0; i<CD3DDevice9::Get()->GetDeviceSetupParams()->iNumRes; i++ ) //8/2/09 fixed invalid memory access
+		int width; int height; int rate;
+		for( const ScreenMode & mode : GetScreenSizes() )
 		{
-			width = CD3DDevice9::Get()->GetDeviceSetupParams()->pFullScreenResArray[i].iWidth;
-			height = CD3DDevice9::Get()->GetDeviceSetupParams()->pFullScreenResArray[i].iHeight;
-			rate = CD3DDevice9::Get()->GetDeviceSetupParams()->pFullScreenResArray[i].iFreq;
+			width = mode.width;
+			height = mode.height;
+			rate = mode.refreshRate;
 			//OutputDebugString("Found valid full screen rez: "+ZString(width)+"x"+ZString(height)+" @ "+ZString(rate));
 			if (width == 640 && height == 480)
 				m_modes.PushEnd((Vector(width,height,rate))); //VGA				
@@ -273,7 +270,7 @@ private:
 		// Reset D3D device.
 		if( bEngineAppTerminate == true )
 		{
-			CD3DDevice9::Get()->Shutdown();
+			GetScreen()->Stop();
 		}
     }
 
@@ -285,7 +282,7 @@ private:
 
     bool IsValid()
     {
-		return CD3DDevice9::Get()->IsDeviceValid();
+		return GetGameScreen().bStarted;
     }
 
     //////////////////////////////////////////////////////////////////////////////
@@ -339,9 +336,10 @@ private:
 
     void SetGammaRamp()
     {
-		if( CD3DDevice9::Get()->IsDeviceValid() == true )
+		if( GetGameScreen().bStarted )
 		{
-            D3DGAMMARAMP gammaRamp;
+            uint16_t ramp[3 * 256];                 // red, green, blue
+            uint16_t* const pred = ramp, * const pgreen = ramp + 256, * const pblue = ramp + 512;
 
             for (int index = 0; index < 256; index ++) 
 			{
@@ -350,20 +348,20 @@ private:
                 //float level  = (m_gamma - 1) + (1 - (m_gamma - 1)) * value;
                 int   ilevel = MakeInt(level * 65535.0f);
 
-                gammaRamp.red  [index] = ilevel;
-                gammaRamp.green[index] = ilevel;
-                gammaRamp.blue [index] = ilevel;
+                pred  [index] = ilevel;
+                pgreen[index] = ilevel;
+                pblue [index] = ilevel;
             };
 
             //
             // zero is always black
             //
 
-            gammaRamp.red  [0] = 0;
-            gammaRamp.green[0] = 0;
-            gammaRamp.blue [0] = 0;
+            pred  [0] = 0;
+            pgreen[0] = 0;
+            pblue [0] = 0;
 
-			CD3DDevice9::Get()->SetGammaRamp(0, D3DSGR_CALIBRATE, &gammaRamp);
+			GetScreen()->SetBrightness(ramp);
         }
     }
 
@@ -450,7 +448,7 @@ private:
 
 		// Reset the device for windowed mode.
 
-		CD3DDevice9::Get()->ResetDevice( true);
+		ResizeScreen(true);
 
         if (g_bWindowLog) {
             ZDebugOutput("InitializeWindowed exiting\n");
@@ -745,7 +743,7 @@ private:
 //		CD3DDevice9::ResetDevice( TRUE, size.X(), size.Y() );
 
 		//imago added eliminate modes
-		if (CD3DDevice9::Get()->ResetDevice( false, size.X(), size.Y(), g_DX9Settings.m_refreshrate ) != D3D_OK) {
+		if (!ResizeScreen(false, size.X(), size.Y(), g_DX9Settings.m_refreshrate)) {
 			EliminateModes(Vector((float)size.X(),(float)size.Y(),(float)g_DX9Settings.m_refreshrate));
 			if (g_bWindowLog) {
 				ZDebugOutput("Invalid resolution\n");
@@ -772,7 +770,7 @@ private:
             ZDebugOutput("InitalizeFullscreen()\n");
         }
 
-		if( ( CD3DDevice9::Get()->IsDeviceValid() == true ) && 
+		if( GetGameScreen().bStarted && 
 			( m_pointFullscreenCurrent == m_sizeResolution->GetValue() ) )
 		{
 			return true;
@@ -842,14 +840,14 @@ private:
 	void ForceReset()
 	{
 		//I do not know why this code is needed, I expect it to do some kind of reset. Since it was repeated a bunch of times I have collected calls to this code here.
-		if (CD3DDevice9::Get()->IsInScene())
-			CD3DDevice9::Get()->EndScene();
-		CD3DDevice9::Get()->ClearScreen();
-		CD3DDevice9::Get()->RenderFinished();
-		CD3DDevice9::Get()->ClearScreen();
-		CD3DDevice9::Get()->RenderFinished();
-		WinPoint point = CD3DDevice9::Get()->GetCurrentResolution();
-		CD3DDevice9::Get()->ResetDevice(CD3DDevice9::Get()->IsWindowed(), point.X(), point.Y(), g_DX9Settings.m_refreshrate);
+		if (GetGameScreen().bInFrame)
+			GetScreen()->EndFrame();
+		ClearScreen();
+		GetScreen()->ShowFrame();
+		ClearScreen();
+		GetScreen()->ShowFrame();
+		const GameScreen screen = GetGameScreen();
+		ResizeScreen(screen.bWindowed, screen.width, screen.height, g_DX9Settings.m_refreshrate);
 	}
 
 // yp Your_Persona August 2 2006 : MaxTextureSize Patch  //Imago 7/18/09 (DX9)
@@ -875,6 +873,12 @@ private:
 		}
 	}
 
+	bool CanSmooth(uint32_t samples)
+	{
+		const GameScreen screen = GetGameScreen();
+		return GetScreen()->CanSmooth(screen.adapter, screen.format, screen.bWindowed, samples);
+	}
+
 	void SetAA(DWORD dwAA)
 	{
 		if (g_DX9Settings.m_dwAA != dwAA)
@@ -883,32 +887,32 @@ private:
 			case 10:
 			case 17:
 			case 0:
-				strcpy_s(CD3DDevice9::Get()->GetDeviceSetupParams()->szAAType,64,"No AA");
+				SetSmoothingText("No AA");
 				g_DX9Settings.m_dwAA = 0;
 				break;
 			case 2:
 			case 1:
-				strcpy_s(CD3DDevice9::Get()->GetDeviceSetupParams()->szAAType,64,"2xFSAA");
+				SetSmoothingText("2xFSAA");
 				g_DX9Settings.m_dwAA = 2;
 				break;
 			case 3:
 			case 4:
-				strcpy_s(CD3DDevice9::Get()->GetDeviceSetupParams()->szAAType,64,"4xFSAA");
+				SetSmoothingText("4xFSAA");
 				g_DX9Settings.m_dwAA = 4;
 				break;
 			case 5:
 			case 6:
-				strcpy_s(CD3DDevice9::Get()->GetDeviceSetupParams()->szAAType,64,"6xFSAA");
+				SetSmoothingText("6xFSAA");
 				g_DX9Settings.m_dwAA = 6;
 				break;
 			case 7:
 			case 8:
-				strcpy_s(CD3DDevice9::Get()->GetDeviceSetupParams()->szAAType,64,"8xFSAA");
+				SetSmoothingText("8xFSAA");
 				g_DX9Settings.m_dwAA = 8;
 				break;
 			case 9:
 			case 16:
-				strcpy_s(CD3DDevice9::Get()->GetDeviceSetupParams()->szAAType,64,"16xFSAA");
+				SetSmoothingText("16xFSAA");
 				g_DX9Settings.m_dwAA = 16;
 				break;
 			default:
@@ -917,43 +921,10 @@ private:
 			}
 
 			//lets make sure we don't crash when we try changing AA settings
-			LPDIRECT3D9 pD3D9 = Direct3DCreate9( D3D_SDK_VERSION );
-			if (g_DX9Settings.m_dwAA) {
-				if (pD3D9->CheckDeviceMultiSampleType(CD3DDevice9::Get()->GetDeviceSetupParams()->iAdapterID, D3DDEVTYPE_HAL, 
-					CD3DDevice9::Get()->GetCurrentMode()->mode.Format, CD3DDevice9::Get()->IsWindowed(), D3DMULTISAMPLE_2_SAMPLES, NULL) != D3D_OK) {
-					g_DX9Settings.m_dwAA = 0;
-					strcpy_s(CD3DDevice9::Get()->GetDeviceSetupParams()->szAAType,64,"No AA");
-				}
+			if (g_DX9Settings.m_dwAA && !(CanSmooth(2) && (g_DX9Settings.m_dwAA == 2 || CanSmooth(g_DX9Settings.m_dwAA)))) {
+				g_DX9Settings.m_dwAA = 0;
+				SetSmoothingText("No AA");
 			}
-			if (g_DX9Settings.m_dwAA == 4) {
-				if (pD3D9->CheckDeviceMultiSampleType(CD3DDevice9::Get()->GetDeviceSetupParams()->iAdapterID, D3DDEVTYPE_HAL, 
-					CD3DDevice9::Get()->GetCurrentMode()->mode.Format, CD3DDevice9::Get()->IsWindowed(), D3DMULTISAMPLE_4_SAMPLES, NULL) != D3D_OK) {
-					g_DX9Settings.m_dwAA = 0;
-					strcpy_s(CD3DDevice9::Get()->GetDeviceSetupParams()->szAAType,64,"No AA");
-				}
-			}
-			if (g_DX9Settings.m_dwAA == 6) {
-				if (pD3D9->CheckDeviceMultiSampleType(CD3DDevice9::Get()->GetDeviceSetupParams()->iAdapterID, D3DDEVTYPE_HAL, 
-					CD3DDevice9::Get()->GetCurrentMode()->mode.Format, CD3DDevice9::Get()->IsWindowed(), D3DMULTISAMPLE_6_SAMPLES, NULL) != D3D_OK) {
-					g_DX9Settings.m_dwAA = 0;
-					strcpy_s(CD3DDevice9::Get()->GetDeviceSetupParams()->szAAType,64,"No AA");
-				}
-			}
-			if (g_DX9Settings.m_dwAA == 8) {
-				if (pD3D9->CheckDeviceMultiSampleType(CD3DDevice9::Get()->GetDeviceSetupParams()->iAdapterID, D3DDEVTYPE_HAL, 
-					CD3DDevice9::Get()->GetCurrentMode()->mode.Format, CD3DDevice9::Get()->IsWindowed(), D3DMULTISAMPLE_8_SAMPLES, NULL) != D3D_OK) {
-					g_DX9Settings.m_dwAA = 0;
-					strcpy_s(CD3DDevice9::Get()->GetDeviceSetupParams()->szAAType,64,"No AA");
-				}
-			}
-			if (g_DX9Settings.m_dwAA == 16) {
-				if (pD3D9->CheckDeviceMultiSampleType(CD3DDevice9::Get()->GetDeviceSetupParams()->iAdapterID, D3DDEVTYPE_HAL, 
-					CD3DDevice9::Get()->GetCurrentMode()->mode.Format, CD3DDevice9::Get()->IsWindowed(), D3DMULTISAMPLE_16_SAMPLES, NULL) != D3D_OK) {
-					g_DX9Settings.m_dwAA = 0;
-					strcpy_s(CD3DDevice9::Get()->GetDeviceSetupParams()->szAAType,64,"No AA");
-				}
-			}
-			pD3D9->Release();
 
 			ForceReset();
 		}
@@ -964,7 +935,6 @@ private:
 		if (g_DX9Settings.m_bAutoGenMipmaps != bUseAutoGenMipMaps)
 		{
 			g_DX9Settings.m_bAutoGenMipmaps = bUseAutoGenMipMaps;
-			//CD3DDevice9::Get()->GetDeviceSetupParams()->bAutoGenMipmap = bUseAutoGenMipMaps;
 
 			ForceReset();
 		}
@@ -1104,7 +1074,7 @@ private:
 
     ZString GetDeviceName()
     {
-		return CD3DDevice9::Get()->GetDeviceSetupString();
+		return GetScreen()->GetCardName().c_str();
     }
 
     ZString GetPixelFormatName()
@@ -1192,26 +1162,21 @@ private:
 
     bool IsDeviceReady(bool& bChanges)
     {
-		CD3DDevice9 * pDev = CD3DDevice9::Get();
-		if( pDev->IsDeviceValid() )
+		if( GetGameScreen().bStarted )
 		{
-			HRESULT hr = pDev->TestCooperativeLevel( );
-			switch( hr )
+			switch( GetScreen()->GetCardState() )
 			{
-			case D3D_OK:
+			case CardState::Working:
                return DeviceOK(bChanges);
 
-			case D3DERR_DEVICELOST:
-				// Device lost - for example, full screen window lost focus.
-				// Sleep but carry on running. At some point we should hit a D3DERR_DEVICENOTRESET
-				// return value in TestCooperativeLevel().
+			case CardState::Lost:
+				// For example, the full screen window lost focus. Sleep but carry on running, until it has returned.
 				m_bValidDevice = false;
 				m_bValid       = false;
 				break;
 
-			case D3DERR_DEVICENOTRESET:
-				hr = pDev->ResetDevice( pDev->IsWindowed() );
-				if( hr == D3D_OK )
+			case CardState::Returned:
+				if( ResizeScreen( GetGameScreen().bWindowed ) )
 				{
 					m_bValid = true;
 					return DeviceOK(bChanges);
@@ -1520,7 +1485,7 @@ private:
 			}
 			else
 			{
-				if( CD3DDevice9::Get()->GetDevFlags()->bSupportsA1R5G6B6Format == true )
+				if( GetScreen()->HasTextureFormat(TextureFormat::A1R5G5B5) )
 				{
 					m_ppf = new PixelFormat(16, 0x7C00, 0x03e0, 0x001f, 0x8000);
 				}
@@ -1678,8 +1643,7 @@ private:
     //////////////////////////////////////////////////////////////////////////////
     //
     //////////////////////////////////////////////////////////////////////////////
-	TRef<Surface> CreateSurfaceD3DX(	const D3DXIMAGE_INFO *	pImageInfo,
-										const WinPoint *		pTargetSize,
+	TRef<Surface> CreateSurfaceFromFile(	const WinPoint *		pTargetSize,
 										IObject *				pobjectMemory,
 										const bool				bColorKey,
 										const Color &			cColorKey,
@@ -1687,7 +1651,6 @@ private:
 										const bool				bSystemMemory /*= false*/ )
 	{
 		return AddSurface( CreatePrivateSurface(	this,
-													pImageInfo,
 													pTargetSize,
 													pobjectMemory,
 													bColorKey,

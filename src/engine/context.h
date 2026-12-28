@@ -698,6 +698,12 @@ enum Counter {
 //
 //////////////////////////////////////////////////////////////////////////////
 
+// A corner of a flat shape: see Context::DrawShape
+struct ShapeCorner {
+    float    x, y;
+    D3DCOLOR color;     // from MakeD3DCOLOR
+};
+
 class IGeoCallback : public IObject {
 public:
     virtual void RenderCallback(Context* pcontext) = 0;
@@ -712,6 +718,21 @@ public:
 class Deformation : public IObject {
 public:
     virtual Vector Deform(const Vector& vec) = 0;
+};
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// Gets told what a context draws in 2D, in the order it is drawn. rect is the
+// place on the surface in pixels with y going down, and rectVisible the part of
+// it inside the surface and the scissor areas.
+//
+//////////////////////////////////////////////////////////////////////////////
+
+class IDrawListener {
+public:
+    virtual void OnDrawString(const Rect& rect, const Rect& rectVisible, const Color& color, const ZString& str) = 0;
+    virtual void OnDrawImage(const Rect& rect, const Rect& rectVisible) = 0;
+    virtual void OnFillRect(const Rect& rect, const Rect& rectVisible, const Color& color) = 0;
 };
 
 //////////////////////////////////////////////////////////////////////////////
@@ -836,6 +857,12 @@ public:
     virtual void Clip(const Rect& rect)  = 0;
     virtual void AddClipPlane(const Plane& plane) = 0;
 
+    // Clip() alone doesn't stop 2D images and text, because they are drawn with screen coordinates that Direct3D
+    // doesn't have to clip. Between these two calls nothing is drawn outside rect, in local coordinates. Calls can be
+    // nested, and each one narrows the area further.
+    virtual void BeginScissor(const Rect& rect) = 0;
+    virtual void EndScissor() = 0;
+
     virtual bool IsCulled(const Vector& vecEye, float radius, bool& bOnScreen) = 0;
     virtual bool GetClipping()           = 0;
     virtual void SetClipping(bool bClip) = 0;
@@ -870,6 +897,24 @@ public:
     virtual void DrawRectangle(const Rect& rect, const Color& color) = 0;
     virtual void FillRect(const Rect& rect, const Color& color) = 0;
     virtual void FillInfinite(const Color& color) = 0;
+
+    // Triangles with a color at each corner and no picture, at a point. Three corners for each
+    virtual void DrawShape(const ShapeCorner* pcorners, int count, const Point& point);
+
+    virtual void SetDrawListener(IDrawListener* plistener) = 0; // null for none
+
+    //
+    // Drawings that are kept from frame to frame, for Image::RenderKept. A kind of context that can't has these.
+    //
+
+    // Draws the same again. False, and nothing is drawn, if it would come out another way now
+    virtual bool DrawKept(IObject* pdrawing) { return false; }
+    // All that is drawn from here to FinishKeeping() is noted. False if it can't be, or if that is going on already
+    virtual bool StartKeeping() { return false; }
+    // Null, and false, if there was something in it that can't be kept
+    virtual bool FinishKeeping(TRef<IObject>& pdrawing) { return false; }
+    // What comes now can't be kept
+    virtual void CannotKeep() {}
 
     //
     // 3D Rendering

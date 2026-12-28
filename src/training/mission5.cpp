@@ -100,7 +100,8 @@ namespace Training
 
         // set up the camera
         TrekWindow*     pWindow = GetWindow ();
-        pWindow->SetViewMode (TrekWindow::vmCommand);
+        if (!pWindow->IsShowingLiveBase ()) // that has the command view behind the hangar
+            pWindow->SetViewMode (TrekWindow::vmCommand);
         pWindow->PositionCommandView (NULL, 0.0);
         pWindow->SetRadarMode (RadarImage::c_rlAll);
         pWindow->EnableDisplacementCommandView (true);
@@ -122,6 +123,7 @@ namespace Training
             case TK_ViewMissile:
             case TK_ViewTarget:
             case TK_ViewChase:
+            case TK_ViewNext:
             case TK_ViewTurret:
             case TK_ViewBase:
             case TK_ViewSector:
@@ -271,7 +273,8 @@ namespace Training
 		// Practice manipulating your view, and then press the 
 		// SPACEBAR when you are ready to proceed.
         {
-            Goal*   pGoal = new Goal (new GetKeyCondition (TK_ThrustForward));
+            Goal*   pGoal = new Goal (new GetKeyCondition (TK_FireBooster));
+            pGoal->AddStartAction (new MessageAction ("Zoom with {zoom in} and {zoom out}."));
             pGoal->AddStartAction (new MessageAction ("Press the SPACEBAR when you are ready to proceed."));
             pGoal->AddStartAction (new PlaySoundAction (tm_5_02Sound));
             pGoal->AddConstraintCondition (CreateTooLongCondition (30.0f, tm_5_02Sound));
@@ -604,7 +607,7 @@ namespace Training
 		// Me To" button.
         {
             Goal*   pGoal = new Goal (new GetViewSectorCondition (GetStartSectorID ()));
-            pGoal->AddStartAction (new MessageAction ("Select Miner 01 in the Team Display, and click on the 'Take Me To' button."));
+            pGoal->AddStartAction (new MessageAction ("Select Miner 01 in the Team Display, and click on the 'Take me to' button."));
             pGoal->AddStartAction (new PlaySoundAction (tm_5_18rSound));
             pGoal->AddConstraintCondition (CreateTooLongCondition (30.0f, tm_5_18rSound));
             pGoalList->AddGoal (pGoal);

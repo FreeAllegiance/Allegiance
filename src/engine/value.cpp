@@ -185,6 +185,8 @@ void Value::Changed()
         UpdateDebugString();
     #endif
 
+    m_bUnchanged = false;
+
     if (!m_bChanged) {
         m_bChanged = true;
 
@@ -250,6 +252,9 @@ void Value::SetChild(int index, Value* pvalueChild)
 void Value::SetChildSilently(int index, Value* pvalueChild)
 {
     //this does not call Changed(), the caller is responsible for making sure the updates are handled correctly
+    if (m_pchildren[index] == pvalueChild) {
+        return; // letting go of it for a moment would empty an Image.Lazy, with nothing to fill it again
+    }
     m_pchildren[index]->RemoveParent(this);
     pvalueChild->AddParent(this);
     m_pchildren.Set(index, pvalueChild);

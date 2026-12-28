@@ -8,9 +8,10 @@ use "teamscreendata";
 
 chatColumns    = [126, 236, 357];
 chatHeader     = ButtonBarPane(ImportImage("headerchatbmp", false), Button3State, chatColumns, true);
-chatEditPane   = EditPane(Point(375, 23), largeFont);
+chatEditPane   = EditPane(Point(375, 19), largeFont); //Point(375, 23)
 sendButtonPane = ButtonPane(ImportImage("btnsendbmp", false), ButtonNormal, false);
-chatText       = ChatListPane(Point(407,78));
+//width, height, size (1-3), showScrollbar
+chatText       = ChatListPane(407, 123, 1, true);
 
 //
 // Player list
@@ -19,8 +20,8 @@ chatText       = ChatListPane(Point(407,78));
 playerColumns   = [110, 138, 163, 249, 319, 398];
 
 playerListHeader = ButtonBarPane(ImportImage("headerplayersbmp", false), Button3State, playerColumns, false);
-playerScrollBar  = ScrollBarPane(Point(14, 330));
-playerListPane   = ListWithScrollBarPane(Point(398, 335), playerScrollBar);
+playerScrollBar  = ScrollBarPane(Point(14, 303));
+playerListPane   = ListWithScrollBarPane(Point(398, 305), playerScrollBar);
 tableImage       = ImportImage("lobbylistbkgbmp", true);
 
 playerTablePane  = 
@@ -82,6 +83,9 @@ acceptButtonPane    = ButtonPane(ImportImage("btnacceptnewbmp", true), ButtonNor
 rejectButtonPane    = ButtonPane(ImportImage("btnrejectnewbmp", true), ButtonNormal, false);
 joinButtonPane      = ButtonPane(ImportImage("btnjoin2bmp",      true), ButtonNormal, false);
 randomizeButtonPane = ButtonPane(ImportImage("btnrandomizeteamsbmp", true), ButtonNormal, false);
+// instead of that one, with the modern buttons switched on
+balanceButtonPane   = ButtonPane(ImportImageFromFile("btnbalancebyrank.png",   true), ButtonNormal, false);
+toLobbyButtonPane   = ButtonPane(ImportImageFromFile("btneveryonetolobby.png", true), ButtonNormal, false);
 
 detailsButtonPane   = ButtonPane(ImportImageFromFile("btnsettings.png",   true), ButtonNormal, false); // R4 changed
 settingsButtonPane  = ButtonPane(ImportImageFromFile("btnsettings.png",  true), ButtonNormal, false); // R4 changed
@@ -107,6 +111,8 @@ lockSidesButtonPane = ButtonPane(ImportImage("btnlocksidesbmp", true), ButtonNor
 
 
 wingComboPane        = ImageComboPane(ImportImage("btnchangewingbmp", true), largeFont);
+discordButtonPane	 = ButtonPane(ImportImageFromFile("btnjoindiscordskinny.png",  true), ButtonNormal, false);
+
 
 //
 // Status text
@@ -196,9 +202,12 @@ hoverString =
             ( 31, "Select to prevent new players from joining the game."),
             ( 32, "Return to the statistics for the last game."),
             ( 33, "Select to disallow changes to the teams."),
-	    ( 34, "Select to indicate that your team is ready for the game to launch.")	,
-            ( 35, "Assign everyone except the team leaders to random teams and then lock the sides."),
-            ( 36, "Deactivate or activate this team.")
+			( 34, "Select to indicate that your team is ready for the game to launch.")	,
+            ( 35, strRandomizeHover), // what it does right now, from teamscreen.cpp
+            ( 36, "Deactivate or activate this team."),
+			( 37, "Join your team Discord Voice Channel."),
+            ( 38, "Give everyone but the leaders a team, balanced by rank."),
+            ( 39, "Take everyone but the leaders off their teams.")
         ]
     );
 
@@ -221,25 +230,27 @@ screen =
             (textFor,              Point(170,   3)), 
             (textTitle,            Point(230,   3)),
             (textPrompt,           Point(100,  28)),
-            (textScoresCount,      Point(500,  30)),
+            (textScoresCount,      Point(500,  50)),
             (textTimerType,        Point(698,  56)),
             (textTimer,            Point(695,  70)),
-            (textServername,       Point(500,   3)), // R4
-            (textCorename,         Point(500,  15)), // R4
+            (textServername,       Point(500,  23)), // R4
+            (textCorename,         Point(500,  35)), // R4
  
             (HoverPane(hoverSite,   1,  teamListPane),              Point( 45,  85)),
 
             (HoverPaneColumns(hoverSite, 11, playerListHeader, playerColumns),        Point(268,  54)),       
             (HoverPaneColumns(hoverSite, 11, waterMarkPane,    playerColumns),        Point(268,  71)),
 
-            (HoverPaneColumns(hoverSite,  2, chatHeader,       chatColumns),          Point(268, 420)),
-            (HoverPane(hoverSite,   5,  chatEditPane),              Point(270, 522)),
-            (HoverPane(hoverSite,   6,  sendButtonPane),            Point(643, 525)),
-            (HoverPane(hoverSite,   5,  chatText),                  Point(270, 440)),
+            (HoverPaneColumns(hoverSite,  2, chatHeader,       chatColumns),          Point(268, 391)),
+            (HoverPane(hoverSite,   5,  chatEditPane),              Point(270, 538)), //536
+            (HoverPane(hoverSite,   6,  sendButtonPane),            Point(643, 541)),
+            (HoverPane(hoverSite,   5,  chatText),                  Point(270, 408)),
 
             (HoverPane(hoverSite,  24,  backButtonPane),            Point( 20, 560)),
-            (HoverPane(hoverSite,  32,  gameOverButtonPane),        Point(465, 560)),
+            (HoverPane(hoverSite,  32,  gameOverButtonPane),        Point(465, 566)),
 
+			
+			
             (HoverPane(hoverSite,  27,  wingComboPane),             Point(695, 193)),
             (HoverPane(hoverSite,  34,  sideReadyButtonPane),       Point(695, 219)),
             (HoverPane(hoverSite,  22,  autoAcceptButtonPane),      Point(695, 245)),
@@ -251,20 +262,27 @@ screen =
             (HoverPane(hoverSite,  35,  randomizeButtonPane),       Point(695, 401)),
             
             (HoverPane(hoverSite,  28,  joinButtonPane),            Point(694, 92)),
+			
+			
             
 
             //(readyButtonPane,      Point( 80, 410)),
-            (HoverPane(hoverSite,  25,  awayFromKeyboardButtonPane),Point(624, 420)),
+            (HoverPane(hoverSite,  25,  awayFromKeyboardButtonPane),Point(624, 391)),
             
             
             //(HoverPane(hoverSite,  17,  detailsButtonPane),       Point( 80, 470)),
             //(HoverPane(hoverSite,  17,  settingsButtonPane),      Point( 80, 470)),
+
             (detailsButtonPane,                                     Point( 5, 420)),
             (settingsButtonPane,                                    Point( 5, 420)), // moved
             (teamSettingsButtonPane,                                Point( 5, 470)), // moved to left
+            (HoverPane(hoverSite,  38,  balanceButtonPane),         Point( 5, 394)),
+            (HoverPane(hoverSite,  39,  toLobbyButtonPane),         Point( 144, 394)),
             (mapPreviewPane,                                        Point( 144, 419)), // new in R4
             
             (HoverPane(hoverSite,  21,  startButtonPane),           Point(693, 434)),
+
+			(HoverPane(hoverSite,  37,  discordButtonPane),         Point(698, 520)),
 
             (HoverPane(hoverSite,  23,  textStatus),                Point(0, 530)),
             (HoverPane(hoverSite,  23,  textStatus2),               Point(0, 542)),

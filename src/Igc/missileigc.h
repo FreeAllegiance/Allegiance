@@ -86,7 +86,7 @@ class CmissileIGC : public TmodelIGC<ImissileIGC>
 			IsideIGC*   pside = GetSide();
 
 			if (launcher &&
-				(!GetMyMission()->GetMissionParams()->bAllowFriendlyFire) &&
+				(!GetMyMission()->GetMissionParams()->IsFriendlyFireOn()) &&
 				((pside == launcher->GetSide()) || IsideIGC::AlliedSides(pside,launcher->GetSide())) && // TheRock 3/8/09 this check wasn't here
 				(amount >= 0.0f))
 			{

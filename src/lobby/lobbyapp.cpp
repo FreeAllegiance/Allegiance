@@ -12,6 +12,7 @@
 #include <conio.h>
 #include <zreg.h>
 #include "client.h"
+#include "steamkit.h"
 
  // BT - STEAM
 #include "atlenc.h"
@@ -169,17 +170,19 @@ CLobbyApp::CLobbyApp(ILobbyAppSite * plas) :
 
   // Imago 9/14 // BT - STEAM
   m_logonCS = new CRITICAL_SECTION;
+  InitializeCriticalSection(m_logonCS);
+  m_szAuthBypassCDKey[0] = '\0';
 
 #ifdef USECLUB
   m_strSQLConfig.Empty();
 #endif
   // see if we're setup to report to any web servers
   HKEY  hk;
-  if (RegCreateKeyEx(HKEY_LOCAL_MACHINE, HKLM_AllLobby, 0, "", REG_OPTION_NON_VOLATILE, KEY_READ, NULL, &hk, NULL) == ERROR_SUCCESS)
+  if (RegCreateKeyEx(GetServerSettingsRoot(), HKLM_AllLobby, 0, "", REG_OPTION_NON_VOLATILE, KEY_READ, NULL, &hk, NULL) == ERROR_SUCCESS)
   {
     // read AutoUpdate portion of registry
     char szServers[c_cReportServersMax * 17];
-    bool bSuccess = _Module.ReadFromRegistry(hk, true, "GameInfoServers", szServers, 0, true);
+    bool bSuccess = _Module.ReadFromRegistry(hk, true, "GameInfoServers", szServers, 0, !IsLocalTestServer()); // a private test lobby reports to nobody
     if(bSuccess)
     {
       char * token;
@@ -333,7 +336,7 @@ HRESULT CLobbyApp::Init()
   //
   DWORD dw; // Gets result of whether it opened or created...
   HKEY  hk;
-  if (RegCreateKeyEx(HKEY_LOCAL_MACHINE, HKLM_AllLobby, 0, "", REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, NULL, &hk, &dw) == ERROR_SUCCESS)
+  if (RegCreateKeyEx(GetServerSettingsRoot(), HKLM_AllLobby, 0, "", REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, NULL, &hk, &dw) == ERROR_SUCCESS)
   {
     // read AutoUpdate portion of registry
     DWORD dwWantAutoDownload;
@@ -353,7 +356,7 @@ HRESULT CLobbyApp::Init()
     //Imago 8/6/09 We can't use any of these other handy registry functions
     // because we have to be different and read from Allsrv's registry key ;-/
     HKEY  hk;
-    if (RegCreateKeyEx(HKEY_LOCAL_MACHINE, HKLM_AllLobby, 0, "", 
+    if (RegCreateKeyEx(GetServerSettingsRoot(), HKLM_AllLobby, 0, "", 
       REG_OPTION_NON_VOLATILE, KEY_READ, NULL, &hk, NULL) == ERROR_SUCCESS)
     {
 		//Orion ACSS : 2009
@@ -365,25 +368,12 @@ HRESULT CLobbyApp::Init()
 	if (m_dwAuthentication)
 	{
 		HKEY  hk;
-		if (RegCreateKeyEx(HKEY_LOCAL_MACHINE, HKLM_AllLobby, 0, "",
+		if (RegCreateKeyEx(GetServerSettingsRoot(), HKLM_AllLobby, 0, "",
 			REG_OPTION_NON_VOLATILE, KEY_READ, NULL, &hk, NULL) == ERROR_SUCCESS)
 		{
-			if (!_Module.ReadFromRegistry(hk, true, "AUTH_BYPASS_CDKEY", m_szAuthBypassCDKey, NULL)) {
-				uint32_t now = m_timeNow.Now().clock();
-				
-				ZString hashInput = ZString("{481CB2C0-B27D-40D1-A032-7C9A8764D47E}{BAB57D25-A1F2-4F6B-AFBC-5D7226E46113}");
-				int inputlen = hashInput.GetLength();
-				for (int idx = 0; idx < inputlen; idx++) {
-					// char overflow expected
-					m_szAuthBypassCDKey[idx] = hashInput[idx] * now * 17 * 23;
-					// if overflow results in a null, fix it.
-					if (m_szAuthBypassCDKey[idx] == '\0') { 
-						m_szAuthBypassCDKey[idx] = '!';
-					}
-				}
-				// make sure we are still null terminated. 
-				m_szAuthBypassCDKey[MAX_PATH - 1] = '\0'; 
-			}
+			if (!_Module.ReadFromRegistry(hk, true, "AUTH_BYPASS_CDKEY", m_szAuthBypassCDKey, NULL))
+				m_szAuthBypassCDKey[0] = '\0'; // no key is set
+			m_szAuthBypassCDKey[MAX_PATH - 1] = '\0';
 		}
 		RegCloseKey(hk);
 	}
@@ -444,7 +434,7 @@ void CLobbyApp::RollCall()
 }
 
 // BT - STEAM
-void CLobbyApp::CheckAndUpdateDrmHashes(bool forceUpdate)
+void CLobbyApp::CheckAndUpdateDrmHashes(CFMConnection * pcnxnNew)
 {
 	if (strlen(m_szDrmHashFilename) == 0)
 	{
@@ -452,7 +442,7 @@ void CLobbyApp::CheckAndUpdateDrmHashes(bool forceUpdate)
 		char drmHashFilename[MAX_PATH];
 		char drmDownloadUrl[MAX_PATH];
 
-		if (ERROR_SUCCESS == ::RegOpenKeyEx(HKEY_LOCAL_MACHINE, HKLM_AllLobby, 0, KEY_READ, &hKey))
+		if (ERROR_SUCCESS == ::RegOpenKeyEx(GetServerSettingsRoot(), HKLM_AllLobby, 0, KEY_READ, &hKey))
 		{
 			DWORD cbValue = MAX_PATH;
 
@@ -466,13 +456,15 @@ void CLobbyApp::CheckAndUpdateDrmHashes(bool forceUpdate)
 
 			if (strlen(drmHashFilename) == 0)
 			{
-				ZDebugOutput("The DrmHashFile entry is not set. Drm Hash Files will not be relayed to game servers correctly. If you are not using Steam integration, then it is safe to ignore the message.");
+				if (!IsLocalTestServer()) // which doesn't use Steam
+					ZDebugOutput("The DrmHashFile entry is not set. Drm Hash Files will not be relayed to game servers correctly. If you are not using Steam integration, then it is safe to ignore the message.");
 				strcpy(drmHashFilename, "NOTSET");
 			}
 
 			if (strlen(drmDownloadUrl) == 0)
 			{
-				ZDebugOutput("The DrmDownloadUrl entry is not set. Drm Hash Files will not be relayed to game servers correctly. If you are not using Steam integration, then it is safe to ignore the message.");
+				if (!IsLocalTestServer())
+					ZDebugOutput("The DrmDownloadUrl entry is not set. Drm Hash Files will not be relayed to game servers correctly. If you are not using Steam integration, then it is safe to ignore the message.");
 				strcpy(drmDownloadUrl, "NOTSET");
 			}
 
@@ -489,8 +481,17 @@ void CLobbyApp::CheckAndUpdateDrmHashes(bool forceUpdate)
 	if (strcmp(m_szDrmDownloadUrly, "NOTSET") == 0)
 		return;
 
+	if (pcnxnNew)
+	{
+		BEGIN_PFM_CREATE(m_fmServers, pfmUpdateDrmHashes, L, UPDATE_DRM_HASHES)
+			FM_VAR_PARM(m_szDrmDownloadUrly, CB_ZTS)
+		END_PFM_CREATE
+		m_fmServers.SendMessages(pcnxnNew, FM_GUARANTEED, FM_FLUSH);
+		return;
+	}
+
 	FILETIME lastModifiedTime = ZFile::GetMostRecentFileModificationTime(ZString(m_szDrmHashFilename));
-	if (CompareFileTime(&m_lastDrmHashUpdate, &lastModifiedTime) != 0 || forceUpdate == true)
+	if (CompareFileTime(&m_lastDrmHashUpdate, &lastModifiedTime) != 0)
 	{
 		// Push update message to all servers.
 		FedMessaging * pfm = &g_pLobbyApp->GetFMServers();
@@ -518,19 +519,29 @@ int CLobbyApp::Run()
 
   // BT - STEAM
   uint32 unIP = INADDR_ANY;
-  uint32 steamAuthenticationPort = 8766;
-  uint32 gamePort = 27015; // We will manage our own network communications with game clients, so this will not be used directly by us.
-  uint32 masterUpdaterPort = 27016;
+  // The standard game's lobby has 8766, 27015 and 27016, and its server 8766, 27115 and 27116. Ours may run on the same computer.
+  uint32 steamAuthenticationPort = 8768;
+  uint32 gamePort = 27215; // We will manage our own network communications with game clients, so this will not be used directly by us.
+  uint32 masterUpdaterPort = 27216;
   EServerMode eMode = eServerModeAuthenticationAndSecure;
   const char *lobbyVersion = "1.0.0.4";
 
-  if (SteamGameServer_Init(unIP, steamAuthenticationPort, gamePort, masterUpdaterPort, eMode, lobbyVersion) == false)
+  if (IsLocalTestServer())
+  {
+	  eMode = eServerModeNoAuthentication;
+	  steamAuthenticationPort += GetLocalTestPortShift();
+	  gamePort += GetLocalTestPortShift();
+	  masterUpdaterPort += GetLocalTestPortShift();
+  }
+
+  if (StartSteamServer(&SteamGameServer_Init, unIP, steamAuthenticationPort, gamePort, masterUpdaterPort, eMode, lobbyVersion) == false)
   {
 	  printf("failed on steam server init.\n");
 	  exit(-1);
   }
 
-  SteamGameServer()->LogOnAnonymous();
+  if (!IsLocalTestServer())
+	  SteamGameServer()->LogOnAnonymous();
   // End Steam
 
 
@@ -605,7 +616,7 @@ int CLobbyApp::Run()
       if (GetNow() - timeRollCall >= 5.0f)
       {
         RollCall();
-		CheckAndUpdateDrmHashes(false); // BT - STEAM
+		CheckAndUpdateDrmHashes(); // BT - STEAM
         timeRollCall = GetNow();
       }
     }
@@ -630,8 +641,16 @@ int CLobbyApp::OnMessageBox(const char * strText, const char * strCaption, UINT 
 
 PER_SERVER_COUNTERS * CLobbyApp::AllocatePerServerCounters(const char * szServername)
 {
+  char szInstance[MAX_INSTANCE_NAME_LENGTH + 1]; // a longer name isn't counted at all
+  lstrcpyn(szInstance, szServername, sizeof(szInstance));
   PER_SERVER_COUNTERS * pPerServerCounters = (PER_SERVER_COUNTERS *) 
-        m_perfshare.AllocateCounters((CHAR *) "AllLobbyPerServer", (CHAR*) szServername, sizeof(PER_SERVER_COUNTERS));
+        m_perfshare.AllocateCounters((CHAR *) "AllLobbyPerServer", szInstance, sizeof(PER_SERVER_COUNTERS));
+  if (!pPerServerCounters)
+  {
+    // The table is full. These servers share counters that nobody reads, and FreeCounters ignores them.
+    static PER_SERVER_COUNTERS s_countersUnlisted;
+    pPerServerCounters = &s_countersUnlisted;
+  }
   ZeroMemory(pPerServerCounters, sizeof(*pPerServerCounters));  
   return pPerServerCounters;
 }
@@ -896,14 +915,32 @@ void CLobbyApp::SetPlayerMission(const char* szPlayerName, const char* szCDKey, 
   if (szCDKey != NULL)
 	  cdKey = std::string(szCDKey);
 
-  std::string url = std::string(g_pLobbyApp->GetBanCheckUrl()) + "?apiKey=" + g_pLobbyApp->GetApiKey() + "&steamID=" + cdKey;
-  std::string host = url.substr(0, url.find_first_of("/", 8));
-  std::string path = url.substr(url.find_first_of("/", 8));
-  httplib::Client client(host);
+  // Only an answer of 200 with a text in it is a ban.
+  if (g_pLobbyApp->GetBanCheckUrl()[0] != '\0')
+  {
+  int responseCode = 0; // stays so when the service can't be reached
+  std::string response;
+  try
+  {
+    std::string url = std::string(g_pLobbyApp->GetBanCheckUrl()) + "?apiKey=" + EscapeFormField(g_pLobbyApp->GetApiKey())
+      + "&steamID=" + EscapeFormField(cdKey);
+    std::string host = url.substr(0, url.find_first_of("/", 8));
+    std::string path = url.substr(url.find_first_of("/", 8));
+    httplib::Client client(host);
+    client.set_connection_timeout(c_cSecondsWebService); // everyone in the lobby waits for this
+    client.set_read_timeout(c_cSecondsWebService);
 
-  httplib::Result result = client.Get(path);
-  int responseCode = result.value().status;
-  std::string response = result.value().body;
+    httplib::Result result = client.Get(path);
+    if (result)
+    {
+      responseCode = result->status;
+      response = result->body;
+    }
+  }
+  catch (const std::exception & e)
+  {
+    debugf("Ban check failed: %s. Is its address right? It has to start with http://\n", e.what());
+  }
 
   if (responseCode == 200)
   {
@@ -920,6 +957,7 @@ void CLobbyApp::SetPlayerMission(const char* szPlayerName, const char* szCDKey, 
 		  GetSite()->LogEvent(EVENTLOG_WARNING_TYPE, LE_BadCDKey, szCDKey,
 			  pMission->GetServer()->GetConnection()->GetName(), szPlayerName);
 	  }
+  }
   }
 
 
@@ -1004,7 +1042,7 @@ void CLobbyApp::RemovePlayerFromMission(const char* szPlayerName, CFLMission* pM
     }
   }
 
-  m_plas->LogEvent(EVENTLOG_WARNING_TYPE, LE_CantRemovePlayer, szPlayerName, pMission->GetCookie());
+  m_plas->LogEvent(EVENTLOG_WARNING_TYPE, LE_CantRemovePlayer, szPlayerName, pMission ? pMission->GetCookie() : 0); // the game can be gone already
 }
 
 void CLobbyApp::RemoveAllPlayersFromMission(CFLMission* pMission)
@@ -1145,8 +1183,13 @@ void CLobbyApp::BuildStaticCoreInfo()
 
 	// 3. Allocate mem 
 	m_cStaticCoreInfo = CoreList.GetCount();
+	if (m_cStaticCoreInfo > c_cStaticCoresMax)
+		m_cStaticCoreInfo = c_cStaticCoresMax; // all servers together can have more than there are bits for
 	if (m_cStaticCoreInfo)
+	{
 		m_vStaticCoreInfo =  new StaticCoreInfo[m_cStaticCoreInfo];
+		ZeroMemory(m_vStaticCoreInfo, m_cStaticCoreInfo * sizeof(StaticCoreInfo)); // what comes after each text is sent too
+	}
 	else
 		return; // no core, all done
 

@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Helium Run's DirectX 12 renderer: a library that includes nothing from the game. The game doesn't link it; only the engine tests
+  do. It is built in 32-bit with them, and in 64-bit by tools\render12-tests-64bit.cmd. See src\render12\README.md.
+-->
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="FZRetail|Win32">
+      <Configuration>FZRetail</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="FZRetail|x64">
+      <Configuration>FZRetail</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{7C41F0D9-3E8A-4B57-9A26-E15D0B8C6F12}</ProjectGuid>
+    <RootNamespace>Render12</RootNamespace>
+    <Keyword>Win32Proj</Keyword>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseOfMfc>false</UseOfMfc>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="Render12.props" />
+  <PropertyGroup>
+    <OutDir Condition="'$(Platform)' == 'Win32'">..\objs$(PlatformToolset)\$(Configuration)\Render12\</OutDir>
+    <OutDir Condition="'$(Platform)' == 'x64'">..\objs$(PlatformToolset)\$(Configuration)-x64\Render12\</OutDir>
+    <IntDir>$(OutDir)</IntDir>
+    <TargetName>Render12</TargetName>
+    <ShaderDir>$(IntDir)shaders\</ShaderDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <Optimization>MaxSpeed</Optimization>
+      <AdditionalIncludeDirectories>$(ShaderDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <ErrorReporting>None</ErrorReporting>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <!-- AMD's, unmodified, so its warnings are its own -->
+    <ClCompile Include="..\src\render12\D3D12MemoryAllocator\D3D12MemAlloc.cpp">
+      <WarningLevel>Level3</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\src\render12\Memory.cpp" />
+    <ClCompile Include="..\src\render12\Render12.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\src\render12\D3D12MemoryAllocator\D3D12MemAlloc.h" />
+    <ClInclude Include="..\src\render12\Memory.h" />
+    <ClInclude Include="..\src\render12\Render12.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\src\render12\README.md" />
+    <None Include="..\src\render12\shaders\flat.hlsl" />
+  </ItemGroup>
+  <!-- One line for each compiled shader. Its name is also its function in the source file; it becomes <name>.h, holding the
+       compiled shader as g_<name>. -->
+  <ItemGroup>
+    <ShaderVariant Include="FlatVS" Source="..\src\render12\shaders\flat.hlsl" Profile="vs_6_0" />
+    <ShaderVariant Include="ColorPS" Source="..\src\render12\shaders\flat.hlsl" Profile="ps_6_0" />
+    <ShaderVariant Include="NearestPS" Source="..\src\render12\shaders\flat.hlsl" Profile="ps_6_0" />
+    <ShaderVariant Include="SmoothPS" Source="..\src\render12\shaders\flat.hlsl" Profile="ps_6_0" />
+    <ShaderVariant Include="LettersPS" Source="..\src\render12\shaders\flat.hlsl" Profile="ps_6_0" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- A mistake in a shader, or a warning, stops the build -->
+  <Target Name="CompileShaders" BeforeTargets="ClCompile" DependsOnTargets="CheckRender12Packages" Inputs="%(ShaderVariant.Source);$(MSBuildProjectFullPath);$(DxcExe)" Outputs="$(ShaderDir)%(ShaderVariant.Identity).h">
+    <MakeDir Directories="$(ShaderDir)" />
+    <Exec Command="&quot;$(DxcExe)&quot; -nologo -T %(ShaderVariant.Profile) -E %(ShaderVariant.Identity) -WX -Qstrip_debug -Vn g_%(ShaderVariant.Identity) -Fh &quot;$(ShaderDir)%(ShaderVariant.Identity).h&quot; &quot;%(ShaderVariant.Source)&quot;" CustomErrorRegularExpression="error:" StandardOutputImportance="low" />
+  </Target>
+  <Target Name="CleanShaders" AfterTargets="Clean">
+    <RemoveDir Directories="$(ShaderDir)" />
+  </Target>
+</Project>

@@ -2,6 +2,10 @@
 
 #include <shellapi.h>
 #include "cmdview.h"
+#include "maparrows.h"
+#include "teamcolor.h"
+#include "gamefeatures.h"
+#include "localtest.h"
 //#include "console.h"
 #include "trekctrls.h"
 
@@ -12,6 +16,8 @@
 #include "Training.h"
 #include "CommandAcknowledgedCondition.h"
 #include "SteamClans.h" // BT - STEAM
+#include <loadtimer.h>
+#include <bitset>
 
 #include <Delayimp.h>   // For error handling & advanced features
 //#include "..\\icqapi\\ICQAPIInterface.h"
@@ -19,6 +25,15 @@
 class QuickChatNode : public IMDLObject {};
 
 #include "quickchat.h"
+#include "newmessagebox.h"
+#include "newpanels.h"
+#include "hudgrounds.h"
+#include "hudparts.h"
+#include <menusize.h>
+#include <gamesetupkey.h>
+#include <setupplace.h>
+#include <newscreens.h>
+#include <optionhelp.h>
 #include <EngineSettings.h>
 #include <paneimage.h>
 #include <D3DDevice9.h>
@@ -26,6 +41,28 @@ class QuickChatNode : public IMDLObject {};
 #include "FileLoader.h"
 
 #include "Configuration.h"
+
+#include "livewindow.h"
+#include <hangarview.h>
+#include "livebase.h"
+#include "lookhere.h"
+#include "sectorpick.h"
+#include "sectorsight.h"
+#include "panelareas.h"
+#include "gamecontrols.h"
+#include <baselook.h>
+#include "pointerimage.h"
+#include <commandturn.h>
+#include <sectorviews.h>
+#include <oldparts.h>
+#include <flyingtext.h>
+#include <framesteps.h>
+#include <lookcontrols.h>
+#include <orderpick.h>
+#include <openpanels.h>
+#include <startrules.h>
+#include "secondview.h"
+#include "lookpanel.h"
 
 // Tell the linker that my DLL should be delay loaded
 //#pragma comment(linker, "/DelayLoad:icqmapi.dll")
@@ -43,6 +80,8 @@ const float c_nMinFFGain = 0; //Imago
 // -Imago: manual AFK toggle flags for auto-AFK
 extern bool g_bActivity = true;
 extern bool g_bAFKToggled = false;
+
+unsigned g_controlsOpened = 0; // flyingpanels.cpp reads the key again when the menus close
 
 
 
@@ -76,6 +115,8 @@ const float s_fCommandViewDistanceDefault = 6000.0f;
 const float c_fCommandGridRadius = 7500.0f;
 
 const float s_fCommandViewDisplacementMax = 10000.0f;
+const float s_fFreeCameraSpeed = 1500.0f;       // a second to the sides with the keys, and twice that ahead. The wheel: GetFreeCameraNotch
+const float s_fFreeCameraDistance = 300.0f;     // of the point that the free camera turns the rest of the view around
 
 const float s_fExternalViewDistanceMax = 6000.0f;
 const float s_fExternalViewDistanceMin = 100.0f;
@@ -240,7 +281,10 @@ TRef<IMessageBox> CreateMessageBox(
             );
     }
 
-    return CreateMessageBox(GetWindow(), GetModeler(), str, pbutton, false, pbuttonCancel, paintDelay);
+    // a button that the caller made has a picture for the old panel
+    const MessageBoxDrawer fnDraw = pbuttonIn == NULL ? GetWindow()->GetMessageBoxDrawer() : MessageBoxDrawer();
+
+    return CreateMessageBox(GetWindow(), GetModeler(), str, pbutton, false, pbuttonCancel, paintDelay, fnDraw);
 }
 
 ImodelIGC*  GetCurrentTarget(void)
@@ -290,7 +334,8 @@ class   CameraControl
             m_dtAnimate(0.0f),
             m_jiggle(0.0f),
             m_fov(s_fDefaultFOV),
-            m_oldHeadYaw(0.0f)
+            m_oldHeadYaw(0.0f),
+            m_headPitch(0.0f)
         {
             m_orientationHead.Reset();
         }
@@ -301,12 +346,23 @@ class   CameraControl
 
         void    SetHeadOrientation(float    yaw)
         {
-            if (yaw != m_oldHeadYaw)
-            {
-                m_oldHeadYaw = yaw;
-                m_orientationHead.Reset();
-                m_orientationHead.Yaw(-yaw);
-            }
+            if (yaw != m_oldHeadYaw || m_headPitch != 0.0f)
+                SetHeadLook(yaw, 0.0f);
+        }
+
+        // In any direction: yaw to the right, then pitch up, in radians from straight ahead.
+        void    SetHeadLook(float yaw, float pitch)
+        {
+            m_oldHeadYaw = yaw;
+            m_headPitch = pitch;
+            m_orientationHead.Reset();
+            m_orientationHead.Yaw(-yaw);
+            m_orientationHead.Pitch(pitch);
+        }
+
+        float   GetHeadYaw(void) const
+        {
+            return m_oldHeadYaw;
         }
 
         const Orientation&  GetHeadOrientation(void) const
@@ -625,6 +681,7 @@ class   CameraControl
         float           m_fov2;
 
         float           m_oldHeadYaw;
+        float           m_headPitch;
 
         bool            m_bAnimatePosition;
 
@@ -815,6 +872,13 @@ public:
 
     bool OnSuperKeyFilter(IInputProvider* pprovider, const KeyState& ks, bool& fForceTranslate)
     {
+        // before the main menu, the chat and the hangar see the key
+        if (OnBriefingKey(ks))
+            return true;
+        // Esc makes the large sector window small again
+        if (OnSectorEscape(ks))
+            return true;
+
         if (
                ks.bDown
             && m_pmenuQuickChat
@@ -872,6 +936,14 @@ public:
 
     bool OnKeyFilter(IInputProvider* pprovider, const KeyState& ks, bool& fForceTranslate)
     {
+        if (OnGameSetupKey(ks))
+            return true;
+
+        // The lessons go on with the Space bar, as their voices say, whatever the player's own keys do with it
+        if (ks.bDown && ks.vk == VK_SPACE && Training::IsTraining() && GetPopupContainer()->IsEmpty()
+            && (!m_pconsoleImage || !m_pconsoleImage->IsComposing()) && Training::RecordSpaceBar())
+            return true;
+
         if (ks.bDown) {
             TrekKey tk = m_ptrekInput->TranslateKeyMessage(ks);
 
@@ -887,6 +959,13 @@ public:
                 }
                 */
             }
+
+            // over an open popup, the Escape menu itself takes this key
+            if (IsClassicMenuKey(ks.vk, ks.bDown, ks.bShift, ks.bControl, ks.bAlt)
+                && m_screen != ScreenIDSplashScreen && GetPopupContainer()->IsEmpty() && GetMenuEngine() && CanOpenMainMenu()) {
+                ShowClassicMenu();
+                return true;
+            }
         }
 
         return false;
@@ -895,196 +974,7 @@ public:
 
     TRef<KeyboardInputFilter> m_pkeyboardInputFilter;
 
-    //////////////////////////////////////////////////////////////////////////////
-    //
-    // Quick Chat
-    //
-    //////////////////////////////////////////////////////////////////////////////
-
-    class QuickChatMenuCommandSink :
-        public IMenuCommandSink,
-        public ISubmenuEventSink
-    {
-    private:
-        TrekWindowImpl*     m_pwindow;
-        TRef<QuickChatMenu> m_pqcmenu;
-
-    public:
-        QuickChatMenuCommandSink(TrekWindowImpl* pwindow, QuickChatMenu* pqcmenu) :
-            m_pwindow(pwindow),
-            m_pqcmenu(pqcmenu)
-        {
-        }
-
-        void OnMenuCommand(IMenuItem* pitem)
-        {
-            m_pwindow->OnQuickChatMenuCommand(m_pqcmenu, pitem);
-        }
-
-        void OnMenuSelect(IMenuItem* pitem)
-        {
-        }
-
-        void OnMenuClose(IMenu* pmenu)
-        {
-            m_pwindow->OnQuickChatMenuClose(pmenu);
-        }
-
-        TRef<IPopup> GetSubMenu(IMenuItem* pitem)
-        {
-            return m_pwindow->OnQuickChatMenuCommand(m_pqcmenu, pitem);
-        }
-    };
-    friend class QuickChatMenuCommandSink;
-
-    TVector<TRef<SonicChat> > m_vsonicChats;
-    TRef<IMenu>               m_pmenuQuickChat;
-    TRef<QuickChatMenu>       m_pqcmenuMain;
-    TRef<MDLType>             m_pmdlTypeMenu;
-    ChatTarget                m_ctLobbyChat;
-	ObjectID	              m_ctLobbyChatRecip;
-    bool                      m_bQuitComposing;
-
-    void OnQuickChatMenuClose(IMenu* pmenu)
-    {
-        if (pmenu == m_pmenuQuickChat) {
-            m_pmenuQuickChat = NULL;
-
-            if (m_pconsoleImage && m_bQuitComposing)
-                m_pconsoleImage->QuitComposing();
-        }
-    }
-
-    TRef<IPopup> OnQuickChatMenuCommand(QuickChatMenu* pqcmenu, IMenuItem* pmenuItem)
-    {
-        //
-        // Find the QuickChatMenuItem
-        //
-
-        TRef<IObjectList> plist  = pqcmenu->GetItems();
-        QuickChatMenuItem* pitem = (QuickChatMenuItem*)plist->GetNth(pmenuItem->GetID());
-
-        //
-        // Handle the Node
-        //
-
-        QuickChatNode* pnode = pitem->GetNode();
-
-        if (pnode->GetType()->IsTypeOf(m_pmdlTypeMenu)) {
-            //
-            // It's a menu
-            //
-
-            return CreateQuickChatMenu((QuickChatMenu*)pnode);
-        } else {
-            //
-            // It's a command
-            //
-
-            QuickChatCommand* pqcc = (QuickChatCommand*)pnode;
-
-            Training::CommandAcknowledgedCondition::SetCommandAcknowledged (static_cast<char> (pqcc->GetCommandID ()));
-
-            if (m_pconsoleImage)
-            {
-                m_pconsoleImage->SendQuickChat(
-                    pqcc->GetSonicChat()->GetIndex(),
-                    (int)pqcc->GetTargetType(),
-                    (char)pqcc->GetCommandID(),
-                    (short)pqcc->GetAbilityMask()
-                );
-            }
-            else
-            {
-                // if the console is not around, send it to the lobby chat recipient. //Imago #8 7/10
-                trekClient.SendChat(trekClient.GetShip(), m_ctLobbyChat,
-                    m_ctLobbyChatRecip, pqcc->GetSonicChat()->GetIndex(), NULL);
-            }
-
-            m_pmenuQuickChat = NULL;
-
-            //
-            // Close the current menu
-            //
-
-            GetPopupContainer()->ClosePopup(m_pmenuQuickChat);
-
-            return NULL;
-        }
-    }
-
-    void OpenMainQuickChatMenu()
-    {
-        if (m_pconsoleImage)
-            m_pconsoleImage->StartQuickChat(CHAT_NOSELECTION, NA, NULL);
-        OpenQuickChatMenu(m_pqcmenuMain);
-    }
-
-    TRef<IMenu> CreateQuickChatMenu(QuickChatMenu* pqcmenu)
-    {
-        TRef<QuickChatMenuCommandSink> pmenuCommandSinkQuickChat = new QuickChatMenuCommandSink(this, pqcmenu);
-
-        TRef<IMenu> pmenu =
-            CreateMenu(
-                GetModeler(),
-                TrekResources::SmallFont(),
-                pmenuCommandSinkQuickChat
-            );
-
-        TRef<IObjectList> plist = pqcmenu->GetItems();
-
-        plist->GetFirst();
-
-        int index = 0;
-        while (plist->GetCurrent() != NULL) {
-            QuickChatMenuItem* pitem = (QuickChatMenuItem*)plist->GetCurrent();
-
-            QuickChatNode* pnode = pitem->GetNode();
-
-            if (pnode->GetType()->IsTypeOf(m_pmdlTypeMenu)) {
-                pmenu->AddMenuItem(
-                    index,
-                    pitem->GetString(),
-                    (char)pitem->GetChar(),
-                    pmenuCommandSinkQuickChat
-                );
-            } else {
-                pmenu->AddMenuItem(index, pitem->GetString(), (char)pitem->GetChar());
-            }
-
-            index++;
-            plist->GetNext();
-        }
-
-        return pmenu;
-    }
-
-    void OpenQuickChatMenu(QuickChatMenu* pqcmenu)
-    {
-        m_pmenuQuickChat = CreateQuickChatMenu(pqcmenu);
-
-        Point point = Point(10, GetEngine()->GetFullscreenSize().Y() - 10);
-        OpenPopup(m_pmenuQuickChat, Rect(point, point));
-    }
-
-    void CloseQuickChatMenu()
-    {
-        if (m_pmenuQuickChat) {
-            GetPopupContainer()->ClosePopup(m_pmenuQuickChat);
-            m_pmenuQuickChat = NULL;
-        }
-    }
-
-    void InitializeQuickChatMenu()
-    {
-        TRef<INameSpace>  pnsQuickChat = GetModeler()->GetNameSpace("quickchat");
-
-        TRef<IObjectList> plist; CastTo(plist, pnsQuickChat->FindMember("sonicChats"));
-        TLookup<SonicChat, DoSetIndex<SonicChat> >::Parse(plist, 0, m_vsonicChats);
-
-        m_pqcmenuMain  = (QuickChatMenu*)pnsQuickChat->FindMember("mainMenu");
-        m_pmdlTypeMenu = pnsQuickChat->FindType("QuickChatMenu");
-    }
+    #include "quickchatmenu.inl"
 
     //////////////////////////////////////////////////////////////////////////////
     //
@@ -1171,14 +1061,19 @@ public:
     TRef<ModifiableBoolean> m_pboolCenterHUD;
     TRef<ModifiableBoolean> m_pboolTargetHUD;
     TRef<ModifiableNumber>  m_pnumberStyleHUD;
+    bool                    m_bStartedModernHUD = false;    // config.json picked the Modern style
     TRef<ModifiableNumber>  m_pnumberIsGhost;
     TRef<ModifiableNumber>  m_pnumberFlash;
     TRef<ModifiableNumber>  m_pnumberTeamPaneCollapsed;
     TRef<WrapNumber>        m_pwrapNumberStyleHUD;
+    // The parts of the flying screen that can have an older look in the Modern style, in the order of HudStylePart in hudstyles.h
+    TRef<ModifiableNumber>  m_vpnumberPartStyle[(int)HudStylePart::Count];  // what each of them has now, for dialog.mdl. Null if that doesn't need it
+    int                     m_vpartLook[(int)HudStylePart::Count];          // what the player chose
 
 	// #294 - Turkey
 	TRef<ModifiableNumber>		m_pnumberChatLinesDesired;
 	TRef<ModifiableNumber>		m_pnumberChatLines;
+	int							m_cOldChatLinesMost = c_cChatLinesOldMax;	// see LimitOldChat
 	TRef<WrapNumber>			m_pwrapNumberChatLines;
 
     TRef<ModifiableNumber>        m_pchatSize;
@@ -1211,6 +1106,23 @@ public:
     ScreenID             m_screen;
 	TRef<MatrixTransform2> m_pMatrixTransformScreen;
 
+    // The game setup over a waiting room. The screen is null while it isn't open. The mission is kept once made, as the screen's
+    // lists point into it, so it is declared first and goes last.
+    std::unique_ptr<MissionInfo> m_pmissionSetup;
+    TRef<Image>            m_pimageSetup;
+    TRef<Screen>           m_pscreenSetup;
+    TRef<MatrixTransform2> m_pMatrixTransformSetup;
+    ScreenID               m_screenSetup = ScreenIDCombat;
+    ScreenID               m_screenSetupNext = ScreenIDCombat;  // asked for, or ScreenIDCombat if nothing is
+    bool                   m_bCloseSetup = false;
+    bool                   m_bMakingSetup = false;
+    bool                   m_bUnsavedTold = false; // the server knows that Game setup has changes it doesn't have
+    bool                   m_bSetupInHangar = false;            // it is a panel there instead of a screen over the game
+    TRef<ChatListPane>     m_pchatListPaneBehindSetup;
+    int                    m_nSetupRevision = 0;                // what m_pmissionSetup was last made from
+    int                    m_nSetupMembers = 0;
+    FMD_S_MISSIONDEF       m_defSetup;
+
     //
     // Lighting
     //
@@ -1219,6 +1131,7 @@ public:
     Color            m_colorAlt;
     float            m_ambientLevel;
     float            m_ambientLevelBidirectional;
+    bool             m_bLiveBaseLight = false;  // the live base shows, with more light on the dark sides
 
     //
     // The scene
@@ -1226,10 +1139,12 @@ public:
 
     TRef<Camera>           m_pcamera;
     TRef<Camera>           m_pcameraPosters;
+    TRef<Camera>           m_pcameraCockpit;    // in the ship, at the pilot's eye
     //TRef<Camera>           m_pcameraTurret;
 
     TRef<Viewport>         m_pviewport;
     TRef<Viewport>         m_pviewportPosters;
+    TRef<Viewport>         m_pviewportStars;
     //TRef<Viewport>         m_pviewportTurret;
 
     CameraControl          m_cameraControl;
@@ -1244,6 +1159,11 @@ public:
     TRef<WrapGeo>          m_pgeoScene;
 
     TRef<GeoImage>         m_pimageScene;
+    TRef<WrapGeo>          m_pwrapGeoCockpit;
+    TRef<GeoImage>         m_pimageCockpit;
+    TRef<WrapImage>        m_pwrapImageCockpit; // empty except in the cockpit view
+    TRef<Geo>              m_pgeoCockpit;       // for m_strCockpitModel, NULL if that ship has none
+    ZString                m_strCockpitModel;
     TRef<StarImage>        m_pimageStars;
     TRef<GeoImage>         m_pimageEnvironment;
     //TRef<GeoImage>         m_pimageTurret;
@@ -1262,6 +1182,7 @@ public:
     TRef<WrapImage>        m_pwrapImageConsole;
     TRef<WrapImage>        m_pwrapImageHelp;
     TRef<WrapImage>        m_pwrapImageTop;
+    TRef<MatchCount>       m_pmatchCount;
     TRef<ConsoleImage>     m_pconsoleImage;
     TRef<RadarImage>       m_pradarImage;
     TRef<MuzzleFlareImage> m_pmuzzleFlareImage;
@@ -1291,6 +1212,19 @@ public:
     float               m_distanceExternalCamera;
     float               m_distanceCommandCamera;
     float               m_rollCommandCamera;
+    CommandTurn         m_turnCommand;
+    bool                m_bTurningCommand = false;
+    Point               m_pointTurnFrom = Point(0.0f, 0.0f);
+    // What the player did to the view of the sector that shows, see KeepSectorView
+    SectorViews         m_sectorViews;
+    MapPull             m_mapPull;
+    Time                m_timePullHeld;             // the button for it was down then
+    bool                m_bViewMoved = false;       // since it was kept last
+    bool                m_bViewPlaced = false;      // it isn't where it started
+    bool                m_bViewWhole = false;       // "Whole sector" in the command view, and nothing since
+    bool                m_bFreeCamera = false;
+    int                 m_idFollowed = -1;
+    int                 m_idStartsWhole = -1;       // the sector of the base that we came to, which starts with all of it
     bool                m_bEnableDisplacementCommandView;
     int                 m_suicideCount;
     Time                m_suicideTime;
@@ -1308,7 +1242,7 @@ public:
     bool                m_bOverlaysChanged;
 	bool				m_bShowSectorMapPane;
 	bool				m_bShowInventoryPane;
-    bool                m_bFreshInvestmentPane;
+    unsigned            m_freshPanels = 0;
 
 
     //
@@ -1338,6 +1272,7 @@ public:
     //
 
     TRef<IMenu>                m_pmenu;
+    bool                       m_bOldControlsLooked = false; // for the keys of an older Allegiance, once at each start
     TRef<IMenuCommandSink>     m_pmenuCommandSink;
     TRef<ISubmenuEventSink>    m_psubmenuEventSink;
     TRef<IIntegerEventSink>    m_pintegerEventSink;
@@ -1350,6 +1285,16 @@ public:
     TRef<IMenuItem>            m_pitemToggleStars;
     TRef<IMenuItem>            m_pitemToggleEnvironment;
     TRef<IMenuItem>			   m_pitemToggleUseOldUi;
+    TRef<IMenuItem>			   m_pitemToggleNewBaseUi;
+    TRef<IMenuItem>			   m_pitemToggleModernMap;
+    TRef<IMenuItem>			   m_pitemToggleModernChatAndMap;
+    TRef<IMenuItem>			   m_pitemToggleModernMarkerColors;
+    TRef<IMenuItem>			   m_pitemToggleModernParts;
+    TRef<IMenuItem>			   m_pitemToggleModernShips;
+    TRef<IMenuItem>			   m_pitemToggleModernBuy;
+    TRef<IMenuItem>			   m_pitemToggleModernTeams;
+    TRef<IMenuItem>			   m_pitemToggleOriginalColors;
+    TRef<IMenuItem>			   m_pitemToggleLiveBase;
     TRef<IMenuItem>			   m_pitemToggleShowJoystickIndicator;
     TRef<IMenuItem>            m_pitemToggleRoundRadar;
     TRef<IMenuItem>            m_pitemToggleLinearControls;
@@ -1380,6 +1325,8 @@ public:
     TRef<IMenuItem>            m_pitemStyleHUD;
     TRef<IMenuItem>            m_pitemToggleCensorChats;
     TRef<IMenuItem>            m_pitemToggleStickyChase;
+    TRef<IMenuItem>            m_pitemToggleContributeLoot;
+    TRef<IMenuItem>            m_pitemToggleLootSettingPlace;
     TRef<IMenuItem>            m_pitemFilterChatsToAll;
     TRef<IMenuItem>            m_pitemFilterQuickComms;
     TRef<IMenuItem>            m_pitemFilterLobbyChats;
@@ -1452,7 +1399,56 @@ public:
     DWORD m_cVTVersion;
     HWND  m_hwndVTEdit;
 
-    TRef<SimpleModifiableValue<bool>> m_pUseOldUi;
+    std::map<std::string, TRef<Image>> m_pointers;          // by the names in cursor.mdl
+    TRef<SimpleModifiableValue<bool>> m_pUseOldUi;          // false for the newer home screen, the next time it is made
+    bool                              m_bOldHomeMade;       // the home screen made last is the classic one
+    bool                              m_bHomeChangeAsked;   // make the home screen again at the next frame, see UpdateHomeScreen
+    bool                              m_bMakingHomeAgain;   // and now it is being made
+    TRef<SimpleModifiableValue<bool>> m_pUseOldBaseUi;      // false for the new screens at base
+    bool                              m_bNewHangar;         // the hangar opened last is the new one
+    bool                              m_bNewLoadout;        // the same for the loadout
+    TRef<SimpleModifiableValue<bool>> m_pContributeLoot;    // the cash we bring home goes to our commander
+    TRef<SimpleModifiableValue<bool>> m_pLootSettingInHangar; // the new hangar has that setting too, and not only the menu
+    TRef<SimpleModifiableValue<bool>> m_pModernSectorMap;   // the new hangar draws its own sector map
+    TRef<SimpleModifiableValue<bool>> m_pModernChatAndMap;  // the Modern flying screen has its chat bottom left and its map top right
+    TRef<SimpleModifiableValue<bool>> m_pModernMarkerColors; // the radar shows friends in cyan and enemies in pink, in every style
+    TRef<SimpleModifiableValue<bool>> m_pModernPartPictures; // the new loadout shows the cyan ones
+    TRef<SimpleModifiableValue<bool>> m_pModernShipList;    // it lists the locked ships too
+    TRef<SimpleModifiableValue<bool>> m_pModernBuyButton;   // its Buy button says "Ask your team for $N"
+    TRef<SimpleModifiableValue<bool>> m_pModernTeamButtons; // the team screen has two named buttons instead of Balance / Flush
+    TRef<SimpleModifiableValue<bool>> m_pOriginalColors;    // the new screens have the colors of the original game instead of cyan
+    TRef<SimpleModifiableValue<bool>> m_pClassicEscapeMenu; // the Escape key opens the classic menu over the new screens too
+    TRef<SimpleModifiableValue<bool>> m_pLiveBase;          // the new hangar shows the sector outside behind it
+    bool                              m_bLiveBase;          // the new hangar opened last does
+    bool                              m_bHangarInLiveBase;  // the player wants the hangar instead until they launch
+    TRef<SimpleModifiableValue<bool>> m_pOtherSectors;      // see ShowsOtherSectors
+    TRef<IMenuItem>                   m_pitemToggleOtherSectors;
+    TRef<SimpleModifiableValue<bool>> m_pRadarIn3D;         // see ShowsRadarIn3D
+    TRef<IMenuItem>                   m_pitemToggleRadarIn3D;
+    bool                              m_bMapAtLook = false; // see IsMapAtLook
+    float                             m_distanceWholeScene = 0.0f;  // that shows all of the sector we look at in flight
+    Vector                            m_positionWholeScene = Vector::GetZero();     // for m_positionCommandView then
+    Point                             m_sizeWholeScene = Point(0, 0);               // in a picture of this size
+    float                             m_distanceBeforeLook = 0.0f;  // the zoom over our own sector. 0 while we don't look at another one
+    bool                              m_bLiveBaseFailed;    // its script did, so don't try again until the next docking
+    bool                              m_bDropView;          // at the next frame, see KeepsBaseScreen
+    TRef<SimpleModifiableValue<ZString>> m_pHangarPlace;    // what is in the ship's place without the live base, see hangarview.h
+    TRef<LiveWindow>                  m_pliveWindow;
+    bool                              m_bLiveWindow = false; // the new hangar opened last has it
+    StationID                         m_idStationInCommand; // the base we were in when the command view opened, or NA
+    // The view of the whole sector in base (LiveViewFit in livebaserules.h). It is in the middle between the panels until the player moves
+    // it, and zooming in goes to our base.
+    bool                              m_bLiveViewWhole = true;
+    float                             m_distanceLiveView = 0.0f;    // that shows all of it, at the last frame
+    float                             m_shareLiveView = 1.0f;       // GetLiveViewShare, as long as it is in the middle
+    float                             m_liveDoorSpace = 0.0f;       // row and hint above Launch, in design pixels
+    float                             m_shareLivePanel = 0.0f;      // how far it has made room for the investments or the teams
+    float                             m_distanceBeforeBase = s_fCommandViewDistanceDefault; // of the command view in flight, which comes back
+    float                             m_rollBeforeBase = 0.0f;
+    TRef<WrapImage>                   m_pwrapImageLiveSector;
+    TRef<Image>                       m_pimageLiveView;     // that behind the screen of the live base
+    TRef<Image>                       m_pimageInLiveView;   // that screen
+    bool                              m_bColorsChanged;     // load their scripts again at the next frame, see UpdateColors
 
     //
     // Input
@@ -1460,6 +1456,38 @@ public:
 
     TRef<TrekInput> m_ptrekInput;
     bool            m_bEnableVirtualJoystick;
+
+    // Free look, see UpdateFreeLook
+    bool            m_bFreeLook;            // held
+    bool            m_bLookMoved;           // the mouse has moved since, so this is more than a click
+    bool            m_bLookSteering;        // the mouse steers when it doesn't look around
+    bool            m_bLookEngineMouse;     // read from m_pmouse, not from the Windows cursor
+    Point           m_pointLookStart;       // where the mouse was, and goes back to
+    Point           m_pointLookFrom;        // where the next movement is counted from
+    float           m_yawLook;              // to the right, in radians
+    float           m_pitchLook;            // up
+    float           m_secondsLookGlide;     // left until straight ahead, after letting go
+    float           m_yawLookReleased;
+    float           m_pitchLookReleased;
+
+    // Your ship while you look at a sector, see UpdateLook
+    LookControls     m_lookControls;
+    bool             m_bShipViews = false;              // "Debug.ShipViews": the look at another sector in F3 has the four views and the warning
+    LookSharing      m_lookSharingAway = lookKeysFly;   // "LookControls": the way for that
+    LookSharing      m_lookSharing = lookAsToday;       // "Debug.LookControls": the way for every F3, instead of that one
+    bool             m_bLookInOwnSector = false;        // "Debug.LookInOwnSector": F3 is such a look too
+    bool             m_bMapInWindow = false;            // your ship is on the full screen, and the sector in the window
+    SectorID         m_idSectorInWindow = NA;           // the one that m_positionCommandView is for then
+    bool             m_bSwapsLook = false;              // SwapLook changes the view mode, and that doesn't end the look
+    int              m_shipView = c_shipViewAtFirst;    // which of the four the player chose
+    TRef<SecondView>          m_psecondView;
+    ShipViewLayout            m_lookLayout;             // of this frame. Its second picture is empty if there is only one
+    TRef<ModifiableRectValue> m_prectHalf;              // where the large picture goes side by side
+    TRef<WrapImage>           m_pwrapImageLarge;        // cuts it off there
+    bool                      m_bHalfLarge = false;
+    ShipWarningWatch          m_shipWarning;
+    double                    m_secondsHit = -1.0e9;    // when somebody last hit our ship, by the clock of the frames
+
     bool            m_bFlipY;
     bool            m_bEnableFeedback;
     bool            m_bLinearControls;
@@ -2009,12 +2037,12 @@ public:
                 //Player side is the top rank
                 pgrid->SetString(0, 0, c_rank[0]);
                 pgrid->SetString(0, 1, CensorBadWords(psideMe->GetName()));
-                pgrid->SetColor(0, psideMe->GetColor());
+                pgrid->SetColor(0, GetTeamColor(psideMe));
                 info.FillLine(pgrid, 0, psideMe);
 
                 pgrid->SetString(1, 0, c_rank[1]);
                 pgrid->SetString(1, 1, CensorBadWords(psideTop->GetName()));
-                pgrid->SetColor(1, psideTop->GetColor());
+                pgrid->SetColor(1, GetTeamColor(psideTop));
                 info.FillLine(pgrid, 1, psideTop);
             }
             else
@@ -2022,12 +2050,12 @@ public:
                 //Another side is the top rank
                 pgrid->SetString(0, 0, c_rank[0]);
                 pgrid->SetString(0, 1, CensorBadWords(psideTop->GetName()));
-                pgrid->SetColor(0, psideTop->GetColor());
+                pgrid->SetColor(0, GetTeamColor(psideTop));
                 info.FillLine(pgrid, 0, psideTop);
 
                 pgrid->SetString(1, 0, c_rank[myRank - 1]);
                 pgrid->SetString(1, 1, CensorBadWords(psideMe->GetName()));
-                pgrid->SetColor(1, psideMe->GetColor());
+                pgrid->SetColor(1, GetTeamColor(psideMe));
                 info.FillLine(pgrid, 1, psideMe);
             }
         }
@@ -2062,14 +2090,14 @@ public:
                 //Player side is the top rank
                 pgrid->SetString(2, 0, c_rank[0]);
                 pgrid->SetString(2, 1, pshipMe->GetName());
-                pgrid->SetColor(2, psideMe->GetColor());
+                pgrid->SetColor(2, GetTeamColor(psideMe));
                 shipInfo.FillLine(pgrid, 2, pshipMe);
 
                 if (pshipTop)
                 {
                     pgrid->SetString(3, 0, c_rank[1]);
                     pgrid->SetString(3, 1, pshipTop->GetName());
-                    pgrid->SetColor(3, pshipTop->GetSide()->GetColor());
+                    pgrid->SetColor(3, GetTeamColor(pshipTop->GetSide()));
                     shipInfo.FillLine(pgrid, 3, pshipTop);
                 }
                 else
@@ -2086,12 +2114,12 @@ public:
                 //Another side is the top rank
                 pgrid->SetString(2, 0, c_rank[0]);
                 pgrid->SetString(2, 1, pshipTop->GetName());
-                pgrid->SetColor(2, pshipTop->GetSide()->GetColor());
+                pgrid->SetColor(2, GetTeamColor(pshipTop->GetSide()));
                 shipInfo.FillLine(pgrid, 2, pshipTop);
 
                 pgrid->SetString(3, 0, c_pound + ZString(myRank));
                 pgrid->SetString(3, 1, pshipMe->GetName());
-                pgrid->SetColor(3, psideMe->GetColor());
+                pgrid->SetColor(3, GetTeamColor(psideMe));
                 shipInfo.FillLine(pgrid, 3, pshipMe);
             }
         }
@@ -2174,7 +2202,7 @@ public:
 
     bool GetUI()
     {
-        return m_screen != ScreenIDCombat;
+        return m_screen != ScreenIDCombat || IsGameSetupOpen();
     }
 
     void SetScreen(WrapImage* target, Screen* pscreen)
@@ -2263,8 +2291,9 @@ public:
 
 		// kg- #226 main screen stuff here
         debugf("Switched to screen %d\n", s);
-        if (s != m_screen)
+        if (s != m_screen || m_bMakingHomeAgain)
         {
+            DropGameSetup();
 
             if (m_screen == ScreenIDCombat) {
 				// this used to also save the current resolution. Still keeping the other functions.
@@ -2295,6 +2324,7 @@ public:
                 trekClient.RequestViewCluster(NULL);
 				m_pscreen = NULL;
 				m_pimageScreen = NULL;
+                m_freshPanels = 0;
                 m_viewmode = vmUI;
             }
 
@@ -2317,7 +2347,7 @@ public:
                 {
                     SetFocus();
                     m_frameID = 0;
-                    m_pconsoleImage = ConsoleImage::Create(GetEngine(), m_pviewport);
+                    m_pconsoleImage = ConsoleImage::Create(GetEngine(), m_pviewport, *m_pUiEngine);
                     {
                         IsideIGC*   pside = trekClient.GetShip()->GetSide();
                         assert (pside);
@@ -2327,6 +2357,11 @@ public:
                     m_pwrapImageConsole->SetImage(m_pconsoleImage);
 
                     ResetOverlayMask();
+                    m_bHangarInLiveBase = false;
+                    m_bMapAtLook = false;
+                    m_sectorViews.Clear();
+                    m_idStartsWhole = -1;
+                    LiveBaseReader::AskToLook(NULL, NULL);
 
                     SetViewMode(trekClient.GetShip()->GetStation()
                         ? (trekClient.GetShip()->IsGhost() ? vmCommand : vmHangar)
@@ -2342,10 +2377,12 @@ public:
                     InitializeGameStateContainer();
 
                     //
-                    // Bring up the game state pane by default
+                    // Bring up the game state pane by default, but not over the new hangar: it has the old look, and would
+                    // cover the buttons. The key and the menu still open it there.
                     //
 
-                    TurnOnOverlayFlags(ofGameState);
+                    if (!IsShowingNewHangar())
+                        TurnOnOverlayFlags(ofGameState);
                     break;
                 }
 
@@ -2358,7 +2395,7 @@ public:
                     break;
 
                 case ScreenIDGameOverScreen:
-					SetUiScreen(CreateGameOverScreen(GetModeler()));
+					SetUiScreen(CreateGameOverScreen(GetModeler(), GetHomeLook()));
                     break;
 
                 case ScreenIDCreateMission:
@@ -2366,7 +2403,7 @@ public:
                     break;
 
                 case ScreenIDIntroScreen:
-					SetUiScreen(CreateIntroScreen(GetModeler(), *m_pUiEngine, m_pUseOldUi->GetValue()));
+					SetUiScreen(CreateHomeScreen());
                     break;
 
 				case ScreenIDSplashScreen:
@@ -2443,13 +2480,13 @@ public:
 							}
 						}
 						GetWindow()->screen(ScreenIDIntroScreen);
-						SetUiScreen(CreateIntroScreen(GetModeler(), *m_pUiEngine, m_pUseOldUi->GetValue()));
+						SetUiScreen(CreateHomeScreen());
 	                    break;
 					}
 
 
                 case ScreenIDTrainScreen:
-					SetUiScreen(CreateTrainingScreen(GetModeler()));
+					SetUiScreen(CreateTrainingScreen(GetModeler(), GetHomeLook()));
                     break;
 
                 case ScreenIDZoneClubScreen:
@@ -2461,7 +2498,8 @@ public:
                     break;
 
                 case ScreenIDGameStarting:
-					SetUiScreen(CreateGameStartingScreen(GetModeler()));
+					m_pscreenGameStarting = CreateGameStartingScreen(m_pUseOldBaseUi->GetValue() ? NULL : (UiEngine*)m_pUiEngine); // it leads to the hangar
+					SetUiScreen(m_pscreenGameStarting);
                     break;
 
                 case ScreenIDCharInfo:
@@ -2488,7 +2526,7 @@ public:
 						"tm_8_nanite", //TheBored 06-JUL-07: Mish #8 pregame panels.
                     };
 
-					SetUiScreen(CreateTrainingSlideshow (GetModeler (), strNamespace[iMission], iMission));
+					SetUiScreen(CreateTrainingSlideshow (GetModeler (), strNamespace[iMission], iMission, GetHomeLook()));
                     break;
                 }
 
@@ -2511,7 +2549,7 @@ public:
                         "",
                         "tm_6_practice_arena_post" //05-NOV-17: FreeFlight pseudo training mission - use same post slides as tm6 (showing station instead of text in ui-stretch beta)
                     };
-					SetUiScreen(CreatePostTrainingSlideshow (GetModeler (), strNamespace[iMission]));
+					SetUiScreen(CreatePostTrainingSlideshow (GetModeler (), strNamespace[iMission], iMission, GetHomeLook()));
                     break;
                 }
 
@@ -2630,13 +2668,18 @@ public:
         }
     }
 
+    // The arrows, Home and the F keys reach the commands then too: see IsInputEnabled
+    bool IsTypingChat() const
+    {
+        return m_pconsoleImage != NULL && m_pconsoleImage->IsComposing();
+    }
+
     bool IsInputEnabled(int vk)
     {
         return (m_screen != ScreenIDCombat) || IsProbablyNotForChat (vk) || !m_pconsoleImage->IsComposing ();
     }
 
-	// BT - 9/17 - Made this a function to support chaining the opening microsoft splash with the longer classic
-	// allegiance movie. 
+	// Plays a film in a thread of its own. Microsoft's logo film was here too and is out of the game.
 	HANDLE PlayMovieClip(bool playMovies, bool isWindowed, ZString moviePath)
 	{
 		HANDLE hDDVidThread = 0;
@@ -2726,6 +2769,17 @@ public:
 		m_bTrackCommandView(false),
 		m_bQuitComposing(true),
 		m_bEnableVirtualJoystick(false),
+		m_bFreeLook(false),
+		m_bLookMoved(false),
+		m_bLookSteering(false),
+		m_bLookEngineMouse(false),
+		m_pointLookStart(0, 0),
+		m_pointLookFrom(0, 0),
+		m_yawLook(0.0f),
+		m_pitchLook(0.0f),
+		m_secondsLookGlide(0.0f),
+		m_yawLookReleased(0.0f),
+		m_pitchLookReleased(0.0f),
 		m_bFlipY(false),
 		m_bEnableFeedback(true),
 		m_aabmInvest(0),
@@ -2736,11 +2790,36 @@ public:
 		m_bShowInventoryPane(true), // BT - 10/17 - Map and Sector Panes are now shown on launch and remember the pilots settings on last dock. 
 		m_bShowSectorMapPane(true),  // BT - 10/17 - Map and Sector Panes are now shown on launch and remember the pilots settings on last dock. 
         m_pUseOldUi(nullptr),
+        m_bOldHomeMade(true),
+        m_bHomeChangeAsked(false),
+        m_bMakingHomeAgain(false),
+        m_pUseOldBaseUi(nullptr),
+        m_bNewHangar(false),
+        m_bNewLoadout(false),
+        m_pContributeLoot(nullptr),
+        m_pLootSettingInHangar(nullptr),
+        m_pModernSectorMap(nullptr),
+        m_pModernChatAndMap(nullptr),
+        m_pModernMarkerColors(nullptr),
+        m_pModernPartPictures(nullptr),
+        m_pModernShipList(nullptr),
+        m_pModernBuyButton(nullptr),
+        m_pModernTeamButtons(nullptr),
+        m_pOriginalColors(nullptr),
+        m_pClassicEscapeMenu(nullptr),
+        m_pLiveBase(nullptr),
+        m_bLiveBase(false),
+        m_bHangarInLiveBase(false),
+        m_bLiveBaseFailed(false),
+        m_bDropView(false),
+        m_idStationInCommand(NA),
+        m_bColorsChanged(false),
         m_bShowJoystickIndicator(true)
     {
         HRESULT hr;
 
 		debugf("Setting up TrekWindow\n");
+		LogStartupStep("Steam groups asked for");
 
 		// DXHACKS - Could cause issues...
 		// Move this call here, so that engine initialisation is performed *AFTER* we have a valid HWND.
@@ -2750,6 +2829,7 @@ public:
 		m_pmodeler = papp->GetModeler();
 
 		debugf("Setting art path to: %s\n", (PCC) strArtPath);
+		LogStartupStep("engine created");
 
 
         std::vector<ZString> vArtPaths;
@@ -2790,19 +2870,6 @@ public:
             UiEngine::m_stringLogPath = (std::string)"lua.log";
         }
 
-		//Imago 6/29/09 7/28/09 now plays video in thread while load continues // BT - 9/17 - Refactored a bit.
-		HANDLE hDDVidThread = NULL;
-
-		// BT - 9/17 - If you want to re-add an intro movie, you can uncomment this code, but it was causing some people to crash,
-		// and most didn't like having any intro at all. :(
-		// To make a movie that is compatible with the movie player, use this ffmpeg command line: 
-		// ffmpeg.exe -i intro_microsoft_original.avi -q:a 1 -q:v 1 -vcodec mpeg4 -acodec wmav2 intro_microsoft.avi
-        // Rock: Converted to configuration setting
-        if (m_pConfiguration->GetBool("Ui.ShowStartupCreditsMovie", false)->GetValue()) {
-            ZString pathStr = GetModeler()->GetArtPath() + "/intro_microsoft.avi";
-            hDDVidThread = PlayMovieClip(bMovies, CD3DDevice9::Get()->IsWindowed(), pathStr);
-        }
-
 		debugf("Reading FFGain, MouseSensitivity\n");
 
 		m_pnumFFGain = new ModifiableNumber((float)LoadPreference("FFGain", 10000)); //Imago #187 
@@ -2816,6 +2883,7 @@ public:
 		TrekResources::Initialize(GetModeler());
 
 		debugf("performing PostWindowCreationInit.\n");
+		LogStartupStep("fonts loaded");
 
 		// Perform post window creation initialisation. Initialise the time value.
 		PostWindowCreationInit( );
@@ -2897,13 +2965,59 @@ public:
         pnsGamePanes->AddMember("ShowChatHistoryHUD", m_pboolChatHistoryHUD = new ModifiableBoolean(true));
         pnsGamePanes->AddMember("ShowCenterHUD", m_pboolCenterHUD = new ModifiableBoolean(true));
         pnsGamePanes->AddMember("ShowTargetHUD", m_pboolTargetHUD = new ModifiableBoolean(true));
+        // Each is false only while the Modern style's own panel shows instead (flyingpanels.cpp)
+        pnsGamePanes->AddMember("ShowOldTarget", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldTips", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldNews", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldVote", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldOrders", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldLives", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldGauges", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldWeapons", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldChat", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldTyping", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldMap", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldLocation", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldShip", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldVersion", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldBar", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldBack", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldScores", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldState", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldTurretOf", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldInvestments", new ModifiableBoolean(true));
+        pnsGamePanes->AddMember("ShowOldTeams", new ModifiableBoolean(true));
+        TRef<ModifiableBoolean> pboolShowOldWaitingRoom = new ModifiableBoolean(true);  // not in dialog.mdl: see CreateWaitingRoomImage
+        pnsGamePanes->AddMember("ShowOldWaitingRoom", pboolShowOldWaitingRoom);
+        // How much lower the pilot's name for a gunner is, to be under the Modern style's map (flyingpanels.cpp)
+        pnsGamePanes->AddMember("TurretOfDrop", new ModifiableNumber(0));
+        // The same for the parts of an older style that the player has inside that one (MoveOldPanels in flyingpanels.cpp)
+        for (const char* szMove : { "ChatDrop", "MessagesDrop", "TipsRise", "TypingRise", "TargetDrop", "WeaponsRise" })
+            pnsGamePanes->AddMember(szMove, new ModifiableNumber(0));
+        // Where the old waiting-room text starts, also in the older styles
+        TRef<ModifiableNumber> pnumberOldRoomTop = new ModifiableNumber(c_oldRoomTop);
+        pnsGamePanes->AddMember("OldRoomTop", pnumberOldRoomTop);
 
         pnsGamePanes->AddMember(
             "StyleHUD",
             m_pwrapNumberStyleHUD = new WrapNumber(
-                m_pnumberStyleHUD = new ModifiableNumber(atof(LoadPreference("StyleHUD", "0.0")))
+                m_pnumberStyleHUD = new ModifiableNumber(atof(LoadPreference(c_szHudStyleSetting, HudStyleSetting(c_hudStyleAtFirst))))
             )
         );
+        m_bStartedModernHUD = m_pnumberStyleHUD->GetValue() == float(hudModern);
+        for (int i = 0; i < (int)HudStylePart::Count; ++i)
+        {
+            const HudPartLooks& part = c_hudPartLooks[i];
+            m_vpartLook[i] = ReadPartLook((HudStylePart)i, int(atof(LoadPreference(part.szSetting, HudStyleSetting(hudModern)))));
+            if (part.szMember)
+                pnsGamePanes->AddMember(part.szMember, m_vpnumberPartStyle[i] = new ModifiableNumber(m_pnumberStyleHUD->GetValue()));
+        }
+        m_shipView = CleanShipView((int)LoadPreference("ShipView", c_shipViewAtFirst));
+        m_bShipViews = LoadPreference("Debug.ShipViews", c_shipViewsAtFirst) != 0;
+        m_lookSharingAway = std::max(lookKeysFly, CleanLookSharing((int)LoadPreference("LookControls", lookKeysFly)));
+        m_lookSharing = CleanLookSharing((int)LoadPreference("Debug.LookControls", lookAsToday));
+        m_bLookInOwnSector = LoadPreference("Debug.LookInOwnSector", 0) != 0;
+        pnsGamePanes->AddMember("RoundBarsSize", (Number*)GetHudMiddleSizeValue(HudMiddle::RoundBars));
 
 		// #294 - Turkey 
 		m_pnumberChatLinesDesired = new ModifiableNumber(0);
@@ -2923,10 +3037,20 @@ public:
         pnsGamePanes->AddMember("hudColorshadows",m_pcolorHUDshadows       = new ModifiableColorValue(Color::Black()));
         pnsGamePanes->AddMember("targetHudColor", m_pcolorTargetHUD = new ModifiableColorValue(Color::Black()));
 
-        pnsGamePanes->AddMember("SFXGain", m_pnumSFXGain =
-            new ModifiableNumber(-(float)LoadPreference("SFXGain", 8)));
+        int gainEffects = LoadPreference("SFXGain", c_gainEffectsStart);
+        if (!LoadPreference("EffectsStartLowered", 0))
+        {
+            // once, so that whoever chooses that level later keeps it
+            const int gainSaved = gainEffects;
+            gainEffects = GetFirstEffectsGain(gainSaved);
+            if (gainEffects != gainSaved)
+                SavePreference("SFXGain", (DWORD)gainEffects);
+            SavePreference("EffectsStartLowered", (DWORD)1);
+            debugf("Sound: the effects start at -%d dB, and -%d dB was saved\n", gainEffects, gainSaved);
+        }
+        pnsGamePanes->AddMember("SFXGain", m_pnumSFXGain = new ModifiableNumber(-(float)gainEffects));
         pnsGamePanes->AddMember("VoiceOverGain", m_pnumVoiceOverGain =
-            new ModifiableNumber(-(float)LoadPreference("VoiceOverGain", 13)));
+            new ModifiableNumber(-(float)LoadPreference("VoiceOverGain", 20)));  // it was 13
         pnsGamePanes->AddMember("MutexSal", m_psoundmutexSal);
         pnsGamePanes->AddMember("MutexVO", m_psoundmutexVO);
 
@@ -2943,6 +3067,8 @@ public:
 
         // initialize for chase view
         m_turnRateSampleIndex = 0;
+        for (TurnRateSample& sample : m_turnRateSamples)
+            sample = { { 0.0f, 0.0f, 0.0f }, Time(0) };
 
         pnsGamePanes->AddMember(
             "targetGeo",
@@ -2986,13 +3112,6 @@ public:
         //
 
         InitializeImages();
-		
-		if (hDDVidThread != NULL) { //imago 7/29/09 intro.avi
-			if (!CD3DDevice9::Get()->IsWindowed()) {
-				CD3DDevice9::Get()->ResetDevice(false,800,600,g_DX9Settings.m_refreshrate);
-			}
-		}
-
         // display load preferences
         GetEngine()->SetAA(uint32_t(LoadPreference("UseAntialiasing", uint32_t(0)))); // Student 8/11/2022 load anti-aliasing preference
 
@@ -3004,6 +3123,7 @@ public:
         //
 
         DWORD dwSoundInitStartTime = timeGetTime();
+        LogStartupStep("cursor and panes set up");
 
 		m_bUseDSound8 = LoadPreference("UseDSound8", true);
 
@@ -3026,11 +3146,18 @@ public:
 
         ZSucceeded(m_pSoundEngine->SetListener(new CameraListener(m_cameraControl)));
 
-        InitializeSoundTemplates();
+        LogStartupStep("sound engine created");
 
+        UiEngine::SetSoundGain(m_pnumSFXGain);
         m_pUiEngine = UiEngine::Create(this, m_pengine, m_pSoundEngine, [this](std::string strWebsite) {
             this->ShowWebPage(strWebsite.c_str());
         });
+
+        // Reading the sounds takes most of a first start, so this is the last moment before a long wait
+        ShowStartPicture();
+
+        InitializeSoundTemplates();
+        LogStartupStep("sounds read");
 
         //
         // Load the Quick Chat Info
@@ -3039,6 +3166,7 @@ public:
         InitializeQuickChatMenu();
 
         debugf("Time initializing sound: %d ms\n", timeGetTime() - dwSoundInitStartTime);
+        LogStartupStep("quick chat loaded");
 
         //
         // Load Input toggles
@@ -3051,10 +3179,33 @@ public:
 		m_iMouseAccel			 = LoadPreference("MouseAcceleration",     0) % 3; // Imago #215 //#282 bugfix
 		m_iWheelDelay			 = LoadPreference("WheelDelay",            2) % 5; //Spunky #282
 
-        m_pUseOldUi = m_pConfiguration->GetBool("Ui.UseOldUi", true);
-        if (m_pUseOldUi->GetValue() == false) {
-            m_pUseOldUi->SetValue(true);
+        m_pUseOldUi = m_pConfiguration->GetBool(c_szClassicHomeSetting, false);
+        m_pUseOldBaseUi = m_pConfiguration->GetBool("Ui.UseOldBaseUi", false);
+        m_pContributeLoot = m_pConfiguration->GetBool("Game.ContributeLoot", true);
+        m_pLootSettingInHangar = m_pConfiguration->GetBool("Ui.LootSettingInHangar", true);
+        m_pModernSectorMap = m_pConfiguration->GetBool("Ui.ModernSectorMap", true);
+        m_pModernChatAndMap = m_pConfiguration->GetBool("Ui.ModernChatAndMap", true);
+        m_pModernMarkerColors = m_pConfiguration->GetBool("Ui.ModernMarkerColors", false);
+        m_pModernPartPictures = m_pConfiguration->GetBool("Ui.ModernPartPictures", false);
+        m_pModernShipList = m_pConfiguration->GetBool("Ui.ModernShipList", true);
+        m_pModernBuyButton = m_pConfiguration->GetBool("Ui.ModernBuyButton", true);
+        m_pModernTeamButtons = m_pConfiguration->GetBool("Ui.ModernTeamButtons", true);
+        m_pOriginalColors = m_pConfiguration->GetBool("Ui.OriginalColors", true);
+        m_pLiveBase = m_pConfiguration->GetBool("Ui.LiveBase", true);
+        // the Modern map was always open there before it was a choice of its own
+        m_pHangarPlace = m_pConfiguration->GetString("Ui.HangarPlace",
+            GetHangarPlace(m_pModernSectorMap->GetValue() ? HangarView::SectorMap : HangarView::Ship));
+        m_pOtherSectors = m_pConfiguration->GetBool("Ui.OtherSectors", true);
+        m_pRadarIn3D = m_pConfiguration->GetBool("Ui.RadarIn3D", true);
+        // Once, everyone gets the live sector behind the new hangar, also those who had chosen the ship before the orders were there. It
+        // changes nothing for the classic hangar.
+        TRef<SimpleModifiableValue<bool>> pLiveSectorShown = m_pConfiguration->GetBool("Ui.LiveSectorShown", false);
+        if (!pLiveSectorShown->GetValue()) {
+            pLiveSectorShown->SetValue(true);
+            m_pLiveBase->SetValue(true);
         }
+        m_pClassicEscapeMenu = m_pConfiguration->GetBool("Ui.ClassicEscapeMenu", false);
+        UiEngine::SetOriginalColors(m_pOriginalColors->GetValue());
 
         m_bShowJoystickIndicator = (LoadPreference("ShowJoystickIndicator", 1) != 0);
 
@@ -3085,6 +3236,7 @@ public:
 
         m_pviewport        = new Viewport(m_pcamera,        GetRenderRectValue());
         m_pviewportPosters = new Viewport(m_pcameraPosters, GetRenderRectValue());
+        m_pviewportStars   = new Viewport(m_pcameraPosters, GetRenderRectValue()); // the same, see SetViewPlace
         //m_pviewportTurret  = new Viewport(m_pcameraTurret,  GetRenderRectValue());
 
         //
@@ -3125,6 +3277,25 @@ public:
         UpdateBidirectionalLighting();
 
         //
+        // The cockpit around the pilot. It has its own camera, as it is far closer than anything the scene shows. The
+        // light is fixed to the ship, so that the frame can be seen wherever the sun is.
+        //
+
+        m_pcameraCockpit = new Camera();
+        m_pcameraCockpit->SetZClip(0.05f, 20.0f);
+        m_pcameraCockpit->SetFOV(s_fDefaultFOV);
+        m_pimageCockpit =
+            new GeoImage(
+                m_pwrapGeoCockpit = new WrapGeo(Geo::GetEmpty()),
+                new Viewport(m_pcameraCockpit, GetRenderRectValue()),
+                true
+            );
+        m_pimageCockpit->SetLightDirection(Vector(0.3f, 1.0f, 0.6f));
+        m_pimageCockpit->SetLight(Color(0.5f, 0.5f, 0.5f), Color(0.2f, 0.2f, 0.25f));
+        m_pimageCockpit->SetAmbientLevel(0.25f);
+        m_pwrapImageCockpit = new WrapImage(Image::GetEmpty());
+
+        //
         // The environment sphere
         //
 
@@ -3149,7 +3320,7 @@ public:
         // The background stars
         //
 
-        m_pimageStars = StarImage::Create(m_pviewportPosters, 500);
+        m_pimageStars = StarImage::Create(m_pviewportStars, 500);
 
         //
         // The Lens Flare
@@ -3171,6 +3342,7 @@ public:
 
         m_pgroupImageHUD = new GroupImage();
 
+        m_pgroupImageHUD->AddImage(CreateLookHereImage(m_pviewport));
         m_pgroupImageHUD->AddImage(CreateIndicatorImage(GetModeler(), m_pviewport, GetTime()));
         m_pgroupImageHUD->AddImage(m_pwrapImageRadar   = new WrapImage(m_pradarImage));
         //m_pgroupImageHUD->AddImage(m_pwrapImageTurret = new WrapImage(Image::GetEmpty()));
@@ -3212,6 +3384,7 @@ public:
         m_pgroupImage3D = new GroupImage();
 
         m_pgroupImage3D->AddImage(m_pwrapImageHudGroup   );
+        m_pgroupImage3D->AddImage(m_pwrapImageCockpit    );
         m_pgroupImage3D->AddImage(m_pmuzzleFlareImage    );
 		//m_pgroupImage3D->AddImage(m_pwrapImageLensFlare  ); // Your_Persona: this line was moved down one line to move it up in the draw order.
         m_pgroupImage3D->AddImage(m_pwrapImageScene      );
@@ -3221,13 +3394,25 @@ public:
 
         m_pgroupImage3D->AddImage(m_pwrapImageEnvironment);
 
+        // The same without the ship and its display, for the hangar
+        TRef<GroupImage> pgroupSector = new GroupImage();
+        pgroupSector->AddImage(m_pwrapImageScene);
+        pgroupSector->AddImage(m_pwrapImageLensFlare);
+        pgroupSector->AddImage(m_pwrapImagePosters);
+        pgroupSector->AddImage(m_pwrapImageStars);
+        pgroupSector->AddImage(m_pwrapImageEnvironment);
+        m_pliveWindow = new LiveWindow(pgroupSector);
+
         m_pwrapImageConsole     = new WrapImage(Image::GetEmpty());
         m_pwrapImageBackdrop    = new WrapImage(m_pgroupImage3D);
 
         m_pgroupImageGame = new GroupImage();
 
         m_pgroupImageGame->AddImage(m_pwrapImageConsole);
-        m_pgroupImageGame->AddImage(m_pwrapImageBackdrop);
+        m_pgroupImageGame->AddImage(CreateWaitingRoomImage(m_pviewport, GetTime(), pboolShowOldWaitingRoom, pnumberOldRoomTop));
+        m_psecondView = SecondView::Create(GetModeler(), GetTime(), m_debrisDensity);
+        m_pgroupImageGame->AddImage(m_psecondView->GetImage());
+        m_pgroupImageGame->AddImage(m_pwrapImageLarge = new WrapImage(m_pwrapImageBackdrop));
         m_pgroupImageGame->AddImage(m_pimageBlack       );
 
 
@@ -3235,6 +3420,7 @@ public:
         // Initialize IGC
         //
 
+        LogStartupStep("3D scene set up");
         trekClient.Initialize(Time::Now());
 
         //
@@ -3246,6 +3432,7 @@ public:
         //
         // Initialize VT.
         //
+        LogStartupStep("controls set up");
 
         m_cVTVersion = 0;
         m_hwndVTEdit = ::CreateWindow(TEXT("EDIT"),
@@ -3314,7 +3501,7 @@ public:
 		ToggleFilterLobbyChats(LoadPreference("FilterLobbyChats", 0)); //TheBored 25-JUN-07: Mute lobby chat patch // mmf 04/08 default this to 0
 
 		// #294 - Turkey
-		SetChatLines(LoadPreference("ChatLines", 7));
+		SetChatLines(LoadPreference("ChatLines", c_cChatLinesStart));
 
         SetChatFontSize(LoadPreference("ChatSize", 2));
 
@@ -3329,22 +3516,18 @@ public:
 
         // initialize the bad words filters
         LoadBadWords ();
+        LogStartupStep("settings and help loaded");
 
         m_pmissileLast = 0;
 
         //
         // intro.avi video moved up
         //
-		TRef<Screen> introscr = CreateIntroScreen(GetModeler(), *m_pUiEngine, m_pUseOldUi->GetValue());
+		TRef<Screen> introscr = CreateHomeScreen();
 		SetUiScreen(introscr);
+        LogStartupStep("home screen built");
         m_screen = ScreenIDIntroScreen;
         RestoreCursor();
-
-        // if the startup credits are running, wait.
-        if (hDDVidThread != NULL) {
-            WaitForSingleObject(hDDVidThread, INFINITE);
-            CloseHandle(hDDVidThread);
-        }
 
         auto pShowIntroMovie = m_pConfiguration->GetBool("Ui.ShowStartupIntroMovie", false);
         if (pShowIntroMovie->GetValue()) {
@@ -3354,10 +3537,10 @@ public:
             ZString pathMovieStr = "";
 
             // To make a movie that is compatible with the movie player, use this ffmpeg command line: 
-            // ffmpeg.exe -i intro_microsoft_original.avi -q:a 1 -q:v 1 -vcodec mpeg4 -acodec wmav2 intro_microsoft.avi
+            // ffmpeg.exe -i original.avi -q:a 1 -q:v 1 -vcodec mpeg4 -acodec wmav2 intro_movie.avi
             pathMovieStr = GetModeler()->GetArtPath() + "/intro_movie.avi";
 
-            hDDVidThread = PlayMovieClip(bMovies, CD3DDevice9::Get()->IsWindowed(), pathMovieStr);
+            HANDLE hDDVidThread = PlayMovieClip(bMovies, CD3DDevice9::Get()->IsWindowed(), pathMovieStr);
 
             if (hDDVidThread != NULL)
             {
@@ -3380,6 +3563,8 @@ public:
         m_pgroupImage = new GroupImage();
         m_pgroupImage->AddImage(m_pjoystickImage);
         m_pgroupImage->AddImage(m_pwrapImageLOD);
+        m_pmatchCount = CreateMatchCount(GetScreenRectValue());
+        m_pgroupImage->AddImage(m_pmatchCount->GetImage());
         m_pgroupImage->AddImage(GetPopupContainer()->GetImage());
         m_pgroupImage->AddImage(m_pwrapImageHelp);
         m_pgroupImage->AddImage(m_pwrapImageTop);
@@ -3397,20 +3582,33 @@ public:
         }
     }
 
+    // With the newer home screen or the Modern style, so that the pointer doesn't change between screens
+    bool WantsModernPointers()
+    {
+        return (m_pUseOldUi && !m_pUseOldUi->GetValue()) || IsModernHUD();
+    }
+
+    Image* GetPointerImage(const char* pszCursor)
+    {
+        TRef<Image>& pimage = m_pointers[pszCursor];
+        if (!pimage)
+        {
+            TRef<Image> pimageOld;
+            CastTo(pimageOld, (Value*)GetModeler()->GetNameSpace("cursor")->FindMember(pszCursor));
+            assert(pimageOld);
+            pimage = CreatePointerImage(pszCursor, pimageOld, [this]() { return WantsModernPointers(); });
+        }
+        return pimage;
+    }
+
     void RestoreCursor()
     {
-        TRef<Image> pimageCursor;
-        CastTo(pimageCursor, (Value*)GetModeler()->GetNameSpace("cursor")->FindMember(m_pszCursor));
-        assert(pimageCursor);
-        SetCursorImage(pimageCursor);
+        SetCursorImage(GetPointerImage(m_pszCursor));
     }
 
     void SetWaitCursor()
     {
-        TRef<Image> pimageCursor;
-        CastTo(pimageCursor, (Value*)GetModeler()->GetNameSpace("cursor")->FindMember(AWF_CURSOR_WAIT));
-        assert(pimageCursor);
-        SetCursorImage(pimageCursor);
+        SetCursorImage(GetPointerImage(AWF_CURSOR_WAIT));
     }
 
     void SavePreference(const ZString& szName, DWORD dwValue)
@@ -3466,7 +3664,11 @@ public:
         RemoveKeyboardInputFilter(GetPopupContainer());
         RemoveKeyboardInputFilter(m_pkeyboardInputFilter);
 
+        if (m_pscreen)
+            m_pscreen->OnClose();
+
         trekClient.Terminate();
+        trekClient.DisconnectLobby(); // still connected during a game, see LoginHelper::KeepLobbyForGame
 
 		//imago removed for Visual Studio 2008 Express users (lacks ATL/COM) - we're not using TM7 anyways 6/22/09
         // clean up after the training mission if we need to
@@ -3476,6 +3678,7 @@ public:
         m_mapAnimatedImages.SetEmpty();
 
         TerminateGameStateContainer();
+        DropGameSetup();
         m_pwrapImageTop->SetImage(Image::GetEmpty());
         m_pimageScreen     = NULL;
         m_pscreen          = NULL;
@@ -3497,6 +3700,11 @@ public:
         m_pcameraPosters     = NULL;
         //m_pcameraTurret      = NULL;
         m_pimageScene        = NULL;
+        m_pcameraCockpit     = NULL;
+        m_pwrapGeoCockpit    = NULL;
+        m_pimageCockpit      = NULL;
+        m_pwrapImageCockpit  = NULL;
+        m_pgeoCockpit        = NULL;
         m_pgeoDebris         = NULL;
         m_pimageStars        = NULL;
         m_pimageEnvironment  = NULL;
@@ -3512,6 +3720,8 @@ public:
         m_pradarImage        = NULL;
         m_pgroupImage        = NULL;
         m_pgroupImage3D      = NULL;
+        m_pliveWindow        = NULL;
+        DropLiveView();
         m_pconsoleImage = NULL;
 
         m_vSoundMap.SetEmpty();
@@ -3520,7 +3730,9 @@ public:
         m_psoundmutexSal->Reset();
         m_psoundmutexVO->Reset();
 
+        m_pmatchCount = NULL;
         m_pUiEngine = NULL;
+        UiEngine::SetSoundGain(NULL);
         m_pSoundEngine = NULL;
         m_ptrekInput = NULL;
     }
@@ -3639,35 +3851,101 @@ public:
             SetLightDirection(pcluster->GetLightDirection());
             UpdateBidirectionalLighting();
 
-            // show the 3D view
-            m_pwrapImageBackdrop->SetImage(m_pgroupImage3D);
-
-            // if they switched away from command view before the cluster could be displayed...
-            if (trekClient.GetViewCluster() && (m_viewmode == vmHangar || m_viewmode == vmLoadout))
+            if (KeepsBaseScreen())
             {
-                // put them back in command mode
-                SetViewMode(vmCommand);
+                // the live base asked for this view, and nobody left the command view
+            }
+            else
+            {
+                // show the 3D view
+                m_pwrapImageBackdrop->SetImage(m_pgroupImage3D);
+
+                // if they switched away from command view before the cluster could be displayed...
+                if (trekClient.GetViewCluster() && (m_viewmode == vmHangar || m_viewmode == vmLoadout))
+                {
+                    // put them back in command mode
+                    SetViewMode(vmCommand);
+                }
             }
         }
+        else if (IsShowingLiveBase())
+            ShowLiveView();
 
         m_pnumberIsGhost->SetValue(trekClient.GetShip()->IsGhost() ? 1.0f : 0.0f);
     }
 
+    // The new hangar's screen in front of the sector that shows, if there is one. The screen stays where it is when that changes, so a
+    // button that is held down isn't lost.
+    void ShowLiveView()
+    {
+        if (!m_pimageScreen || !m_pconsoleImage)
+            return; // another screen of the game is about to open
+        if (!m_pwrapImageLiveSector)
+            m_pwrapImageLiveSector = new WrapImage(Image::GetEmpty());
+        m_pwrapImageLiveSector->SetImage(trekClient.GetCluster() ? (Image*)m_pgroupImage3D : Image::GetEmpty());
+        if (!m_pimageLiveView || m_pimageInLiveView != m_pimageScreen)
+        {
+            // between the panels the mouse picks ships and gives orders, as in the command view
+            m_pimageLiveView = new GroupImage(PanelAreas::CreateWatchedImage(m_pimageScreen), m_pconsoleImage->CreateSpacePick(),
+                m_pwrapImageLiveSector);
+            m_pimageInLiveView = m_pimageScreen;
+        }
+        if (m_pwrapImageBackdrop->GetImage() != m_pimageLiveView)
+            m_pwrapImageBackdrop->SetImage(m_pimageLiveView);
+    }
+
+    void DropLiveView()
+    {
+        m_pwrapImageLiveSector = NULL;
+        m_pimageLiveView = NULL;
+        m_pimageInLiveView = NULL;
+    }
+
+    // For a sector that the server just started to show us. With the live base chosen, it can be the one that it asked for, and the player
+    // can have opened the loadout or the hangar before that came. Then it goes away again, but not from inside this change.
+    bool KeepsBaseScreen()
+    {
+        if (IsShowingNewLoadout() && HasShipSector(m_pscreen) && trekClient.GetViewCluster())
+            return true; // it shows the sector in a window of its own
+        const HangarView view = GetChosenHangarView();
+        if ((view != HangarView::LiveSector && view != HangarView::LiveWindow) || m_pUseOldBaseUi->GetValue() || !m_pimageScreen
+            || !trekClient.GetViewCluster())
+            return false;
+        if (IsShowingLiveWindow())
+            return true; // it draws the sector itself
+        if (IsShowingLiveBase())
+            ShowLiveView();
+        else if (m_viewmode == vmLoadout || IsShowingNewHangar())
+            m_bDropView = true;
+        else
+            return false;
+        return true;
+    }
+
     void UpdateBackdropCentering()
     {
-        //kg- #226 - todo -factorize with above code
         if (m_pimageScreen)
+            CenterScreen(m_pscreen, m_pMatrixTransformScreen);
+        if (m_pscreenSetup)
+            CenterScreen(m_pscreenSetup, m_pMatrixTransformSetup);
+        if (m_pscreenLaunchCover)
+            CenterScreen(m_pscreenLaunchCover, m_pMatrixTransformCover);
+    }
+
+    void CenterScreen(Screen* pscreen, MatrixTransform2* ptransform)
+    {
+        //kg- #226 - todo -factorize with above code
         {
             // center the pane on the screen
             const Rect& rectScreen = GetScreenRectValue()->GetValue();
             Point sizeScreenBeforeScaling;
-            if (m_pscreen->GetPane())
+            if (pscreen->GetPane())
             {
-                const WinPoint& sizePane = m_pscreen->GetPane()->GetSize();
+                const WinPoint& sizePane = pscreen->GetPane()->GetSize();
                 sizeScreenBeforeScaling = Point(sizePane.X(), sizePane.Y());
             }
-            else if (m_pscreen->GetImage()) {
-                sizeScreenBeforeScaling = m_pscreen->GetImage()->GetBounds().GetRect().Size();
+            else if (pscreen->GetImage()) {
+                sizeScreenBeforeScaling = pscreen->GetImage()->GetBounds().GetRect().Size();
             }
 
 			float scale;
@@ -3683,12 +3961,17 @@ public:
 			matrix.SetScale(Point(scale, scale));
 			matrix.Translate(pointTranslate);
 
-			m_pMatrixTransformScreen->SetValue(matrix);
+			ptransform->SetValue(matrix);
 		}
 	}
 
 	void contextAcceptPlayer()
 	{
+		if (IsWaitingToPlay())
+		{
+			AnswerPick(contextPlayerInfo, true);
+			return;
+		}
 		trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
         BEGIN_PFM_CREATE(trekClient.m_fm, pfmPosAck, C, POSITIONACK)
         END_PFM_CREATE
@@ -3699,6 +3982,11 @@ public:
 
 	void contextRejectPlayer()
 	{
+		if (IsWaitingToPlay())
+		{
+			AnswerPick(contextPlayerInfo, false);
+			return;
+		}
 		// if we are booting a player who is already on our team...
        if (contextPlayerInfo->SideID() == trekClient.GetSideID())
         {
@@ -3721,12 +4009,44 @@ public:
 
 	void contextMakeLeader()
 	{
-		trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+		MakeLeader(contextPlayerInfo);
+	}
+
+    void MakeLeader(PlayerInfo* pplayer)
+    {
+        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
         BEGIN_PFM_CREATE(trekClient.m_fm, pfmSetTeamLeader, CS, SET_TEAM_LEADER)
         END_PFM_CREATE
         pfmSetTeamLeader->sideID = trekClient.GetSideID();
-        pfmSetTeamLeader->shipID = contextPlayerInfo->ShipID();
-	}
+        pfmSetTeamLeader->shipID = pplayer->ShipID();
+    }
+
+    bool IsOtherPlayer(PlayerInfo* pplayer)
+    {
+        return pplayer && trekClient.MyMission() && trekClient.MyPlayerInfo() && pplayer != trekClient.MyPlayerInfo() && pplayer->IsHuman();
+    }
+
+    bool CanHandOverCommand(PlayerInfo* pplayer)
+    {
+        return IsOtherPlayer(pplayer) && trekClient.MyMission()->GetCommandSide(trekClient.GetShipID()) != NA
+            && pplayer->SideID() == trekClient.GetSideID();
+    }
+
+    bool CanMakeOwner(PlayerInfo* pplayer)
+    {
+        return IsOtherPlayer(pplayer) && trekClient.MyMission()->IsOwnedByPlayer() && trekClient.MyPlayerInfo()->IsMissionOwner();
+    }
+
+    void MakeOwner(PlayerInfo* pplayer)
+    {
+        if (!CanMakeOwner(pplayer))
+            return;
+        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+        BEGIN_PFM_CREATE(trekClient.m_fm, pfmSetMissionOwner, CS, SET_MISSION_OWNER)
+        END_PFM_CREATE
+        pfmSetMissionOwner->sideID = pplayer->SideID();
+        pfmSetMissionOwner->shipID = pplayer->ShipID();
+    }
 
 	void contextMute()
 	{
@@ -3821,6 +4141,14 @@ public:
     {
         m_pradarImage->SetRadarLOD (static_cast<RadarImage::RadarLOD> (radarMode));
         m_radarCockpit = radarMode;
+    }
+
+    void             SetCommandNames(int level)
+    {
+        m_radarCommand = level;
+        if (GetViewMode() == vmCommand || IsShowingLiveBase())
+            m_pradarImage->SetRadarLOD(static_cast<RadarImage::RadarLOD>(level));
+        SavePreference("RadarLOD", (DWORD)level);
     }
 
     AsteroidAbilityBitMask  GetInvestAsteroid(void) const { return m_aabmInvest; }
@@ -3950,6 +4278,18 @@ public:
     #define idmToggleEnableFeedback        631
     #define idmMaxTextureSize              632 // yp Your_Persona August 2 2006 : MaxTextureSize Patch
     #define idmPings                       633 // w0dk4 player-pings feature
+    #define idmHangar                      634 // back to base in a waiting room
+    #define idmToggleContributeLoot        643 // whether docked cash goes to the commander
+    #define idmStartMatch                  650 // ends a waiting room and starts its match
+    #define idmGameSetup                   651 // the classic setup screens over a waiting room
+    #define idmVolunteer                   652 // to command a team in the match after a waiting room
+    #define idmDecline                     653
+    #define idmYourTeam                    654 // these three are submenus
+    #define idmJoinFriend                  655
+    #define idmTeamPlayers                 656
+    #define idmPickAutoAccept              657
+    #define idmReady                       658 // for the match after a waiting room
+    #define idmLeaveGameSetup              659 // from those screens back to the waiting room
     /* pkk May 6th: Disabled bandwidth patch
     #define idmBandwidth		       634 // w0dk4 June 2007: Bandwith Patch */
     #define	idmMuteFilterOptions		 635 //TheBored 30-JUL-07: Filter Unknown Chat patch
@@ -3995,6 +4335,16 @@ public:
 	#define idmContextDockDrone		815
 	//Xynth #197 8/2010
 	#define idmContextChat			816
+	#define idmContextMakeOwner		831 // of a waiting-room game
+	#define idmContextJoinFriend	832 // in a waiting room
+
+	// one for each team or player in those submenus
+	#define idmPickAnyTeam		1100
+	#define idmPickTeam0		1101
+	#define idmJoinFriend0		1200
+	#define idmAcceptPick0		1300
+	#define idmRejectPick0		1400
+	#define idmPicksEnd			1500
 
 	//Imago 8/10 #215
 	#define idmMouseOptions		817
@@ -4006,6 +4356,23 @@ public:
     #define idmOldUi	        823
 
     #define idmShowJoystickIndicator 824
+
+    #define idmNewBaseUi	    825
+    #define idmLootSettingPlace 826 // whether the new hangar has the loot setting too
+    #define idmModernMap        827 // the sector map of the new hangar
+    #define idmModernParts      828 // the part pictures of the new loadout
+    #define idmModernShips      829 // its list of ships
+    #define idmModernBuy        830 // its Buy button
+    #define idmModernTeams      833 // the balance buttons of the team screen
+    #define idmModernChatAndMap 834 // where the Modern flying screen has its chat and map
+    #define idmModernMarkerColors 835 // the colors of the radar's markers
+    #define idmShipView         842 // how your ship shows while you look at a sector
+    #define idmLookControls     843 // who has the mouse and the keys then, until one of the ways is chosen
+    #define idmEscapeMenu       840 // which menu the Escape key opens
+    #define idmOriginalColors   836 // the colors of the new screens
+    #define idmLiveBase         837 // whether the new hangar shows the sector outside
+    #define idmOtherSectors     848 // whether F3 shows other sectors in flight
+    #define idmRadarIn3D        849 // whether F3 shows the space that our radar covers as a body
 
 	// BT - STEAM
 	#define idmCallsignTag0		900
@@ -4113,15 +4480,619 @@ public:
 	SteamClans m_availableSteamClans;
 #endif
 
-    void ShowMainMenu()
+    bool IsSteamGroupLoading()
     {
-        m_pmenu =
-            CreateMenu(
-                GetModeler(),
-                TrekResources::SmallFont(),
-                m_pmenuCommandSink
-            );
+#ifdef STEAM_APP_ID
+        return m_availableSteamClans.IsLoading(m_currentCallsignTag.m_steamGroupID);
+#else
+        return false;
+#endif
+    }
 
+    void WaitForSteamGroup()
+    {
+#ifdef STEAM_APP_ID
+        m_availableSteamClans.WaitFor(m_currentCallsignTag.m_steamGroupID);
+#endif
+    }
+
+    // Flying in a waiting room, and not as a gunner in someone else's ship.
+    bool CanReturnToHangar()
+    {
+        return trekClient.MyMission() && trekClient.MyMission()->IsWaitingRoom() && trekClient.IsInGame()
+            && trekClient.GetShip()->GetCluster() && !trekClient.GetShip()->GetParentShip();
+    }
+
+    void ReturnToHangar()
+    {
+        if (!CanReturnToHangar())
+            return;
+
+        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+        BEGIN_PFM_CREATE(trekClient.m_fm, pfmHangarReq, C, HANGAR_REQ)
+        END_PFM_CREATE
+    }
+
+    bool CanStartMatch()
+    {
+        return trekClient.MyMission() && trekClient.MyMission()->IsWaitingRoom() && trekClient.IsInGame()
+            && trekClient.MyPlayerInfo() && trekClient.MyPlayerInfo()->IsMissionOwner();
+    }
+
+    void StartMatch()
+    {
+        if (!CanStartMatch())
+            return;
+        if (m_pscreenSetup && m_pscreenSetup->SavesBeforeStart())
+            return; // it calls this again once the server has what was changed
+
+        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+        BEGIN_PFM_CREATE(trekClient.m_fm, pfmStartGame, C, START_GAME)
+        END_PFM_CREATE
+        debugf("Waiting room: asking the server to start the match\n");
+        LocalTest::OnStartAsked();
+    }
+
+    // The countdown and the ready check can start the match while the owner is changing something. So the server knows while there is something
+    // that isn't saved, and asks for it before the start (bAsked).
+    void TellUnsavedSetup(bool bAsked = false)
+    {
+        if (!CanStartMatch())
+        {
+            m_bUnsavedTold = false; // the server forgets it too
+            return;
+        }
+        const bool bUnsaved = m_pscreenSetup && m_pscreenSetup->HasUnsavedSetup();
+        if (bAsked && bUnsaved)
+        {
+            debugf("Game setup: the match is about to start, so the changes are saved\n");
+            m_pscreenSetup->SaveSetup();
+        }
+        else if (bAsked || bUnsaved != m_bUnsavedTold)
+        {
+            trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+            BEGIN_PFM_CREATE(trekClient.m_fm, pfmUnsaved, CS, SETUP_UNSAVED)
+            END_PFM_CREATE
+            pfmUnsaved->bUnsaved = m_bUnsavedTold = bUnsaved;
+        }
+    }
+
+    bool ReturnsToWaitingRoom()
+    {
+        // The home screen we came from decides, and not the setting: that can change during the match, and then it only counts
+        // for the next home screen.
+        return trekClient.IsWaitingRoomNext() && !m_bOldHomeMade && trekClient.MyMission() && trekClient.MyPlayerInfo();
+    }
+
+    bool AskForWaitingRoom()
+    {
+        // the server takes everyone off their team first
+        if (!ReturnsToWaitingRoom() || trekClient.GetSideID() != SIDE_TEAMLOBBY)
+            return false;
+
+        // as the home screen does (LoginHelper::AskForPlacement)
+        const int wing = trekClient.GetSavedWingAssignment();
+        trekClient.SetWing(wing == NA ? 1 : wing);
+
+        debugf("Next waiting room: asking the server to let us in\n");
+        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+        BEGIN_PFM_CREATE(trekClient.m_fm, pfmPlacementReq, C, PLACEMENT_REQ)
+        END_PFM_CREATE
+        return true;
+    }
+
+    bool IsWaitingToPlay()
+    {
+        return trekClient.MyMission() && trekClient.MyMission()->IsWaitingRoom() && trekClient.IsInGame() && trekClient.MyPlayerInfo();
+    }
+
+    bool CanConfirmReady()
+    {
+        if (!IsWaitingToPlay())
+            return false;
+        MissionInfo* pmission = trekClient.MyMission();
+        return pmission->IsReadyCheckRunning() ? !pmission->IsReadyForMatch(trekClient.GetShipID()) : pmission->HasMissedReadyCheck();
+    }
+
+    void ConfirmReady()
+    {
+        if (!CanConfirmReady())
+            return;
+
+        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+        BEGIN_PFM_CREATE(trekClient.m_fm, pfmReadyConfirm, CS, READY_CONFIRM)
+        END_PFM_CREATE
+        pfmReadyConfirm->shipID = trekClient.GetShipID();
+    }
+
+    bool CanVolunteer()
+    {
+        return IsWaitingToPlay() && !trekClient.MyMission()->HasVolunteered(trekClient.GetShipID());
+    }
+
+    void SetCommandWish(bool bCommand)
+    {
+        if (!IsWaitingToPlay())
+            return;
+
+        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+        BEGIN_PFM_CREATE(trekClient.m_fm, pfmCommandWish, C, COMMAND_WISH)
+        END_PFM_CREATE
+        pfmCommandWish->bCommand = bCommand;
+    }
+
+    //////////////////////////////////////////////////////////////////////////////
+    //
+    // Picking a team of the match in a waiting room
+    //
+    //////////////////////////////////////////////////////////////////////////////
+
+    enum { c_cMenuPlayers = 25 };           // more don't fit on a small screen. The chat commands have no limit
+    std::vector<ShipID> m_menuPlayers;      // who the items of the open submenu are for
+
+    ZString GetMatchTeamName(SideID sideID)
+    {
+        const GameSetup* psetup = trekClient.MyMission()->GetSetup();
+        return psetup && sideID >= 0 && sideID < c_cSidesMax ? CensorBadWords(ZString(psetup->rgszName[sideID])) : ZString("any team");
+    }
+
+    void SendTeamPick(SideID sideID, ShipID shipidFriend)
+    {
+        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+        BEGIN_PFM_CREATE(trekClient.m_fm, pfmTeamPick, C, TEAM_PICK)
+        END_PFM_CREATE
+        pfmTeamPick->sideID = sideID;
+        pfmTeamPick->shipidFriend = shipidFriend;
+    }
+
+    void PickTeam(SideID sideID)
+    {
+        if (IsWaitingToPlay())
+            SendTeamPick(sideID, NA);
+    }
+
+    bool CanJoinFriend(PlayerInfo* pplayer)
+    {
+        return IsWaitingToPlay() && IsOtherPlayer(pplayer) && pplayer->SideID() == trekClient.GetSideID()
+            && !trekClient.MyMission()->HasVolunteered(trekClient.GetShipID());
+    }
+
+    void JoinFriend(PlayerInfo* pplayer)
+    {
+        if (CanJoinFriend(pplayer))
+            SendTeamPick(NA, pplayer->ShipID());
+    }
+
+    // The team we decide about for this player, or NA.
+    SideID GetAnswerSide(PlayerInfo* pplayer)
+    {
+        return IsWaitingToPlay() && IsOtherPlayer(pplayer) && pplayer->SideID() == trekClient.GetSideID()
+            ? trekClient.MyMission()->GetCommandSide(trekClient.GetShipID()) : NA;
+    }
+
+    bool CanAcceptPick(PlayerInfo* pplayer)
+    {
+        const SideID sideID = GetAnswerSide(pplayer);
+        if (sideID == NA)
+            return false;
+        const MissionInfo::TeamPick pick = trekClient.MyMission()->GetTeamPick(pplayer->ShipID());
+        return pick.IsRefused(sideID) || (pick.sideID == sideID && !pick.bAccepted);
+    }
+
+    bool CanRejectPick(PlayerInfo* pplayer)
+    {
+        const SideID sideID = GetAnswerSide(pplayer);
+        return sideID != NA && !trekClient.MyMission()->GetTeamPick(pplayer->ShipID()).IsRefused(sideID);
+    }
+
+    // What rejecting this player is called: they ask for our team, have a place on it, or could get one.
+    ZString GetRejectText(PlayerInfo* pplayer)
+    {
+        const MissionInfo::TeamPick pick = trekClient.MyMission()->GetTeamPick(pplayer->ShipID());
+        return pick.sideID != GetAnswerSide(pplayer) ? "Keep off our team" : pick.bAccepted ? "Remove from our team" : "Reject";
+    }
+
+    void AnswerPick(PlayerInfo* pplayer, bool bAccept)
+    {
+        const SideID sideID = GetAnswerSide(pplayer);
+        if (sideID == NA)
+            return;
+
+        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+        BEGIN_PFM_CREATE(trekClient.m_fm, pfmPosAck, C, POSITIONACK)
+        END_PFM_CREATE
+        pfmPosAck->shipID = pplayer->ShipID();
+        pfmPosAck->fAccepted = bAccept;
+        pfmPosAck->iSide = sideID;
+    }
+
+    void SetPickAutoAccept(bool bAccept)
+    {
+        const SideID sideID = IsWaitingToPlay() ? trekClient.MyMission()->GetCommandSide(trekClient.GetShipID()) : NA;
+        if (sideID == NA)
+            return;
+
+        trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+        BEGIN_PFM_CREATE(trekClient.m_fm, pfmAutoAccept, CS, AUTO_ACCEPT)
+        END_PFM_CREATE
+        pfmAutoAccept->iSide = sideID;
+        pfmAutoAccept->fAutoAccept = bAccept;
+    }
+
+    ZString GetPickText(const MissionInfo::TeamPick& pick)
+    {
+        if (pick.sideID != NA)
+            return GetMatchTeamName(pick.sideID) + (pick.bAccepted ? "" : ", asked");
+        PlayerInfo* pfriend = trekClient.FindPlayer(pick.shipidFriend);
+        return pfriend ? ZString("with ") + pfriend->CharacterName() : ZString("any team");
+    }
+
+    void AddTeamItems(IMenu* pmenu)
+    {
+        pmenu->AddMenuItem(idmYourTeam, "Your team: " + GetPickText(trekClient.MyMission()->GetTeamPick(trekClient.GetShipID())), 'T', m_psubmenuEventSink);
+        pmenu->AddMenuItem(idmJoinFriend, "Join a friend's team", 'J', m_psubmenuEventSink);
+        const SideID sideCommand = trekClient.MyMission()->GetCommandSide(trekClient.GetShipID());
+        if (sideCommand != NA)
+        {
+            const int cAsking = trekClient.MyMission()->CountPickRequests(sideCommand);
+            pmenu->AddMenuItem(idmTeamPlayers, "Who plays on " + GetMatchTeamName(sideCommand)
+                + (cAsking > 0 ? ZString(" (") + ZString(cAsking) + " asking)" : ZString()), 'C', m_psubmenuEventSink);
+        }
+    }
+
+    void AddPickItems(IMenu* pmenu, int idm)
+    {
+        MissionInfo* pmission = trekClient.MyMission();
+        const GameSetup* psetup = IsWaitingToPlay() ? pmission->GetSetup() : nullptr;
+        m_menuPlayers.clear();
+        if (!psetup)
+            return; // it just ended
+
+        const MissionInfo::TeamPick pickOurs = pmission->GetTeamPick(trekClient.GetShipID());
+        if (idm == idmYourTeam)
+        {
+            pmenu->AddMenuItem(idmPickAnyTeam, "Any team", '0');
+            for (SideID sideID = 0; sideID < psetup->misparms.nTeams; sideID++)
+            {
+                if (psetup->rgfActive[sideID])
+                    pmenu->AddMenuItem(idmPickTeam0 + sideID, GetMatchTeamName(sideID) + (pickOurs.IsRefused(sideID) ? " (refused you)" : ""), '1' + sideID);
+            }
+            return;
+        }
+
+        if (idm == idmTeamPlayers)
+            pmenu->AddMenuItem(idmPickAutoAccept, pmission->IsPickAutoAccept(pmission->GetCommandSide(trekClient.GetShipID()))
+                ? "Auto accept: on" : "Auto accept: off", 'O');
+
+        // who asks for our team comes first
+        for (const bool bAsking : { true, false })
+        {
+            for (PlayerLink* ppl = trekClient.GetPlayerList()->first(); ppl && m_menuPlayers.size() < c_cMenuPlayers; ppl = ppl->next())
+            {
+                PlayerInfo* pplayer = &ppl->data();
+                const MissionInfo::TeamPick pick = pmission->GetTeamPick(pplayer->ShipID());
+                const bool bAsks = idm == idmTeamPlayers && pick.sideID == GetAnswerSide(pplayer) && pick.sideID != NA && !pick.bAccepted;
+                if (bAsks != bAsking || (idm == idmJoinFriend ? !CanJoinFriend(pplayer) : !CanAcceptPick(pplayer) && !CanRejectPick(pplayer)))
+                    continue;
+
+                const int i = (int)m_menuPlayers.size();
+                const ZString strName = pplayer->CharacterName();
+                m_menuPlayers.push_back(pplayer->ShipID());
+                if (idm == idmJoinFriend)
+                {
+                    pmenu->AddMenuItem(idmJoinFriend0 + i, strName + " (" + GetPickText(pick) + ")", i < 9 ? '1' + i : 0);
+                    continue;
+                }
+                if (CanAcceptPick(pplayer))
+                    pmenu->AddMenuItem(idmAcceptPick0 + i, "Accept: " + strName, i == 0 ? 'A' : 0);
+                if (CanRejectPick(pplayer))
+                    pmenu->AddMenuItem(idmRejectPick0 + i, GetRejectText(pplayer) + ": " + strName, i == 0 ? 'R' : 0);
+            }
+        }
+        if (m_menuPlayers.empty())
+            pmenu->AddMenuItem(0, idm == idmJoinFriend && pmission->HasVolunteered(trekClient.GetShipID()) ? "You command a team" : "No other players here");
+    }
+
+    // Returns false if it isn't an item of those submenus.
+    bool OnPickItem(int idm)
+    {
+        if (idm == idmPickAutoAccept)
+        {
+            CloseMenu();
+            if (IsWaitingToPlay())
+                SetPickAutoAccept(!trekClient.MyMission()->IsPickAutoAccept(trekClient.MyMission()->GetCommandSide(trekClient.GetShipID())));
+            return true;
+        }
+        if (idm < idmPickAnyTeam || idm >= idmPicksEnd)
+            return false;
+
+        CloseMenu();
+        if (idm < idmJoinFriend0)
+        {
+            PickTeam(idm == idmPickAnyTeam ? NA : SideID(idm - idmPickTeam0));
+            return true;
+        }
+        const size_t i = idm % 100;
+        PlayerInfo* pplayer = i < m_menuPlayers.size() ? trekClient.FindPlayer(m_menuPlayers[i]) : nullptr;
+        if (!pplayer)
+            return true; // they left
+        if (idm < idmAcceptPick0)
+            JoinFriend(pplayer);
+        else
+            AnswerPick(pplayer, idm < idmRejectPick0);
+        return true;
+    }
+
+    //////////////////////////////////////////////////////////////////////////////
+    //
+    // Game setup
+    //
+    //////////////////////////////////////////////////////////////////////////////
+
+    // Over the whole window. The panel in the hangar leaves the game its keys, its mouse and its chat, so it doesn't count here
+    bool IsGameSetupOpen() const
+    {
+        return IsGameSetupShown() && !m_bSetupInHangar;
+    }
+
+    bool IsGameSetupShown() const
+    {
+        return m_pscreenSetup != NULL;
+    }
+
+    // Whatever closes the other panels of the hangar closes this one too
+    bool WantsSetupInHangar() const override
+    {
+        return IsShowingNewHangar() && (GetOverlayFlags() & ofGameSetup) != 0;
+    }
+
+    // The name or the password of the game has the keys. A box on top has them for itself
+    bool IsTypingInSetup()
+    {
+        return m_bSetupInHangar && GetFocus() != m_pkeyboardInput && GetPopupContainer()->IsEmpty();
+    }
+
+    void StopTypingInSetup() override
+    {
+        if (IsTypingInSetup())
+            SetFocus(m_pkeyboardInput);
+    }
+
+    ScreenID GetGameSetupScreen() const
+    {
+        return m_screenSetup;
+    }
+
+    bool CanOpenGameSetup()
+    {
+        return m_screen == ScreenIDCombat && trekClient.IsInGame() && trekClient.MyPlayerInfo()
+            && trekClient.MyMission() && trekClient.MyMission()->GetSetup();
+    }
+
+    void OpenGameSetup()
+    {
+        if (!CanOpenGameSetup() || IsGameSetupShown())
+            return;
+        if (IsShowingNewHangar())
+        {
+            TurnOffOverlayFlags(c_omBanishablePanes & ~ofGameSetup);
+            TurnOnOverlayFlags(ofGameSetup);
+        }
+        m_screenSetupNext = ScreenIDTeamScreen;
+    }
+
+    void ShowGameSetup(ScreenID s)
+    {
+        assert(s == ScreenIDTeamScreen || s == ScreenIDCreateMission);
+        if (IsGameSetupShown())
+            m_screenSetupNext = s;
+    }
+
+    void CloseGameSetup()
+    {
+        m_bCloseSetup = true;
+    }
+
+    // Escape leaves the game setup, whichever key opens the main menu. Boxes, lists and menus on top have had the key already, as
+    // the popups come before this in the keyboard filters, and the screen keeps it while chat is being typed there. With Shift it
+    // goes on to the main menu, which has a way back too.
+    bool OnGameSetupKey(const KeyState& ks)
+    {
+        if (m_bSetupInHangar && m_pconsoleImage && m_pconsoleImage->IsComposing())
+            return false; // the hangar's chat is being typed
+        if (IsTypingInSetup() && EndsSetupTyping(ks.vk, ks.bDown))
+        {
+            StopTypingInSetup();
+            return true;
+        }
+        if (!LeavesGameSetup(IsGameSetupShown(), ks.vk, ks.bDown, ks.bShift, ks.bControl, ks.bAlt))
+            return false;
+        if (!m_pscreenSetup->OnEscape())
+            CloseGameSetup();
+        return true;
+    }
+
+    void RefreshGameSetup()
+    {
+        MissionInfo* pmission = trekClient.MyMission();
+        if (!IsGameSetupShown() || !pmission || !pmission->GetSetup())
+            return;
+        CopyGameSetup();
+    }
+
+    int CountMembers(MissionInfo* pmission)
+    {
+        int cMembers = pmission->GetSideInfo(SIDE_TEAMLOBBY)->GetMembers().GetCount();
+        for (SideID sideID = 0; sideID < pmission->NumSides(); sideID++)
+            cMembers += pmission->GetSideInfo(sideID)->GetMembers().GetCount();
+        return cMembers;
+    }
+
+    void CopyGameSetup()
+    {
+        MissionInfo* pmission = trekClient.MyMission();
+        if (!m_pmissionSetup)
+            m_pmissionSetup = std::make_unique<MissionInfo>(pmission->GetCookie());
+        m_pmissionSetup->CopySetup(*pmission);
+        m_nSetupRevision = pmission->GetSetupRevision();
+        m_nSetupMembers = CountMembers(pmission);
+        m_defSetup = pmission->GetMissionDef();
+    }
+
+    // also when the owner, a commander or the players change, which aren't in the setup
+    bool IsGameSetupOld()
+    {
+        MissionInfo* pmission = trekClient.MyMission();
+        const FMD_S_MISSIONDEF& def = pmission->GetMissionDef();
+        return m_nSetupRevision != pmission->GetSetupRevision()
+            || m_nSetupMembers != CountMembers(pmission)
+            || m_defSetup.iSideMissionOwner != def.iSideMissionOwner
+            || memcmp(m_defSetup.rgShipIDLeaders, def.rgShipIDLeaders, sizeof(def.rgShipIDLeaders)) != 0
+            || memcmp(m_defSetup.rgcPlayers, def.rgcPlayers, sizeof(def.rgcPlayers)) != 0;
+    }
+
+    // Takes the open screen away. Its destructor gives the keyboard back, so this comes before another one is made.
+    void DropGameSetup(bool bKeepsPanel = false)
+    {
+        m_screenSetupNext = ScreenIDCombat;
+        m_bCloseSetup = false;
+        if (!bKeepsPanel && (GetOverlayFlags() & ofGameSetup))
+            TurnOffOverlayFlags(ofGameSetup);
+        if (!IsGameSetupShown())
+            return;
+
+        if (!GetPopupContainer()->IsEmpty())
+            GetPopupContainer()->ClosePopup(NULL);
+        m_pmessageBox = NULL;
+        m_pmessageBoxLockdown = NULL;
+        m_pwrapImageTop->RemoveCapture();
+        m_pwrapImageTop->SetImage(m_pgroupImageGame);
+
+        TRef<ChatListPane> pchatListPane = GetGameChatListPane(); // the screen clears the pane as it goes
+        m_pimageSetup = NULL;
+        m_pscreenSetup = NULL;
+        m_pMatrixTransformSetup = NULL;
+        m_screenSetup = ScreenIDCombat;
+        m_bSetupInHangar = false;
+        m_pchatListPane = pchatListPane;
+        m_pchatListPaneBehindSetup = NULL;
+
+        m_ptrekInput->ClearButtonStates();
+        SetHideCursorTimer(m_screen == ScreenIDCombat);
+        RestoreCursor();
+    }
+
+    // A screen over the whole window takes the keys and the mouse from the game
+    void TakeInputForSetup()
+    {
+        if (GetConsoleImage())
+            GetConsoleImage()->OnSwitchViewMode();
+        m_ptrekInput->SetFocus(false);
+        m_ptrekInput->ClearButtonStates();
+        SetHideCursorTimer(false);
+        RestoreCursor();
+    }
+
+    void MakeGameSetupScreen(ScreenID s)
+    {
+        const bool bWantsPanel = WantsSetupInHangar();
+        DropGameSetup(bWantsPanel);
+
+        // "Match starting" may still be up over the game
+        DropLaunchCover();
+
+        if (!GetPopupContainer()->IsEmpty())
+            GetPopupContainer()->ClosePopup(NULL);
+        m_pmessageBox = NULL;
+        m_pmessageBoxLockdown = NULL;
+        m_pwrapImageTop->RemoveCapture();
+        if (!bWantsPanel)
+            TakeInputForSetup();
+
+        CopyGameSetup();
+        m_pchatListPaneBehindSetup = m_pchatListPane;
+        m_bMakingSetup = true;
+        TRef<Screen> pscreen = s == ScreenIDCreateMission
+            ? CreateNewGameScreen(GetModeler(), m_pmissionSetup.get())
+            : CreateTeamScreen(GetModeler(), m_pmissionSetup.get());
+        m_bMakingSetup = false;
+
+        m_bSetupInHangar = bWantsPanel && pscreen->IsHangarPanel();
+        if (m_bSetupInHangar)
+        {
+            SetFocus(m_pkeyboardInput); // it took the keys, as it does over the whole window
+            m_pchatListPane = m_pchatListPaneBehindSetup;
+            m_pchatListPaneBehindSetup = NULL;
+        }
+        else if (bWantsPanel)
+        {
+            // the classic one, which can't be a panel
+            TurnOffOverlayFlags(ofGameSetup);
+            TakeInputForSetup();
+        }
+
+        TRef<Image> pimage = pscreen->GetImage();
+        if (!pimage)
+            pimage = Image::GetEmpty();
+        m_pMatrixTransformSetup = new MatrixTransform2(Matrix2::GetIdentity());
+        m_pimageSetup = new TransformImage(
+            new GroupImage(pscreen->GetPane() ? CreatePaneImage(GetEngine(), false, pscreen->GetPane()) : Image::GetEmpty(), pimage),
+            m_pMatrixTransformSetup
+        );
+        m_pscreenSetup = pscreen;
+        m_screenSetup = s;
+        m_pwrapImageTop->SetImage(m_bSetupInHangar ? (Image*)new GroupImage(m_pimageSetup, m_pgroupImageGame) : (Image*)m_pimageSetup);
+        UpdateBackdropCentering();
+    }
+
+    void UpdateGameSetup()
+    {
+        if (!IsGameSetupShown() && m_screenSetupNext == ScreenIDCombat)
+        {
+            m_bCloseSetup = false;
+            return;
+        }
+
+        if (m_bSetupInHangar && !WantsSetupInHangar())
+            m_bCloseSetup = true; // another panel opened, or we left the hangar
+
+        if (m_bCloseSetup || !CanOpenGameSetup())
+        {
+            if (IsGameSetupShown())
+                debugf(m_bCloseSetup ? "Game setup: closed, back to the waiting room\n" : "Game setup: closed, as the waiting room is over\n");
+            DropGameSetup();
+            return;
+        }
+
+        if (m_screenSetupNext != ScreenIDCombat)
+        {
+            ScreenID s = m_screenSetupNext;
+            MakeGameSetupScreen(s);
+            debugf("Game setup: opened the %s over the waiting room, for %s%s\n",
+                s == ScreenIDCreateMission ? "settings screen" : "team screen",
+                trekClient.MyPlayerInfo()->IsMissionOwner() ? "the owner" : "a player who isn't the owner",
+                m_bSetupInHangar ? ", as a panel in the hangar" : "");
+        }
+        else if (IsGameSetupOld())
+        {
+            CopyGameSetup();
+            m_pscreenSetup->OnSetupChanged();
+        }
+
+        if (IsTypingInSetup())
+        {
+            // the keys go there and nowhere else
+            m_ptrekInput->SetFocus(false);
+            if (m_pconsoleImage && m_pconsoleImage->IsComposing())
+                m_pconsoleImage->QuitComposing();
+        }
+
+        if (m_pscreenSetup)
+            m_pscreenSetup->OnFrame();
+    }
+
+    ZString GetBuildText()
+    {
 		// mmf format octal version (defined in SlmVer.h) to decimal YY.MM.DD
 		int YY,MM,DD;
 		ZString dR;
@@ -4145,11 +5116,261 @@ public:
 
 		// TE: Add version menu, mmf changed format, zero pad YY, that will last us 3 more years and saves an if
 		// TheBored 05-APR-2010: Removed leading 0 from year, hooray 2010!
-		// mmf added ifs to zero pad MM and DD
-		if (MM<10 && DD<10) m_pmenu->AddMenuItem(0, "FAZ R"+dR+" Build # " + ZString(YY) + ".0" + ZString(MM) + ".0" + ZString(DD));
-		if (MM<10 && DD>9)  m_pmenu->AddMenuItem(0, "FAZ R"+dR+" Build # " + ZString(YY) + ".0" + ZString(MM) + "." + ZString(DD));
-		if (MM>9 && DD<10)  m_pmenu->AddMenuItem(0, "FAZ R"+dR+" Build # " + ZString(YY) + "." + ZString(MM) + ".0" + ZString(DD));
-		if (MM>9 && DD>9)   m_pmenu->AddMenuItem(0, "FAZ R"+dR+" Build # " + ZString(YY) + "." + ZString(MM) + "." + ZString(DD));
+		// mmf added zeros to pad MM and DD
+		return "FAZ R" + dR + " Build # " + ZString(YY) + (MM < 10 ? ".0" : ".") + ZString(MM) + (DD < 10 ? ".0" : ".") + ZString(DD);
+    }
+
+    //////////////////////////////////////////////////////////////////////////////
+    //
+    // The Escape menu of the new screens (escapemenu.cpp). It has everything that the old one below has.
+    //
+    //////////////////////////////////////////////////////////////////////////////
+
+    // Takes the lines that a function would add to an old menu
+    class MenuLines : public IMenu
+    {
+    public:
+        std::vector<std::pair<int, std::string>> m_lines;
+
+        TRef<IMenuItem> AddMenuItem(int id, const ZString& str, char chAccelerator, ISubmenuEventSink* psubmenuEventSink) override
+        {
+            m_lines.push_back({ id, std::string((PCC)str) });
+            return NULL;
+        }
+        IMenuItem* FindMenuItem(int id) override { return NULL; }
+        void SetMenuCommandSink(IMenuCommandSink* psink) override {}
+        Pane* GetPane() override { return NULL; }
+    };
+
+    // A setting whose line in the old menu ends with what it is now
+    GameOption MakeMenuChoice(const char* szSection, const char* szName, const char* szDescription, int idm, ZString (TrekWindowImpl::*pfnText)())
+    {
+        return MakeChoice(szSection, szName, szDescription, [this, pfnText]() { return TextAfterLabel(std::string((PCC)(this->*pfnText)())); }, [this, idm]() { DoMenuCommand(idm); });
+    }
+
+    GameOption MakeMenuSwitch(const char* szSection, const char* szName, const char* szDescription, int idm, std::function<bool()> fnIsOn)
+    {
+        return MakeSwitch(szSection, szName, szDescription, fnIsOn, [this, idm]() { DoMenuCommand(idm); });
+    }
+
+    GameOption MakeMenuButton(const char* szSection, const std::string& strName, const std::string& strDescription, const std::string& strLabel, int idm)
+    {
+        return MakeButton(szSection, strName, strDescription, strLabel, [this, idm]() { DoMenuCommand(idm); });
+    }
+
+    static GameOption MakeHeading(const char* szSection, const std::string& strName, const std::string& strDescription = "")
+    {
+        GameOption option;
+        option.strSection = szSection;
+        option.strName = strName;
+        option.strDescription = strDescription;
+        option.kind = OptionKind::Heading;
+        return option;
+    }
+
+    // Of the mouse and the stick. They are in the menu and on the controls screen
+    std::vector<GameOption> GetMouseOptions(const char* szSection)
+    {
+        std::vector<GameOption> options;
+        options.push_back(MakeSlider(szSection, "Mouse speed", "How far the ship turns for a movement, in full screen",
+            [this]() { return (m_pnumMouseSens->GetValue() - 0.1f) / 1.9f; },
+            [this](float value) { AdjustMouseSens(0.1f + 1.9f * value - m_pnumMouseSens->GetValue()); }));
+        options.push_back(MakeMenuSwitch(szSection, "Upside down", "Pushing the mouse or the stick up turns the nose down", idmToggleFlipY, [this]() { return m_bFlipY; }));
+        options.push_back(MakeMenuChoice(szSection, "Mouse acceleration", "A fast movement turns further, in full screen", idmMouseAccel, &TrekWindowImpl::GetMouseAccelMenuString));
+        options.push_back(MakeMenuSwitch(szSection, "Fly with the mouse", "The mouse works as a stick", idmToggleVirtualJoystick, [this]() { return m_bEnableVirtualJoystick; }));
+        options.push_back(MakeMenuSwitch(szSection, "Show where the stick is", "A mark on the screen while you fly with the mouse", idmShowJoystickIndicator, [this]() { return m_bShowJoystickIndicator; }));
+        if (HasLooks())
+            options.push_back(MakeMenuChoice(szSection, "Mouse and keys on the map", "Who has them while you look at a sector", idmLookControls, &TrekWindowImpl::GetLookControlsMenuString));
+        options.push_back(MakeMenuChoice(szSection, "Throttle delay", "Of the wheel and the keys", idmWheelDelay, &TrekWindowImpl::GetWheelDelayMenuString));
+        options.push_back(MakeMenuSwitch(szSection, "Even stick response", "Off: small movements of a joystick are finer", idmToggleLinearControls, [this]() { return m_bLinearControls; }));
+        options.push_back(MakeChoice(szSection, "Dead zone of a joystick", "How far it moves before the ship turns",
+            [this]() { return std::to_string((int)(g_fJoystickDeadZone * 100 + 0.5f)) + "%"; }, [this]() { DoMenuCommand(idmToggleLargeDeadZone); }));
+        options.push_back(MakeMenuSwitch(szSection, "Force feedback", "Of a joystick that has it", idmToggleEnableFeedback, [this]() { return m_bEnableFeedback; }));
+        options.push_back(MakeSlider(szSection, "Force feedback strength", "",
+            [this]() { return m_pnumFFGain->GetValue() / 10000; },
+            [this](float value) { AdjustFFGain(value * 10000 - m_pnumFFGain->GetValue()); }));
+        options.push_back(MakeMenuSwitch(szSection, "Stick returns to the middle", "With force feedback", idmFFAutoCenter, [this]() { return m_bFFAutoCenter; }));
+        return options;
+    }
+
+    // The lines of an old menu as buttons under a heading
+    void AddLines(std::vector<GameOption>& options, const char* szSection, const std::string& strHeading, const MenuLines& lines, const char* szLabel, const char* szHelp)
+    {
+        options.push_back(MakeHeading(szSection, strHeading));
+        for (const auto& line : lines.m_lines) {
+            if (line.first == 0)
+                options.push_back(MakeHeading(szSection, "", line.second));
+            else
+                options.push_back(MakeMenuButton(szSection, line.second, szHelp, szLabel, line.first));
+        }
+    }
+
+    #include "settingslists.inl"
+
+    EscapeMenuContent GetEscapeMenuContent()
+    {
+        EscapeMenuContent content;
+        std::vector<GameOption>& options = content.options;
+
+        const bool bMission = trekClient.MyMission() != NULL;
+        if (CanReturnToHangar() || CanStartMatch() || CanOpenGameSetup() || IsGameSetupOpen() || IsWaitingToPlay()) {
+            content.sections.push_back("Waiting room");
+            AddWaitingRoomOptions(options);
+        }
+        for (const char* szSection : { "Controls", "Sound", "Graphics", "Game and chat" })
+            content.sections.push_back(szSection);
+        if (bMission)
+            content.sections.push_back("Match info");
+        content.sections.push_back("Help");
+
+        options.push_back(MakeMenuButton("Controls", "Keys and buttons", "See and change every key, the mouse and a joystick", "Open", idmConfigure));
+        options.push_back(MakeButton("Controls", "Old Allegiance controls", "Bring over the keys of an older Allegiance on this PC", "Bring over", [this]() { OpenOldControls(false); }));
+        for (const GameOption& option : GetMouseOptions("Controls"))
+            options.push_back(option);
+
+        options.push_back(MakeSlider("Sound", "Sound effects", "Volume of guns, engines and buttons",
+            [this]() { return SliderFromGain(m_pnumSFXGain->GetValue(), c_nMinGain); },
+            [this](float value) { AdjustSFXVolume(GainFromSlider(value, c_nMinGain) - m_pnumSFXGain->GetValue()); }));
+        options.push_back(MakeSlider("Sound", "Voices", "Volume of the wing commander and quick chat",
+            [this]() { return SliderFromGain(m_pnumVoiceOverGain->GetValue(), c_nMinGain); },
+            [this](float value) { AdjustVoiceOverVolume(GainFromSlider(value, c_nMinGain) - m_pnumVoiceOverGain->GetValue()); }));
+        options.push_back(MakeButton("Sound", "Test sound", "Plays a hit on a shield and a voice at these levels", "Play", []() {
+            trekClient.PlaySoundEffect(myShieldHitSound);
+            trekClient.PlaySoundEffect(salWelcomeHomeSound);
+        }, false));
+        options.push_back(MakeMenuChoice("Sound", "Sound quality", "", idmSoundQuality, &TrekWindowImpl::GetSoundQualityMenuString));
+        options.push_back(MakeMenuSwitch("Sound", "Use the sound card's own mixing", "Rarely better on a newer PC", idmSoundHardware, [this]() { return m_bEnableSoundHardware; }));
+        options.push_back(MakeMenuChoice("Sound", "Sound system", "Changes at the next start", idmUseDSound8, &TrekWindowImpl::GetDSound8EnabledString));
+
+        AddGraphicsOptions(options);
+        AddGameOptions(options);
+        if (bMission) {
+            options.push_back(MakeMenuButton("Match info", "Game details", "Map, rules and time", "Show", idmGameDetails));
+            options.push_back(MakeMenuButton("Match info", "Everyone's connection", "Pings of all players", "Show", idmPings));
+        }
+        options.push_back(MakeMenuButton("Help", "Manual and quick reference", "", "Open", idmHelp));
+        options.push_back(MakeMenuButton("Help", "All keys", "With your own keys filled in", "Open", idmConfigure));
+        std::string strServer;
+        if (trekClient.m_pMissionInfo) {
+            const ZString strVersion = UTL::GetServerVersion(trekClient.m_pMissionInfo->GetCookie());
+            if (!strVersion.IsEmpty())
+                strServer = std::string("Server v") + (PCC)strVersion;
+        }
+        options.push_back(MakeHeading("Help", (PCC)GetBuildText(), strServer));
+        options.push_back(MakeHeading("Help", (PCC)GetDeviceString(), std::string((PCC)GetResolutionString()) + ", " + (PCC)GetRenderingString() + ", " + (PCC)GetPixelFormatString()));
+
+        AddOptionHelp(options);
+
+        const bool bLearning = Training::IsTraining() || Slideshow::IsInSlideShow();
+        content.strNote = bMission && !bLearning ? "The match goes on while this is open." : "";
+        content.strLeave = bLearning ? "Leave the training" : bMission ? "Leave the match" : "";
+        content.fnLeave = [this]() { DoMenuCommand(idmExitGame); };
+        content.fnQuit = [this]() { DoMenuCommand(idmExitApp); };
+        content.fnClassic = [this]() { ShowClassicMenu(); };
+        content.fnReopen = [this](const std::string& strSection) { ShowEscapeMenu(strSection); };
+        content.strSection = content.sections[0] == "Waiting room" ? content.sections[0] : "Sound";
+        return content;
+    }
+
+    // False while the old look is in use, or if the script failed
+    bool ShowEscapeMenu(const std::string& strSection = "")
+    {
+        UiEngine* puiEngine = GetMenuEngine();
+        if (!puiEngine)
+            return false;
+        EscapeMenuContent content = GetEscapeMenuContent();
+        if (!strSection.empty())
+            content.strSection = strSection;
+        TRef<IPopup> ppopup = CreateEscapeMenu(*puiEngine, content);
+        if (ppopup)
+            OpenPopup(ppopup, Point(0, 0));
+        return ppopup != NULL;
+    }
+
+    void OpenTransparency()
+    {
+        UiEngine* puiEngine = GetMenuEngine();
+        const bool bLiveHangar = !m_pUseOldBaseUi->GetValue() && GetChosenHangarView() == HangarView::LiveSector;
+        TRef<IPopup> ppopup = puiEngine ? CreateTransparencyPopup(*puiEngine, IsModernHUD(), bLiveHangar) : NULL;
+        if (ppopup)
+            OpenPopup(ppopup, Point(0, 0));
+    }
+
+    bool OpenNewControls(bool bLookAtOld, const std::string& strOldFolder = "", bool bFromMenu = false)
+    {
+        UiEngine* puiEngine = GetMenuEngine();
+        if (!puiEngine)
+            return false;
+        ControlsContent content;
+        content.pinputEngine = GetInputEngine();
+        content.ptrekInput = m_ptrekInput;
+        content.options = GetMouseOptions("");
+        content.fnMouseSpeed = [this]() { return m_pnumMouseSens->GetValue(); };
+        content.fnFlipped = [this]() { return m_bFlipY; };
+        content.fnBringOver = [this]() { OpenOldControls(false); };
+        if (bFromMenu)
+            content.fnAfter = [this]() { ShowEscapeMenu("Controls"); };
+        content.bLookAtOld = bLookAtOld;
+        content.strOldFolder = strOldFolder;
+        TRef<IPopup> ppopup = CreateControlsPopup(*puiEngine, content);
+        if (ppopup) {
+            ++g_controlsOpened;
+            OpenPopup(ppopup, Point(0, 0));
+        }
+        return ppopup != NULL;
+    }
+
+    // "Fly with your old Allegiance controls?"
+    void OpenOldControls(bool bFirstStart)
+    {
+        UiEngine* puiEngine = GetMenuEngine();
+        if (!puiEngine)
+            return;
+        OldControlsContent content;
+        content.ptrekInput = m_ptrekInput;
+        content.fnLook = [this](const std::string& strOldFolder) { OpenNewControls(true, strOldFolder); };
+        content.fnSetVolume = [this](int effects, int voices) {
+            AdjustSFXVolume(-(float)effects - m_pnumSFXGain->GetValue());
+            AdjustVoiceOverVolume(-(float)voices - m_pnumVoiceOverGain->GetValue());
+        };
+        content.fnAnswered = [this]() { SavePreference("OldControlsAsked", (DWORD)1); };
+        if (!bFirstStart)
+            content.fnAfter = [this]() { OpenNewControls(false); };
+        content.bFirstStart = bFirstStart;
+        if (TRef<IPopup> ppopup = CreateOldControlsPopup(*puiEngine, content)) {
+            ++g_controlsOpened;
+            GetPopupContainer()->OpenPopup(ppopup, Point(0, 0), !bFirstStart); // at the first start, a click beside it does not close it
+            m_ptrekInput->SetFocus(false);
+        }
+    }
+
+    // At the first start, over the home screen: once, and only if there are older keys to bring
+    void AskAboutOldControls()
+    {
+        if (m_bOldControlsLooked || m_screen != ScreenIDIntroScreen || !m_pscreen || !GetNewLook() || !GetPopupContainer()->IsEmpty() || LocalTest::IsOn())
+            return;
+        m_bOldControlsLooked = true;
+        if (LoadPreference("OldControlsAsked", (DWORD)0) == 0 && HasOldControlsToBring())
+            OpenOldControls(true);
+    }
+
+    void ShowMainMenu()
+    {
+        if (!ShowEscapeMenu())
+            ShowClassicMenu();
+    }
+
+    void ShowClassicMenu()
+    {
+        m_pmenu =
+            CreateMenu(
+                GetModeler(),
+                TrekResources::SmallFont(),
+                m_pmenuCommandSink,
+                GetMenuLook()
+            );
+
+		m_pmenu->AddMenuItem(0, GetBuildText());
 		//#62 Imago 7/10
 		if (trekClient.m_pMissionInfo) {
 			ZString zVer = UTL::GetServerVersion(trekClient.m_pMissionInfo->GetCookie());
@@ -4170,6 +5391,8 @@ public:
         m_pmenu->AddMenuItem(idmOptions      , "Graphics", 'O', m_psubmenuEventSink);
         m_pmenu->AddMenuItem(idmGameOptions  , "Game",     'G', m_psubmenuEventSink);
 		m_pmenu->AddMenuItem(idmSoundOptions , "Sound"   , 'S', m_psubmenuEventSink);
+        if (WouldOpenNewEscapeMenu(false))
+            m_pmenu->AddMenuItem(idmEscapeMenu, GetEscapeMenuMenuString(), 'C');
 
 		
 		// BT - STEAM - Let the user select their steam call sign from a list of options.
@@ -4219,12 +5442,35 @@ public:
 			m_pmenu->AddMenuItem(idmPings  ,     "Player Pings",   'P');	// w0dk4 player-pings feature
 		}
 
+        const bool bGameSetup = CanOpenGameSetup() || IsGameSetupOpen();
+        if (CanReturnToHangar() || CanStartMatch() || bGameSetup || IsWaitingToPlay()) {
+            m_pmenu->AddMenuItem(0           , "");
+            m_pmenu->AddMenuItem(0           , "WAITING ROOM");
+            m_pmenu->AddMenuItem(0           , "--------------------------");
+            if (CanConfirmReady())
+                m_pmenu->AddMenuItem(idmReady, "I'm ready", 'Y');
+            if (CanStartMatch())
+                m_pmenu->AddMenuItem(idmStartMatch, "Start the match", 'M');
+            if (IsGameSetupOpen())
+                m_pmenu->AddMenuItem(idmLeaveGameSetup, "Back to the waiting room", 'W');
+            else if (bGameSetup)
+                m_pmenu->AddMenuItem(idmGameSetup, "Game setup", 'E');
+            if (IsWaitingToPlay())
+                AddTeamItems(m_pmenu);
+            if (CanVolunteer())
+                m_pmenu->AddMenuItem(idmVolunteer, "I'll command", 'V');
+            if (IsWaitingToPlay())
+                m_pmenu->AddMenuItem(idmDecline, "I won't command", 'N');
+            if (CanReturnToHangar())
+                m_pmenu->AddMenuItem(idmHangar, "Pick another ship", 'B');
+        }
+
         m_pmenu->AddMenuItem(0               , "");
 		m_pmenu->AddMenuItem(0               , "QUIT");
 		m_pmenu->AddMenuItem(0               , "--------------------------");
         if ((trekClient.MyMission() != NULL) || Slideshow::IsInSlideShow ())
-            m_pmenu->AddMenuItem(idmExitGame , "Mission"    , 'Q'                 );
-        m_pmenu->AddMenuItem(idmExitApp      , "Allegiance" , 'X'                     );
+            m_pmenu->AddMenuItem(idmExitGame , "Leave this game", 'Q'                 );
+        m_pmenu->AddMenuItem(idmExitApp      , "Quit Helium Run", 'X'                     );
 
         OpenPopup(m_pmenu, Point(10, 10));
     }
@@ -4293,6 +5539,17 @@ public:
 				}
 			}
 
+			// whoever volunteered for another team waits on this one too
+			if (trekClient.MyMission()->IsWaitingRoom())
+			{
+				bEnableMakeLeader = CanHandOverCommand(playerInfo);
+				bEnableAccept = CanAcceptPick(playerInfo);
+				strcpy(str1, "Accept       ");
+				bEnableReject = CanRejectPick(playerInfo);
+				if (bEnableReject)
+					sprintf(str2, "%s", (PCC)GetRejectText(playerInfo));
+			}
+
 			// we always want to be able to mute :)
 			bEnableMute = playerInfo != trekClient.GetPlayerInfo() ? true : false ;
 
@@ -4300,13 +5557,16 @@ public:
             CreateMenu(
                 GetModeler(),
                 TrekResources::SmallFont(),
-                m_pmenuCommandSink
+                m_pmenuCommandSink,
+                GetMenuLook()
             );
 
 
         if(bEnableAccept)		m_pmenu->AddMenuItem(idmContextAcceptPlayer , str1 , 'A');
         if(bEnableReject)		m_pmenu->AddMenuItem(idmContextRejectPlayer , str2 , 'R');
+        if(CanJoinFriend(playerInfo))	m_pmenu->AddMenuItem(idmContextJoinFriend , "Join Their Team" , 'J');
         if(bEnableMakeLeader)	m_pmenu->AddMenuItem(idmContextMakeLeader , str3 , 'L');
+        if(CanMakeOwner(playerInfo))	m_pmenu->AddMenuItem(idmContextMakeOwner , "Make Owner   " , 'O');
         if(bEnableMute)			m_pmenu->AddMenuItem(idmContextMutePlayer  , str4 , playerInfo->GetMute() == false ?'M' :'U');		
 
 		// BT - STEAM - Enable moderators to ban players by context menu.
@@ -4323,7 +5583,7 @@ public:
 		ppane->UpdateLayout();
 		Point p = Point::Cast(ppane->GetSize());
 
-		popupPosition.SetY(popupPosition.Y() - p.Y());
+		popupPosition = KeepMenuInWindow(Point(popupPosition.X(), popupPosition.Y() - p.Y()), p);
         OpenPopup(m_pmenu,	popupPosition);
 	}
 
@@ -4388,9 +5648,22 @@ public:
 			}
 		}
 
+		if (trekClient.MyMission()->IsWaitingRoom())
+		{
+			bEnableAccept = CanAcceptPick(playerInfo);
+			strcpy(str3, "Accept       ");
+			bEnableReject = CanRejectPick(playerInfo);
+			if (bEnableReject)
+				sprintf(str4, "%s", (PCC)GetRejectText(playerInfo));
+		}
+
 		bool bSteamModerator = IsPlayerSteamModerator();
 
-		if (bEnableDock || bEnableChat ||bEnableReject || bEnableAccept || bSteamModerator)  //Xynth #205 8/2010 Will need || for any other menu options.  
+		const bool bJoinFriend = CanJoinFriend(playerInfo);	// the same
+		const bool bMakeLeader = CanHandOverCommand(playerInfo);	// only in a waiting room
+		const bool bMakeOwner = CanMakeOwner(playerInfo);
+
+		if (bEnableDock || bEnableChat ||bEnableReject || bEnableAccept || bSteamModerator || bJoinFriend || bMakeLeader || bMakeOwner)  //Xynth #205 8/2010 Will need || for any other menu options.  
 						  //The point is don't create the menu if nothing is on it
 		{
 
@@ -4398,7 +5671,8 @@ public:
 				CreateMenu(
 				GetModeler(),
 				TrekResources::SmallFont(),
-				m_pmenuCommandSink
+				m_pmenuCommandSink,
+				GetMenuLook()
 				);
 
 
@@ -4406,6 +5680,9 @@ public:
 			if(bEnableChat)			m_pmenu->AddMenuItem(idmContextChat , str2 , 'C'); //Xynth #197 8/2010
 			if(bEnableAccept)		m_pmenu->AddMenuItem(idmContextAcceptPlayer , str3 , 'A');
 			if(bEnableReject)		m_pmenu->AddMenuItem(idmContextRejectPlayer , str4 , 'R');
+			if(bJoinFriend)			m_pmenu->AddMenuItem(idmContextJoinFriend , "Join Their Team" , 'J');
+			if(bMakeLeader)			m_pmenu->AddMenuItem(idmContextMakeLeader , "Make Leader" , 'L');
+			if(bMakeOwner)			m_pmenu->AddMenuItem(idmContextMakeOwner , "Make Owner" , 'O');
 
 			// BT - STEAM - Enable moderators to ban players by context menu.
 			if (bSteamModerator == true && bEnableDock == false && playerInfo->IsHuman())
@@ -4421,24 +5698,36 @@ public:
 			ppane->UpdateLayout();
 			Point p = Point::Cast(ppane->GetSize());
 
-			popupPosition.SetY(popupPosition.Y() - p.Y());
+			popupPosition = KeepMenuInWindow(Point(popupPosition.X(), popupPosition.Y() - p.Y()), p);
 			OpenPopup(m_pmenu,	popupPosition);
 		}
 	}
 
     void ShowOptionsMenu()
     {
+        if (ShowEscapeMenu())
+            return;
+
         m_pmenu =
             CreateMenu(
                 GetModeler(),
                 TrekResources::SmallFont(),
-                m_pmenuCommandSink
+                m_pmenuCommandSink,
+                GetMenuLook()
             );
 
         m_pmenu->AddMenuItem(idmEngineOptions, "Graphics Device" , 'D', m_psubmenuEventSink);
         m_pmenu->AddMenuItem(idmOptions      , "Graphics Options", 'O', m_psubmenuEventSink);
         m_pmenu->AddMenuItem(idmSoundOptions , "Sound Options"   , 'S', m_psubmenuEventSink);
         m_pmenu->AddMenuItem(idmGameOptions  , "Game Options" ,    'G', m_psubmenuEventSink);
+
+        if (AreNewScreensInUse()) {
+            // just above the button that was clicked, which stays in view
+            const float gap = 26 * GetScreenRectValue()->GetValue().YSize() / 768;
+            const Point& pointMouse = GetMousePosition();
+            OpenPopup(m_pmenu, KeepMenuInWindow(Point(pointMouse.X() - gap, pointMouse.Y() + gap), m_pmenu->GetRect().Size()));
+            return;
+        }
 
         OpenPopup(m_pmenu, Point(10, 10));
     }
@@ -4497,12 +5786,13 @@ public:
             CreateMenu(
                 GetModeler(),
                 TrekResources::SmallFont(),
-                m_pmenuCommandSink
+                m_pmenuCommandSink,
+                GetMenuLook()
             );
 
         switch (pitem->GetID()) {
             case idmEngineOptions:
-                return GetEngineMenu(TrekResources::SmallFont());
+                return GetEngineMenu(TrekResources::SmallFont(), GetMenuLook());
 
             case idmOptions:
                 		       		 				 pmenu->AddMenuItem(idmDeviceOptions,					"Advanced Options",				  'A', m_psubmenuEventSink);
@@ -4520,8 +5810,22 @@ public:
                 m_pitemToggleLensFlare             = pmenu->AddMenuItem(idmToggleLensFlare,             GetLensFlareMenuString()            ,	'F');
                 m_pitemToggleBidirectionalLighting = pmenu->AddMenuItem(idmToggleBidirectionalLighting, GetBidirectionalLightingMenuString(),	'B');
                 m_pitemStyleHUD                    = pmenu->AddMenuItem(idmStyleHUD,                    GetStyleHUDMenuString()             ,	'H'); //Imago 6/30/09 adjust new dx9 settings in game
+                m_pitemToggleModernMarkerColors    = pmenu->AddMenuItem(idmModernMarkerColors,          GetModernMarkerColorsMenuString()   , 'W');
+                m_pitemToggleModernChatAndMap = NULL;
+                if (IsModernHUD())
+                    m_pitemToggleModernChatAndMap  = pmenu->AddMenuItem(idmModernChatAndMap,            GetModernChatAndMapMenuString()     , 'V');
 
                 m_pitemToggleUseOldUi     = pmenu->AddMenuItem(idmOldUi, GetOldUiMenuString(), 'G');
+                m_pitemToggleNewBaseUi    = pmenu->AddMenuItem(idmNewBaseUi, GetNewBaseUiMenuString(), 'U');
+                m_pitemToggleLiveBase     = pmenu->AddMenuItem(idmLiveBase, GetLiveBaseMenuString(), 'X');
+                m_pitemToggleModernMap    = pmenu->AddMenuItem(idmModernMap, GetModernMapMenuString(), 'M');
+                m_pitemToggleOtherSectors = pmenu->AddMenuItem(idmOtherSectors, GetOtherSectorsMenuString(), 'Z');
+                m_pitemToggleRadarIn3D    = pmenu->AddMenuItem(idmRadarIn3D, GetRadarIn3DMenuString(), 'N');
+                m_pitemToggleModernParts  = pmenu->AddMenuItem(idmModernParts, GetModernPartsMenuString(), 'C');
+                m_pitemToggleModernShips  = pmenu->AddMenuItem(idmModernShips, GetModernShipsMenuString(), 'I');
+                m_pitemToggleModernBuy    = pmenu->AddMenuItem(idmModernBuy, GetModernBuyMenuString(), 'Y');
+                m_pitemToggleModernTeams  = pmenu->AddMenuItem(idmModernTeams, GetModernTeamsMenuString(), 'K');
+                m_pitemToggleOriginalColors = pmenu->AddMenuItem(idmOriginalColors, GetOriginalColorsMenuString(), 'Q');
 
                 m_pitemToggleShowJoystickIndicator = pmenu->AddMenuItem(idmShowJoystickIndicator, GetShowJoystickIndicatorMenuString(), 'J');
  				
@@ -4530,6 +5834,8 @@ public:
             case idmGameOptions:
                 m_pitemMuteFilter		           = pmenu->AddMenuItem(idmMuteFilterOptions,					"Chat/Mute/Filter",						'M', m_psubmenuEventSink); //TheBored 30-JUL-07: Filter Unknown Chat patch
                 m_pitemToggleStickyChase           = pmenu->AddMenuItem(idmToggleStickyChase,           GetStickyChaseMenuString (),        'K');
+                m_pitemToggleContributeLoot        = pmenu->AddMenuItem(idmToggleContributeLoot,        GetContributeLootMenuString(),      'T');
+                m_pitemToggleLootSettingPlace      = pmenu->AddMenuItem(idmLootSettingPlace,            GetLootSettingPlaceMenuString(),    'H');
                 m_pitemToggleLinearControls        = pmenu->AddMenuItem(idmToggleLinearControls,        GetLinearControlsMenuString(),      'L');
                 m_pitemToggleLargeDeadZone         = pmenu->AddMenuItem(idmToggleLargeDeadZone,         GetDeadzoneMenuString(),       'Z'); //imago updated 7/8/09
                 m_pitemToggleVirtualJoystick       = pmenu->AddMenuItem(idmToggleVirtualJoystick,       GetVirtualJoystickMenuString(),     'J');
@@ -4541,6 +5847,12 @@ public:
 				/* pkk May 6th: Disabled bandwidth patch // w0dk4 June 2007: Bandwith Patch
 				m_pitemToggleBandwidth			   = pmenu->AddMenuItem(idmBandwidth,					GetBandwidthMenuString(),		    'B');*/
                                                      pmenu->AddMenuItem(idmConfigure           ,        "Map Keys and Controls"      ,      'C');
+                break;
+
+            case idmYourTeam:
+            case idmJoinFriend:
+            case idmTeamPlayers:
+                AddPickItems(pmenu, pitem->GetID());
                 break;
 
             case idmSoundOptions:
@@ -4703,6 +6015,177 @@ public:
             m_pitemToggleStickyChase->SetString (GetStickyChaseMenuString ());
     }
 
+    void ToggleContributeLoot()
+    {
+        m_pContributeLoot->SetValue(!m_pContributeLoot->GetValue());
+        if (trekClient.MyMission())
+            trekClient.SendLootSetting(m_pContributeLoot->GetValue());
+
+        if (m_pitemToggleContributeLoot != NULL)
+            m_pitemToggleContributeLoot->SetString(GetContributeLootMenuString());
+    }
+
+    bool IsLootToCommander() const override
+    {
+        return m_pContributeLoot->GetValue();
+    }
+
+    void SetLootToCommander(bool b) override
+    {
+        if (b != IsLootToCommander())
+            ToggleContributeLoot();
+    }
+
+    bool IsLootSettingInHangar() const override
+    {
+        return m_pLootSettingInHangar->GetValue();
+    }
+
+    bool IsModernMapInHangar() const override
+    {
+        return IsShowingNewHangar() && (m_pModernSectorMap->GetValue() || m_bLiveBase || GetChosenHangarView() == HangarView::SectorMap);
+    }
+
+    // With every view in the new hangar, not only with the live base
+    bool IsLiveBaseMapInFlight() const override
+    {
+        NewFlightMapFacts facts;
+        facts.bModernHUD = IsModernHUD();
+        facts.bNewHangar = !m_pUseOldBaseUi->GetValue();
+        facts.bLesson = Training::IsTraining();
+        return HasNewFlightMap(facts);
+    }
+
+    // The small map leaves room for the old panes that cannot stay with the command map.
+    bool IsLiveBaseMapInCommand() const override
+    {
+        return MapStaysInCommand(IsLiveBaseMapInFlight(), KeepFlightPanels(), OpenPanels(),
+            (GetOverlayFlags() & OtherPanes() & ~ofLargeMap) != 0);
+    }
+
+    void ToggleModernMap()
+    {
+        m_pModernSectorMap->SetValue(!m_pModernSectorMap->GetValue());
+
+        if (m_pitemToggleModernMap != NULL)
+            m_pitemToggleModernMap->SetString(GetModernMapMenuString());
+
+        UpdateOverlayFlags(); // the console stops or starts drawing the old one
+    }
+
+    bool IsModernChatAndMap() const override
+    {
+        return m_pModernChatAndMap->GetValue();
+    }
+
+    // The panels read it every frame, so they move at once
+    void ToggleModernChatAndMap()
+    {
+        m_pModernChatAndMap->SetValue(!m_pModernChatAndMap->GetValue());
+
+        if (m_pitemToggleModernChatAndMap != NULL)
+            m_pitemToggleModernChatAndMap->SetString(GetModernChatAndMapMenuString());
+    }
+
+    bool IsModernMarkerColors() const override
+    {
+        return m_pModernMarkerColors->GetValue();
+    }
+
+    // The radar reads it every frame, so the markers change at once
+    void ToggleModernMarkerColors()
+    {
+        m_pModernMarkerColors->SetValue(!m_pModernMarkerColors->GetValue());
+
+        if (m_pitemToggleModernMarkerColors != NULL)
+            m_pitemToggleModernMarkerColors->SetString(GetModernMarkerColorsMenuString());
+    }
+
+    bool IsModernPartPictures() const override
+    {
+        return m_pModernPartPictures->GetValue();
+    }
+
+    void ToggleModernParts()
+    {
+        m_pModernPartPictures->SetValue(!m_pModernPartPictures->GetValue());
+
+        if (m_pitemToggleModernParts != NULL)
+            m_pitemToggleModernParts->SetString(GetModernPartsMenuString());
+    }
+
+    bool IsModernShipList() const override
+    {
+        return m_pModernShipList->GetValue();
+    }
+
+    void ToggleModernShips()
+    {
+        m_pModernShipList->SetValue(!m_pModernShipList->GetValue());
+
+        if (m_pitemToggleModernShips != NULL)
+            m_pitemToggleModernShips->SetString(GetModernShipsMenuString());
+    }
+
+    bool IsModernBuyButton() const override
+    {
+        return m_pModernBuyButton->GetValue();
+    }
+
+    void ToggleModernBuy()
+    {
+        m_pModernBuyButton->SetValue(!m_pModernBuyButton->GetValue());
+
+        if (m_pitemToggleModernBuy != NULL)
+            m_pitemToggleModernBuy->SetString(GetModernBuyMenuString());
+    }
+
+    bool IsModernTeamButtons() const override
+    {
+        return m_pModernTeamButtons->GetValue();
+    }
+
+    void ToggleModernTeams()
+    {
+        m_pModernTeamButtons->SetValue(!m_pModernTeamButtons->GetValue()); // the team screen looks at it every frame
+
+        if (m_pitemToggleModernTeams != NULL)
+            m_pitemToggleModernTeams->SetString(GetModernTeamsMenuString());
+    }
+
+    void ToggleOriginalColors()
+    {
+        m_pOriginalColors->SetValue(!m_pOriginalColors->GetValue());
+        UiEngine::SetOriginalColors(m_pOriginalColors->GetValue());
+        m_bColorsChanged = true;
+
+        if (m_pitemToggleOriginalColors != NULL)
+            m_pitemToggleOriginalColors->SetString(GetOriginalColorsMenuString());
+    }
+
+    // At the start of a frame, so nothing of the old scripts or the menu is still running
+    void UpdateColors()
+    {
+        if (!m_bColorsChanged)
+            return;
+        m_bColorsChanged = false;
+        m_pUiEngine->TriggerReload();
+    }
+
+    void SetModernTeamButtons(bool b) override
+    {
+        if (b != IsModernTeamButtons())
+            ToggleModernTeams();
+    }
+
+    void ToggleLootSettingPlace()
+    {
+        m_pLootSettingInHangar->SetValue(!m_pLootSettingInHangar->GetValue());
+
+        if (m_pitemToggleLootSettingPlace != NULL)
+            m_pitemToggleLootSettingPlace->SetString(GetLootSettingPlaceMenuString());
+    }
+
     void ToggleFilterChatsToAll()
     {
         if (trekClient.FilterChatsToAll())
@@ -4780,59 +6263,52 @@ public:
     }
 
 	// #294 - Turkey 8/13
-	void IncreaseChatLines()
+	int GetChatLines() const override
 	{
-		int lines = (int)m_pnumberChatLinesDesired->GetValue() + 1;
+		return (int)m_pnumberChatLinesDesired->GetValue();
+	}
 
+	// The newer chat shows them all. The panel of the older HUD styles isn't as high, and the loadout has less room still (#361)
+	void ShowOldChatLines(ViewMode vm)
+	{
+		const int lines = std::min(GetChatLines(), vm == vmLoadout ? std::min(6, m_cOldChatLinesMost) : m_cOldChatLinesMost);
+		ChatListPane* pchatListPane = GetGameChatListPane();
+		if (pchatListPane && vm <= vmOverride)
+		{
+			pchatListPane->SetChatLines(lines);
+			m_pnumberChatLines->SetValue(lines);
+		}
+	}
+
+	void LimitOldChat(int cLines) override
+	{
+		if (cLines != m_cOldChatLinesMost)
+		{
+			m_cOldChatLinesMost = cLines;
+			ShowOldChatLines(GetViewMode());
+		}
+	}
+
+	void ShowChatLines(int lines, bool bSave) override
+	{
 		if (SetChatLines(lines))
 		{
-			m_pitemIncreaseChatLines->SetString(GetIncreaseChatLinesMenuString());
-			m_pitemReduceChatLines->SetString(GetReduceChatLinesMenuString());
-
-			if (m_pchatListPane)
-			{
-				if (GetViewMode() == vmLoadout)
-				{
-					m_pchatListPane->SetChatLines(std::min(lines, 6));
-					m_pnumberChatLines->SetValue(std::min(lines, 6));
-				}
-				else if (GetViewMode() <= vmOverride)
-				{
-					m_pchatListPane->SetChatLines(lines);
-					m_pnumberChatLines->SetValue(lines);
-				}
-			}
-
-			SavePreference("ChatLines", lines);
+			if (m_pitemIncreaseChatLines) m_pitemIncreaseChatLines->SetString(GetIncreaseChatLinesMenuString());
+			if (m_pitemReduceChatLines) m_pitemReduceChatLines->SetString(GetReduceChatLinesMenuString());
+			ShowOldChatLines(GetViewMode());
+			if (bSave)
+				SavePreference("ChatLines", lines);
 		}
+	}
+
+	void IncreaseChatLines()
+	{
+		ShowChatLines(GetChatLines() + 1, true);
 	}
 
 	void ReduceChatLines()
 	{
-		int lines = (int)m_pnumberChatLinesDesired->GetValue() - 1;
-
-		if (SetChatLines(lines))
-		{
-			m_pitemIncreaseChatLines->SetString(GetIncreaseChatLinesMenuString());
-			m_pitemReduceChatLines->SetString(GetReduceChatLinesMenuString());
-
-			if (m_pchatListPane)
-			{
-				if (GetViewMode() == vmLoadout)
-				{
-					m_pchatListPane->SetChatLines(std::min(lines, 6));
-					m_pnumberChatLines->SetValue(std::min(lines, 6));
-				}
-				else if (GetViewMode() <= vmOverride)
-				{
-					m_pchatListPane->SetChatLines(lines);
-					m_pnumberChatLines->SetValue(lines);
-				}
-			}
-
-
-			SavePreference("ChatLines", lines);
-		}
+		ShowChatLines(GetChatLines() - 1, true);
 	}
 
 
@@ -4843,13 +6319,13 @@ public:
     void CycleChatSize()
     {
         SetChatFontSize(m_pchatSize->GetValue() + 1);
-        m_pitemCycleChatSize->SetString(GetChangeChatSizeMenuString());
+        if (m_pitemCycleChatSize) m_pitemCycleChatSize->SetString(GetChangeChatSizeMenuString());
 
-        if (m_pchatListPane)
+        if (ChatListPane* pchatListPane = GetGameChatListPane())
         {
             if (GetViewMode() <= vmOverride)
             {
-                m_pchatListPane->SetChatTextSize(m_pchatSize->GetValue());
+                pchatListPane->SetChatTextSize(m_pchatSize->GetValue());
             }
                  
         }
@@ -4927,12 +6403,14 @@ public:
 
     void UpdateBidirectionalLighting()
     {
+        // The side of our base that we look at is often in the dark, whichever side that is
+        const float least = m_bLiveBaseLight ? 0.7f : 0.0f;
         if (m_bBidirectionalLighting) {
             m_pimageScene->SetLight(m_color, m_colorAlt);
-            m_pimageScene->SetAmbientLevel(m_ambientLevelBidirectional);
+            m_pimageScene->SetAmbientLevel(std::max(m_ambientLevelBidirectional, least));
         } else {
             m_pimageScene->SetLight(m_color);
-            m_pimageScene->SetAmbientLevel(m_ambientLevel);
+            m_pimageScene->SetAmbientLevel(std::max(m_ambientLevel, least));
         }
     }
 
@@ -5097,54 +6575,17 @@ public:
             m_pitemToggleTargetHUD->SetString(GetTargetHUDMenuString());
     }
 
-    //Something of a misnomer since there are only two styles but this may change
-	//Andon: Changed to support up to 5 styles
-    void CycleStyleHUD() //Student 7/28/2022 Upgrade to save preference correctly
+    // Goes to the next look of the flying screen and saves it. The order, the saved text and the names are in hudstyles.h.
+    // A player who started with Modern can come back to it.
+    void CycleStyleHUD()
     {
-        float style = m_pnumberStyleHUD->GetValue();
-        
-        if (style < 5.0f)
-        {
-            style += 1.0f;
-        }
-        else
-        {
-            style = 0.0f;
-        }
-        m_pnumberStyleHUD->SetValue(style);
+        int style = NextHudStyle(int(m_pnumberStyleHUD->GetValue()), c_bModernHudInMenu || m_bStartedModernHUD);
+
+        m_pnumberStyleHUD->SetValue(float(style));
         if (m_pitemStyleHUD != NULL)
             m_pitemStyleHUD->SetString(GetStyleHUDMenuString());
-        
-        if (style == 1.0f)
-        {
-            SavePreference("StyleHUD", "1.0");
-        } 
-        else if (style == 2.0f)
-        {
-            SavePreference("StyleHUD", "2.0");
-        }
-        else if (style == 3.0f)
-        {
-            SavePreference("StyleHUD", "3.0");
-        }
-        else if (style == 1.0f)
-        {
-            SavePreference("StyleHUD", "4.0");
-        }
-        else
-        {
-            SavePreference("StyleHUD", "5.0");
-        }
-        
 
-        /* Student 7/28/2022 was:
-        int style = (int(m_pnumberStyleHUD->GetValue()) + 1) % 5;
-        m_pnumberStyleHUD->SetValue(float(style));
-
-        SavePreference("StyleHUD", (DWORD)style);
-
-        if (m_pitemStyleHUD != NULL)
-            m_pitemStyleHUD->SetString(GetStyleHUDMenuString());*/
+        SavePreference(c_szHudStyleSetting, HudStyleSetting(style));
     }
 
 	//Imago 7/8/09 7/13/09
@@ -5205,18 +6646,440 @@ public:
         }
     };
 
+    void ToggleNewBaseUi()
+    {
+        ChooseHangar(m_pUseOldBaseUi->GetValue());
+    }
+
+    // The menu and the buttons in both hangars come here. It only changes what is shown, never the ship or its loadout.
+    void ChooseHangar(bool bNew) override
+    {
+        m_pUseOldBaseUi->SetValue(!bNew); // written to the config file at the next frame
+        debugf("Hangar: the setting is now %s\n", bNew ? "new" : "classic");
+
+        if (m_pitemToggleNewBaseUi != NULL)
+            m_pitemToggleNewBaseUi->SetString(GetNewBaseUiMenuString());
+
+        // show the other one right away
+        if (GetViewMode() == vmHangar) {
+            const bool bWasLive = m_bLiveBase || m_bLiveWindow;
+            m_pwrapImageTop->RemoveCapture();
+            OpenHangarScreen(true);
+            if (bWasLive || m_bLiveBase || m_bLiveWindow)
+                SetHangarView(false);
+            UpdateOverlayFlags();
+        }
+        else if (GetViewMode() == vmLoadout) {
+            m_pwrapImageTop->RemoveCapture();
+            OpenLoadoutScreen(true);
+            UpdateOverlayFlags();
+        }
+    }
+
+    HangarView GetChosenHangarView() const
+    {
+        return GetHangarView(m_pLiveBase->GetValue(), (PCC)m_pHangarPlace->GetValue());
+    }
+
+    // UpdateLiveBase shows it at the next frame, if we are in the new hangar
+    void ToggleLiveBase()
+    {
+        const HangarView view = GetNextHangarView(GetChosenHangarView());
+        m_pLiveBase->SetValue(view == HangarView::LiveSector);
+        m_pHangarPlace->SetValue(GetHangarPlace(view));
+        m_bHangarInLiveBase = false;
+        m_bMapAtLook = false;
+        m_bLiveBaseFailed = false;
+        // the live base always has its map, but in the others it only shows if it's asked for
+        if (view != HangarView::LiveSector) {
+            if (m_viewmode != vmHangar)
+                m_voverlaymask[vmHangar] &= ~ofSectorPane;
+            else if (IsShowingNewHangar())
+                SetMapInHangar(false);
+        }
+        debugf("Hangar: the view is now %s\n", GetHangarViewText(view));
+
+        if (m_pitemToggleLiveBase != NULL)
+            m_pitemToggleLiveBase->SetString(GetLiveBaseMenuString());
+    }
+
+    void ShowHangarInLiveBase(bool b) override
+    {
+        m_bHangarInLiveBase = b;
+        m_bMapAtLook = false;
+    }
+
+    void ToggleOtherSectors()
+    {
+        m_pOtherSectors->SetValue(!m_pOtherSectors->GetValue());
+        debugf("Other sectors in F3: %s\n", m_pOtherSectors->GetValue() ? "on" : "off");
+        // also one that the server hasn't answered yet
+        if (!m_pOtherSectors->GetValue() && trekClient.GetShip()->GetCluster())
+            trekClient.LookAtSector(NULL);
+        if (m_pitemToggleOtherSectors != NULL)
+            m_pitemToggleOtherSectors->SetString(GetOtherSectorsMenuString());
+    }
+
+    void ToggleRadarIn3D()
+    {
+        if (c_bFlatFog)
+            ToggleScanZones();
+        else
+            m_pRadarIn3D->SetValue(!m_pRadarIn3D->GetValue());
+        const bool on = ZonesLineIsOn(m_pRadarIn3D->GetValue(), { ShowsScanZones() });
+        debugf("%s: %s\n", GetZonesName(), on ? "on" : "off");
+        if (m_pitemToggleRadarIn3D != NULL)
+            m_pitemToggleRadarIn3D->SetString(GetRadarIn3DMenuString());
+    }
+
+    bool ShowsRadarIn3D() const override
+    {
+        return m_pRadarIn3D->GetValue();
+    }
+
+    bool ShowsOtherSectors() const override
+    {
+        return m_pOtherSectors->GetValue() && trekClient.m_fm.IsConnected() && !Training::IsTraining();
+    }
+
+    // In a base of ours, the sector that we look at is the view cluster, and F3 there is what it always was. At one of an ally we only rearm.
+    bool IsLookOnScreen() const override
+    {
+        if (m_viewmode != vmCommand || !trekClient.GetLookCluster() || !trekClient.GetShip())
+            return false;
+        IstationIGC* pstation = trekClient.GetShip()->GetStation();
+        return !pstation || pstation->GetSide() != trekClient.GetSide();
+    }
+
+    IclusterIGC* GetSceneCluster() const override
+    {
+        return IsLookOnScreen() ? trekClient.GetLookCluster() : trekClient.GetCluster();
+    }
+
+    // F3 shows a sector that our ship isn't in, or we have none now. Then nothing on the screen goes by our ship.
+    bool IsSceneAway() const
+    {
+        return GetSceneCluster() != trekClient.GetCluster();
+    }
+
+    bool IsLostInCommand() const override
+    {
+        IshipIGC* pship = trekClient.GetShip();
+        return m_viewmode == vmCommand && pship && !pship->GetCluster() && !pship->GetStation() && (ShowsOtherSectors() || IsLookOnScreen());
+    }
+
+    bool IsMapAtLook() const override
+    {
+        return m_bMapAtLook && ShowsOtherSectors();
+    }
+
+    void SetMapAtLook(bool b) override
+    {
+        m_bMapAtLook = b;
+    }
+
+    // The live hangar opens around the sector that we looked at in flight, and its map goes on looking. Any other docking starts at our own
+    // sector, where a click on a base of ours moves us.
+    void TakeLookIntoBase(IclusterIGC* pclusterBase) override
+    {
+        IclusterIGC* pcluster = trekClient.GetLookWanted() ? trekClient.GetLookWanted() : trekClient.GetLookCluster();
+        m_bMapAtLook = (m_viewmode == vmCommand || m_bMapInWindow) && pcluster && pcluster != pclusterBase && ShowsOtherSectors() && WantsLiveBase()
+            && !trekClient.GetShip()->IsGhost();
+        LiveBaseReader::AskToLook(m_bMapAtLook ? pcluster : NULL, NULL);
+        m_idStartsWhole = pclusterBase ? pclusterBase->GetObjectID() : -1;
+        // without a life left it's still F3, so nothing else takes the panels of a ship in flight away
+        if (trekClient.GetShip()->IsGhost())
+            UpdateOverlayFlags();
+    }
+
+    void OnLookHere(const LookHereMark& mark) override
+    {
+        TellLookHere(mark);
+    }
+
+    // The server shows us the sector that we asked for in flight, or the look is over. In a base it is the view cluster too, and that does it all.
+    void OnLookChanged(IclusterIGC* pcluster) override
+    {
+        if (m_screen != ScreenIDCombat || m_viewmode != vmCommand || !trekClient.GetShip() || !GetSceneCluster())
+            return;
+        // at a base of an ally, where the ship only rearms, the look goes on
+        if (trekClient.GetShip()->GetStation() && !IsLookOnScreen())
+            return;
+        // the key for the target view leaves F3 open under its own camera
+        if (pcluster && !CommandCamera(m_cm))
+            SetCameraMode(m_cmPreviousCommand);
+        SetCluster(GetSceneCluster());
+        if (IsSceneAway() && m_distanceBeforeLook == 0.0f)
+            m_distanceBeforeLook = GetViewDistance();
+        else if (!IsSceneAway() && m_distanceBeforeLook != 0.0f) {
+            m_distanceCommandCamera = m_distanceBeforeLook;
+            m_distanceBeforeLook = 0.0f;
+        }
+        PositionCommandView(NULL, 0.0f);
+    }
+
+    bool LookFromBase(IclusterIGC* pcluster, ImodelIGC* pmodel) override
+    {
+        if (!pcluster || !WantsLiveBase() || !trekClient.GetShip()->GetStation() || (m_viewmode != vmHangar && m_viewmode != vmLoadout))
+            return false;
+        LiveBaseReader::AskToLook(pcluster, pmodel);
+        SetViewMode(vmHangar);
+        return true;
+    }
+
+    void OpenMainMenu() override
+    {
+        if (!trekClient.IsLockedDown())
+            ShowMainMenu();
+    }
+
+    void StartTyping() override
+    {
+        if (m_pconsoleImage && !m_pconsoleImage->IsComposing())
+            StartChat();
+    }
+
+    void StartChat()
+    {
+        StopTypingInSetup();
+        m_pconsoleImage->StartChat();
+        m_ptrekInput->SetFocus(false);
+    }
+
+    // Escape on the newer screens in base first closes what lies over them. True if it did.
+    bool CloseOnEscape()
+    {
+        // and in flight the investments, the teams and the large map of the Modern style, and then the list of wings
+        const OverlayMask omInFlight = ofInvestment | ofTeam | ofExpandedTeam | ofLargeMap;
+        switch (GetFlightEscape(IsModernHUD(), GetViewMode() == vmCombat || GetViewMode() == vmCommand, IsGameSetupOpen(),
+                                (GetOverlayFlags() & omInFlight) != 0, m_pconsoleImage && m_pconsoleImage->HasOpenList())) {
+        case BaseEscape::ClosePane:
+            TurnOffOverlayFlags(omInFlight);
+            return true;
+        case BaseEscape::CloseList:
+            m_pconsoleImage->CloseList();
+            return true;
+        default:
+            break;
+        }
+
+        const bool bNewScreen = !IsGameSetupOpen() && m_pscreen && (IsShowingNewHangar() || IsShowingNewLoadout());
+        switch (GetBaseEscape(bNewScreen, (GetOverlayFlags() & c_omBanishablePanes) != 0, bNewScreen && m_pscreen->HasOpenList())) {
+        case BaseEscape::ClosePane:
+            TurnOffOverlayFlags(c_omBanishablePanes);
+            return true;
+        case BaseEscape::CloseList:
+            return m_pscreen->OnEscape();
+        default:
+            return false;
+        }
+    }
+
+    bool WantsLiveBase() const
+    {
+        LiveBaseFacts facts;
+        facts.bSetting = m_pLiveBase->GetValue();
+        facts.bNewHangar = !m_pUseOldBaseUi->GetValue();
+        facts.bConnected = trekClient.m_fm.IsConnected();
+        facts.bLesson = Training::IsTraining();
+        facts.bHangarChosen = m_bHangarInLiveBase;
+        facts.bFailed = m_bLiveBaseFailed;
+        return ShowsLiveBase(facts);
+    }
+
+    // The same for the small window. The live base's "Hangar" button has nothing to do with it
+    bool WantsLiveWindow() const
+    {
+        LiveBaseFacts facts;
+        facts.bSetting = GetChosenHangarView() == HangarView::LiveWindow;
+        facts.bNewHangar = !m_pUseOldBaseUi->GetValue();
+        facts.bConnected = trekClient.m_fm.IsConnected();
+        facts.bLesson = Training::IsTraining();
+        facts.bFailed = m_bLiveBaseFailed;
+        return ShowsLiveBase(facts);
+    }
+
+    // When the hangar opened without the sector: the map is there for the players who want it in the ship's place. For the others it stays
+    // as it was, because changing the camera opens it, as on the way back from the command view.
+    void SetMapInHangar(bool bWasOpen)
+    {
+        const HangarView view = GetChosenHangarView();
+        if (view == HangarView::SectorMap)
+            TurnOnOverlayFlags(ofSectorPane);
+        else if (!bWasOpen && view != HangarView::LiveSector)
+            TurnOffOverlayFlags(ofSectorPane);
+    }
+
+    // Where the sector is drawn: in the window of the hangar or all over the screen. Only SetCameraMode calls it, so that it is as the camera
+    void SetViewPlace(bool bWindow)
+    {
+        m_pviewport->SetViewRect(bWindow ? m_pliveWindow->GetRect() : GetRenderRectValue());
+        m_pviewportPosters->SetViewRect(bWindow ? m_pliveWindow->GetRect() : GetRenderRectValue());
+        m_pviewportStars->SetViewRect(bWindow ? m_pliveWindow->GetRectOfStars() : GetRenderRectValue());
+    }
+
+    void ShowLiveWindow(bool bKeepsView)
+    {
+        LiveBaseReader::AskToLook(NULL, NULL);
+        if (!bKeepsView)
+        {
+            trekClient.LookAtSector(NULL); // the window always shows our own sector, whatever we looked at in flight
+            trekClient.RequestViewCluster(NULL);
+        }
+        m_pliveWindow->Open();
+        UpdateOverlayFlags();
+        SetCameraMode(cmExternalLiveWindow);
+        m_cameraControl.SetHeadOrientation(0.0f);
+        m_pradarImage->SetRadarLOD(RadarImage::c_rlNone);
+        TurnOffOverlayFlags(ofSectorPane); // it would be in the window's place. The map key opens it
+        if (m_pimageScreen)
+            m_pwrapImageBackdrop->SetImage(new GroupImage(m_pliveWindow->GetImage(), m_pimageScreen));
+    }
+
+    // The sector and the camera behind the hangar that was just opened. bKeepsView is for coming from the command view: the server
+    // shows us a sector there already, and the camera moves from there.
+    void SetHangarView(bool bKeepsView)
+    {
+        if (!m_bLiveBase && !m_bLiveWindow)
+        {
+            trekClient.RequestViewCluster(NULL);
+            UpdateOverlayFlags();
+            SetCameraMode(cmCockpit);
+            m_pradarImage->SetRadarLOD(RadarImage::c_rlNone);
+            if (!m_pModernSectorMap->GetValue())
+                TurnOffOverlayFlags(ofSectorPane); // see ToggleLiveBase
+            SetMapInHangar(false);
+            return;
+        }
+
+        // Otherwise it can be another sector, the place where we died, or one that the server stopped telling us about when we changed base
+        IstationIGC* pstation = trekClient.GetShip()->GetStation();
+        bKeepsView = bKeepsView && pstation && pstation->GetObjectID() == m_idStationInCommand && trekClient.GetViewCluster() == pstation->GetCluster();
+        if (m_bLiveWindow)
+        {
+            ShowLiveWindow(bKeepsView);
+            return;
+        }
+        if (!bKeepsView)
+            trekClient.RequestViewCluster(NULL);
+        UpdateOverlayFlags();
+        SetCameraMode(cmExternalLiveBase);
+        m_pradarImage->SetRadarLOD((RadarImage::RadarLOD)m_radarCommand);
+        TurnOnOverlayFlags(ofSectorPane);
+        PositionCommandView(NULL, bKeepsView ? 2.0f : 0.0f);
+        ShowLiveView();
+        // From the command view, the mouse is over other things now without having moved. Until it does, the name of what it was over there
+        // would still be drawn, and over our panels.
+        EngineWindow::DoHitTest();
+    }
+
+    // At the start of a frame: the setting, the button to the hangar and the way back can all change which one shows
+    void UpdateLiveBase()
+    {
+        if (m_bLiveBaseLight != (IsShowingLiveBase() || IsShowingLiveWindow()))
+        {
+            m_bLiveBaseLight = !m_bLiveBaseLight;
+            debugf("Live base: the light is %s, the sector has %.2f and %.2f\n", m_bLiveBaseLight ? "brighter" : "as in flight", m_ambientLevel, m_ambientLevelBidirectional);
+            UpdateBidirectionalLighting();
+        }
+
+        if (m_bDropView)
+        {
+            m_bDropView = false;
+            if (m_viewmode == vmLoadout || (IsShowingNewHangar() && !m_bLiveBase && !m_bLiveWindow))
+                trekClient.RequestViewCluster(NULL);
+        }
+
+        if (m_pimageLiveView && !IsShowingLiveBase())
+            DropLiveView();
+
+        if ((m_bLiveBase || m_bLiveWindow) && !trekClient.m_fm.IsConnected() && !Training::IsTraining())
+            return; // the connection was just lost, so another screen is about to open
+        if (!IsShowingNewHangar() || IsGameSetupOpen() || !trekClient.GetShip() || !trekClient.GetShip()->GetStation()
+            || trekClient.IsLockedDown() || (WantsLiveBase() == m_bLiveBase && WantsLiveWindow() == m_bLiveWindow))
+            return;
+        m_pwrapImageTop->RemoveCapture();
+        OpenHangarScreen(true);
+        SetHangarView(false);
+        UpdateOverlayFlags();
+    }
+
     void ToggleOldUi()
     {
-        m_pUseOldUi->SetValue(true);
+        m_pUseOldUi->SetValue(!m_pUseOldUi->GetValue());
+        debugf("Home: the setting is now %s\n", m_pUseOldUi->GetValue() ? "classic" : "new");
 
         if (m_pitemToggleUseOldUi != NULL) {
             m_pitemToggleUseOldUi->SetString(GetOldUiMenuString());
         }
 
-        m_pmessageBox = CreateMessageBox("This has been disabled.", NULL, true, false);
-        m_pmessageBox->GetEventSource()->AddSink(new CloseNotificationSink(this));
-        GetWindow()->GetPopupContainer()->OpenPopup(m_pmessageBox, false);
+        if (m_pUseOldUi->GetValue() == m_bOldHomeMade)
+            return; // changed back before it counted
 
+        if (CanMakeHomeAgain()) {
+            // not from inside the menu's own click, and the menu goes away with the screen
+            CloseMenu();
+            m_bHomeChangeAsked = true;
+        }
+        else
+            SayHomeChangesLater();
+    }
+
+    // The ship and the name instead of a black window until the home screen is there, for players who have the new one.
+    // It shows once, and only the first real frame replaces it. Without it the window stays black, as before.
+    void ShowStartPicture()
+    {
+        if (m_pConfiguration->GetBool(c_szClassicHomeSetting, false)->GetValue())
+            return;
+        UiEngine::SetOriginalColors(m_pConfiguration->GetBool("Ui.OriginalColors", true)->GetValue());
+        const bool bShown = ShowPictureNow([this]() -> TRef<Image> {
+            TRef<Image> pimage = m_pUiEngine->LoadImageFromLua(UiScreenConfiguration::Create("global/start.lua", {}, {}));
+            pimage->Update();
+            if (pimage->GetBounds().GetRect().IsEmpty())
+                pimage = NULL; // the script failed, and lua.log says why
+            return pimage;
+        });
+        LogStartupStep(bShown ? "start picture shown" : "no start picture");
+    }
+
+    TRef<Screen> CreateHomeScreen()
+    {
+        m_bOldHomeMade = m_pUseOldUi->GetValue();
+        return CreateIntroScreen(GetModeler(), *m_pUiEngine, m_bOldHomeMade);
+    }
+
+    // The home screen is up, and nothing is being connected to, joined or downloaded.
+    bool CanMakeHomeAgain()
+    {
+        return m_screen == ScreenIDIntroScreen && m_pscreen && m_pscreen->CanBeMadeAgain()
+            && !trekClient.m_fm.IsConnected() && !trekClient.m_pAutoDownload;
+    }
+
+    void SayHomeChangesLater()
+    {
+        m_pmessageBox = CreateMessageBox("The home screen changes the next time it opens.", NULL, true, false);
+        m_pmessageBox->GetEventSource()->AddSink(new CloseNotificationSink(this));
+        GetPopupContainer()->OpenPopup(m_pmessageBox, false);
+    }
+
+    // At the start of a frame, so nothing of the old screen or the menu is still running.
+    void UpdateHomeScreen()
+    {
+        if (!m_bHomeChangeAsked)
+            return;
+        m_bHomeChangeAsked = false;
+
+        if (m_screen != ScreenIDIntroScreen)
+            return; // left in the meantime, so the next home screen is the chosen one anyway
+
+        // a popup can be about a connection that has only just begun
+        if (CanMakeHomeAgain() && GetPopupContainer()->IsEmpty()) {
+            m_bMakingHomeAgain = true;
+            screen(ScreenIDIntroScreen);
+            m_bMakingHomeAgain = false;
+        }
+        else
+            SayHomeChangesLater();
     }
 
     void ToggleShowJoystickIndicator()
@@ -5258,13 +7121,13 @@ public:
         SavePreference("Gamma", value);
     }
 
-	// #294 - Turkey returns true if the requested value was within range (1-10), false otherwise
+	// #294 - Turkey returns true if the requested value was within range (1-20), false otherwise
 	bool SetChatLines(DWORD value)
 	{
 		bool bInRange = false;
 		if (value >= 1)
 		{
-			if (value > 10) m_pnumberChatLinesDesired->SetValue(10.0f);
+			if (value > c_cChatLinesMax) m_pnumberChatLinesDesired->SetValue((float)c_cChatLinesMax);
 			else
 			{
 				m_pnumberChatLinesDesired->SetValue((float)value);
@@ -5276,7 +7139,7 @@ public:
 			m_pnumberChatLinesDesired->SetValue(1.0f);
 		}
 
-		m_pnumberChatLines->SetValue(m_pnumberChatLinesDesired->GetValue());
+		m_pnumberChatLines->SetValue((float)std::min(GetChatLines(), m_cOldChatLinesMost));
 
 		return bInRange;
 	}
@@ -5661,6 +7524,16 @@ public:
         return m_bPreferChaseView ? "Default To Chase View" : "Default To Cockpit View";
     }
 
+    ZString GetContributeLootMenuString()
+    {
+        return "Loot To Commander: " + ZString(m_pContributeLoot->GetValue() ? "On" : "Off");
+    }
+
+    ZString GetLootSettingPlaceMenuString()
+    {
+        return "Loot Setting In New Hangar: " + ZString(m_pLootSettingInHangar->GetValue() ? "On" : "Off");
+    }
+
     ZString GetFilterChatsToAllMenuString()
     {
         return trekClient.FilterChatsToAll() ? "Filter Chats Sent To All" : "Don't Filter Chats Sent To All";
@@ -5700,7 +7573,7 @@ public:
 	// #294 - Turkey
 	ZString GetIncreaseChatLinesMenuString()
 	{
-		if (m_pnumberChatLinesDesired->GetValue() > 9.9f) return "Chat Lines At Maximum";
+		if (GetChatLines() >= c_cChatLinesMax) return "Chat Lines At Maximum";
 		return "Increase To " + ZString((int)m_pnumberChatLinesDesired->GetValue() + 1) + " Chat Lines";
 	}
 
@@ -5838,38 +7711,9 @@ public:
         return (m_pboolTargetHUD->GetValue()) ? "Target HUD On " : "Target HUD Off ";
     }
 
-    //Andon: Expanding the number of HUD style switches available
-	const ZString& GetStyleHUDMenuString()
+    ZString GetStyleHUDMenuString()
     {
-        static const ZString    c_strNormal("Style: Normal");
-        static const ZString    c_strSoftware("Style: Software");
-		static const ZString    c_strCust1("Style: Custom Hud 1");//Add in the first custom one
-		static const ZString    c_strCust2("Style: Custom Hud 2");//Add in the second custom one
-		static const ZString    c_strCust3("Style: Custom Hud 3");//Add in the third custom one
-		static const ZString    c_strOops("Style: Error"); //Just in case I goofed
-
-		if (m_pnumberStyleHUD->GetValue() == 0)
-		{
-			return c_strNormal;
-		}
-		else if (m_pnumberStyleHUD->GetValue() == 1)
-		{
-			return c_strSoftware;
-		}
-		else if (m_pnumberStyleHUD->GetValue() == 2)
-		{
-			return c_strCust1;
-		}
-		else if (m_pnumberStyleHUD->GetValue() == 3)
-		{
-			return c_strCust2;
-		}
-		else
-		{
-			return c_strCust3;
-		}
-		//Andon: The old version, was simply True/False
-		//return (m_pnumberStyleHUD->GetValue()) ? c_strSoftware : c_strNormal;
+        return HudStyleMenuText(int(m_pnumberStyleHUD->GetValue()));
     }
 
     const ZString& GetDeadzoneMenuString()
@@ -5907,7 +7751,73 @@ public:
 
     ZString GetOldUiMenuString()
     {
-        return "Use old UI: " + ZString(m_pUseOldUi->GetValue() ? "On" : "Off");
+        return "Home screen: " + ZString(m_pUseOldUi->GetValue() ? "Classic" : "New");
+    }
+
+    ZString GetModernMapMenuString()
+    {
+        return "Map in new hangar: " + ZString(m_pModernSectorMap->GetValue() ? "Modern" : "Classic");
+    }
+
+    ZString GetModernChatAndMapMenuString()
+    {
+        return "Chat and map: " + ZString(m_pModernChatAndMap->GetValue() ? "Modern" : "Classic");
+    }
+
+    ZString GetEscapeMenuMenuString()
+    {
+        return "Escape menu: " + ZString(m_pClassicEscapeMenu->GetValue() ? "Classic" : "New");
+    }
+
+    ZString GetModernMarkerColorsMenuString()
+    {
+        return "Marker colors: " + ZString(m_pModernMarkerColors->GetValue() ? "Friend and enemy" : "Team");
+    }
+
+    ZString GetModernPartsMenuString()
+    {
+        return "Pictures in new loadout: " + ZString(m_pModernPartPictures->GetValue() ? "Modern" : "Classic");
+    }
+
+    ZString GetModernShipsMenuString()
+    {
+        return "Ship list in new loadout: " + ZString(m_pModernShipList->GetValue() ? "Modern" : "Classic");
+    }
+
+    ZString GetModernBuyMenuString()
+    {
+        return "Buy button in new loadout: " + ZString(m_pModernBuyButton->GetValue() ? "Modern" : "Classic");
+    }
+
+    ZString GetModernTeamsMenuString()
+    {
+        return "Balance buttons on team screen: " + ZString(m_pModernTeamButtons->GetValue() ? "Modern" : "Classic");
+    }
+
+    ZString GetOriginalColorsMenuString()
+    {
+        return "Colors of new screens: " + ZString(m_pOriginalColors->GetValue() ? "Original" : "Cyan");
+    }
+
+    ZString GetOtherSectorsMenuString()
+    {
+        return "Other sectors in F3: " + ZString(m_pOtherSectors->GetValue() ? "On" : "Off");
+    }
+
+    ZString GetRadarIn3DMenuString()
+    {
+        const bool on = ZonesLineIsOn(m_pRadarIn3D->GetValue(), { ShowsScanZones() });
+        return ZString(GetZonesName()) + (on ? ": On" : ": Off");
+    }
+
+    ZString GetLiveBaseMenuString()
+    {
+        return "View in new hangar: " + ZString(GetHangarViewText(GetChosenHangarView()));
+    }
+
+    ZString GetNewBaseUiMenuString()
+    {
+        return "Hangar: " + ZString(m_pUseOldBaseUi->GetValue() ? "Classic" : "New");
     }
 
     ZString GetShowJoystickIndicatorMenuString()
@@ -5979,6 +7889,8 @@ public:
     void DoInputConfigure()
     {
         CloseMenu();
+        if (OpenNewControls(false, "", true))
+            return;
         TRef<IPopup> ppopup =
             m_ptrekInput->CreateInputMapPopup(
                 GetModeler(),
@@ -5986,6 +7898,7 @@ public:
                 GetTime()
             );
 
+        ++g_controlsOpened;
         GetPopupContainer()->OpenPopup(ppopup);
     }
 
@@ -6006,6 +7919,13 @@ public:
 	// w0dk4 player-pings feature
 	void ShowPlayerPings()
     {
+        if (UiEngine* puiEngine = GetNewLook()) {
+            if (TRef<IPopup> ppopup = CreateNewPingsPopup(*puiEngine)) {
+                GetPopupContainer()->OpenPopup(ppopup);
+                return;
+            }
+        }
+
 		const ShipListIGC* ships = trekClient.m_pCoreIGC->GetShips();
 
 		ZString str1;
@@ -6129,7 +8049,16 @@ public:
     // end w0dk4 player-pings feature
     void OnMenuCommand(IMenuItem* pitem)
     {
-        switch (pitem->GetID()) {
+        DoMenuCommand(pitem->GetID());
+    }
+
+    // idm: one of the numbers above. The new Escape menu has no IMenuItem
+    void DoMenuCommand(int idm)
+    {
+        if (OnPickItem(idm))
+            return;
+
+        switch (idm) {
             case idmConfigure:
                 DoInputConfigure();
                 break;
@@ -6155,6 +8084,37 @@ public:
 					}
 				}
 				break;
+
+            case idmHangar:
+                CloseMenu();
+                ReturnToHangar();
+                break;
+
+            case idmStartMatch:
+                CloseMenu();
+                StartMatch();
+                break;
+
+            case idmReady:
+                CloseMenu();
+                ConfirmReady();
+                break;
+
+            case idmGameSetup:
+                CloseMenu();
+                OpenGameSetup();
+                break;
+
+            case idmLeaveGameSetup:
+                CloseMenu();
+                CloseGameSetup();
+                break;
+
+            case idmVolunteer:
+            case idmDecline:
+                CloseMenu();
+                SetCommandWish(idm == idmVolunteer);
+                break;
 
             case idmExitGame:
                 CloseMenu();
@@ -6184,6 +8144,76 @@ public:
 
             case idmOldUi:
                 ToggleOldUi();
+                break;
+
+            case idmNewBaseUi:
+                ToggleNewBaseUi();
+                break;
+
+            case idmLiveBase:
+                ToggleLiveBase();
+                break;
+
+            case idmOtherSectors:
+                ToggleOtherSectors();
+                break;
+
+            case idmRadarIn3D:
+                ToggleRadarIn3D();
+                break;
+
+            case idmModernMap:
+                ToggleModernMap();
+                break;
+
+            case idmModernChatAndMap:
+                ToggleModernChatAndMap();
+                break;
+
+            case idmModernMarkerColors:
+                ToggleModernMarkerColors();
+                break;
+
+            case idmShipView:
+                SetShipView(NextShipView(m_shipView));
+                break;
+
+            case idmLookControls:
+                if (m_lookSharing != lookAsToday) {
+                    m_lookSharing = NextLookSharing(m_lookSharing);
+                    SavePreference("Debug.LookControls", (DWORD)m_lookSharing);
+                } else {
+                    m_lookSharingAway = NextLookSharing(m_lookSharingAway);
+                    SavePreference("LookControls", (DWORD)m_lookSharingAway);
+                }
+                break;
+
+            case idmEscapeMenu:
+                // the other one opens at once
+                CloseMenu();
+                m_pClassicEscapeMenu->SetValue(!m_pClassicEscapeMenu->GetValue());
+                debugf("Escape menu: the setting is now %s\n", m_pClassicEscapeMenu->GetValue() ? "classic" : "new");
+                ShowMainMenu();
+                break;
+
+            case idmModernParts:
+                ToggleModernParts();
+                break;
+
+            case idmModernShips:
+                ToggleModernShips();
+                break;
+
+            case idmModernBuy:
+                ToggleModernBuy();
+                break;
+
+            case idmModernTeams:
+                ToggleModernTeams();
+                break;
+
+            case idmOriginalColors:
+                ToggleOriginalColors();
                 break;
 
             case idmShowJoystickIndicator:
@@ -6240,6 +8270,14 @@ public:
 
             case idmToggleStickyChase:
                 ToggleStickyChase ();
+                break;
+
+            case idmToggleContributeLoot:
+                ToggleContributeLoot();
+                break;
+
+            case idmLootSettingPlace:
+                ToggleLootSettingPlace();
                 break;
 
             case idmFilterChatsToAll:
@@ -6382,6 +8420,14 @@ public:
 				contextMakeLeader();	CloseMenu();
 				break;
 
+			case idmContextJoinFriend:
+				JoinFriend(contextPlayerInfo);	CloseMenu();
+				break;
+
+			case idmContextMakeOwner:
+				MakeOwner(contextPlayerInfo);	CloseMenu();
+				break;
+
 			case idmContextMutePlayer:
 				contextMute();			CloseMenu();
 				break;
@@ -6449,7 +8495,7 @@ public:
 			case idmCallsignTag7:
 			case idmCallsignTag8:
 			case idmCallsignTag9:
-				SetPlayerCallsign(pitem->GetID());
+				SetPlayerCallsign(idm);
 				CloseMenu();
 				break;
 
@@ -6465,7 +8511,7 @@ public:
 			case idmToken2:
 			case idmToken3:
 			case idmToken4:
-				SetPlayerToken(pitem->GetID());
+				SetPlayerToken(idm);
 				CloseMenu();
 				break;
 #endif
@@ -6479,6 +8525,10 @@ public:
 
     void OverrideCamera(Time now, ImodelIGC* pmodelTarget, bool bOverridePosition)
     {
+        m_bHangarInLiveBase = false; // the next docking shows the live base again, if it is chosen
+        m_bMapAtLook = false;
+        trekClient.LookAtSector(NULL);
+        m_freshPanels = 0;
         m_viewmode = vmOverride;
         m_pwrapImageBackdrop->SetImage(trekClient.GetCluster() ? m_pgroupImage3D : Image::GetEmpty());
 		m_pscreen = NULL;
@@ -6522,6 +8572,9 @@ public:
 
             trekClient.GetShip()->SetCluster(NULL);
             trekClient.SetViewCluster(pcluster);
+            // From the base that we are in now, the server shows us this place, unless we look at another one
+            if (!trekClient.GetLookCluster() && !trekClient.GetLookWanted())
+                trekClient.LookAtSector(pcluster);
             TrackCamera(pshipSource->GetPosition(), *pPositionTarget,
                         offset * 3.0f);
         }
@@ -6562,10 +8615,15 @@ public:
             }
             else
             {
+                // If we looked at another sector when we were shot down, that look goes on in the base. So first leave the place that the
+                // camera showed: opening the hangar takes its look with it.
+                if (trekClient.GetLookCluster() && trekClient.GetLookCluster() != trekClient.GetViewCluster())
+                    trekClient.SetViewCluster(NULL);
                 SetViewMode(trekClient.GetShip()->IsGhost() ? vmCommand : vmHangar);
                 PositionCommandView(NULL, 0.0f);
                 StartSound(personalJumpSound);
                 assert (trekClient.GetShip()->IsGhost() || trekClient.GetViewCluster() == NULL);
+                trekClient.ShowLookInBase();
             }
         }
     }
@@ -6584,10 +8642,28 @@ public:
         if ((cm == cmCockpit) && m_bPreferChaseView)
             cm = cmExternalChase;
 
+        // the keys for the other cameras go back to our ship
+        if (IsLookOnScreen() && CommandCamera(m_cm) && !CommandCamera(cm))
+            trekClient.LookAtSector(NULL);
+
         if (m_cm != cm)
         {
             m_cmOld = m_cm;
             m_cm = cm;
+            if (cm == cmExternalLiveWindow || m_cmOld == cmExternalLiveWindow)
+                SetViewPlace(cm == cmExternalLiveWindow);
+
+            // in base the sector is farther away than in the command view, which goes on with what it had
+            if (cm == cmExternalLiveBase) {
+                m_distanceBeforeBase = GetViewDistance();
+                m_rollBeforeBase = m_rollCommandCamera;
+            }
+            else if (m_cmOld == cmExternalLiveBase) {
+                m_distanceCommandCamera = m_distanceBeforeBase;
+                m_rollCommandCamera = m_rollBeforeBase;
+                m_turnCommand.Reset();
+                m_bTurningCommand = false;
+            }
 
             if (!CommandCamera(cm))
             {
@@ -6623,12 +8699,16 @@ public:
 
             UpdateOverlayFlags();
 
+            // The loadout keeps its own panes when it opens from the live base, as it does from the hangar, where the camera doesn't change.
+            // The new loadout does so from the command view too: the old map would cover its chat.
+            const bool bKeepsPanes = m_viewmode == vmLoadout && (m_cmOld == cmExternalLiveBase || m_cmOld == cmExternalLiveWindow || m_bNewLoadout);
+
 			// BT - 10/17 - Map and Sector Panes are now shown on launch and remember the pilots settings on last dock. 
-			if (m_bShowInventoryPane == true)
+			if (m_bShowInventoryPane == true && !bKeepsPanes)
 				TurnOnOverlayFlags(ofInventory);
 
 			// BT - 10/17 - Map and Sector Panes are now shown on launch and remember the pilots settings on last dock. 
-			if(m_bShowSectorMapPane == true)
+			if(m_bShowSectorMapPane == true && !bKeepsPanes)
 				TurnOnOverlayFlags(ofSectorPane);
 
             // REVIEW: why not expose this in MDL?
@@ -6647,124 +8727,259 @@ public:
         return m_viewmode;
     }
 
-    void SetViewMode(ViewMode vm, bool bForce = false)
+    int GetChatTextSize() const
     {
-        ZDebugOutput("SetViewMode(" + ZString((int)vm) + ")\n");
+        return (int)m_pchatSize->GetValue();
+    }
 
-        //
-        // Ignore the set display mode.
-        //
+    void PageChat(bool bUp)
+    {
+        if (IsShowingNewHangar() && m_pscreen && !IsGameSetupOpen())
+            m_pscreen->OnChatPage(bUp);
+        else if (m_screen == ScreenIDCombat && !IsGameSetupOpen() && m_pconsoleImage && m_pconsoleImage->PageFlyingChat(bUp))
+            return;     // it scrolled the chat of the Modern flying screen instead of the old list
+        else if (m_pchatListPane != NULL) {
+            if (bUp)
+                m_pchatListPane->PageUp();
+            else
+                m_pchatListPane->PageDown();
+        }
+        else if (m_screen != ScreenIDCombat && m_pscreen)
+            m_pscreen->OnChatPage(bUp); // the new results screen
+    }
 
-        if (m_cm == cmExternalOverride)
-            return;
+    bool IsShowingNewHangar() const
+    {
+        return m_bNewHangar && m_viewmode == vmHangar;
+    }
 
-        //
-        // Switch the image
-        //
+    bool IsShowingLiveBase() const override
+    {
+        return m_bLiveBase && IsShowingNewHangar();
+    }
 
-        if (vm != m_viewmode)
-        {
-            debugf("Changing view mode from %d to %d\n", m_viewmode, vm);
+    bool IsShowingLiveWindow() const
+    {
+        return m_bLiveWindow && IsShowingNewHangar();
+    }
 
-            m_viewmode = vm;
+    ScreenPlace GetScreenPlace() const
+    {
+        if (m_screen != ScreenIDCombat)
+            return ScreenPlace::Home;
+        if (m_viewmode == vmHangar || m_viewmode == vmLoadout)
+            return ScreenPlace::Base;
+        // the map can be open in both
+        IshipIGC* pship = trekClient.GetShip();
+        return pship && pship->GetSourceShip()->GetStation() ? ScreenPlace::Base : ScreenPlace::Flight;
+    }
 
-            GetConsoleImage()->OnSwitchViewMode();
+    bool AreNewScreensInUse() const
+    {
+        // there are no settings yet while the game starts
+        return m_pUseOldUi && m_pUseOldBaseUi
+            && ::AreNewScreensInUse(GetScreenPlace(), m_pUseOldUi->GetValue(), m_pUseOldBaseUi->GetValue(), IsModernHUD() ? hudModern : hudClassic);
+    }
 
-            // destroy any open popups
-            if (!GetPopupContainer()->IsEmpty())
-                GetPopupContainer()->ClosePopup(NULL);
-            m_pmessageBox = NULL;
-            m_pmessageBoxLockdown = NULL;
-            GetWindow()->RestoreCursor();
+    // The look of the new screens for the main menu, the player menus and what opens from them. Null while the player uses the old
+    // screens here, or if the colors can't be read.
+    std::shared_ptr<const MenuLook> GetMenuLook()
+    {
+        if (!m_pUiEngine || !AreNewScreensInUse())
+            return nullptr;
 
-            // kill any mouse capture
-            m_pwrapImageTop->RemoveCapture();
-
-			// yp - Your_Persona buttons get stuck patch. aug-03-2006
-			// clear the keyboard buttons.
-			m_ptrekInput->ClearButtonStates(); //Possibly not needed any more with server side fix.
-
-			// #294 - Turkey / #361 Use different number of chatlines for the loadout screen cos there's less space
-			if (m_pchatListPane)
-			{
-				int lines = m_pnumberChatLinesDesired->GetValue();
-
-				if (vm == vmLoadout)
-				{
-					m_pchatListPane->SetChatLines(std::min(lines, 6));
-					m_pnumberChatLines->SetValue(std::min(lines, 6));
-				}
-				else if (vm <= vmOverride)
-				{
-					m_pchatListPane->SetChatLines(lines);
-					m_pnumberChatLines->SetValue(lines);
-				}
-			}
-
-            switch (vm)
-            {
-            case vmHangar:
-				SetCombatScreen(CreateHangarScreen(GetModeler(), "hangar"));
-
-                // reset the current selected cluster
-                trekClient.RequestViewCluster(NULL);
-
-                UpdateOverlayFlags();
-                SetCameraMode(cmCockpit);
-                m_pradarImage->SetRadarLOD(RadarImage::c_rlNone);
-                break;
-
-            case vmLoadout:
-				SetCombatScreen(CreateLoadout(GetModeler(), GetWindow()->GetTime()));
-
-                // reset the current selected cluster
-                trekClient.RequestViewCluster(NULL);
-
-                UpdateOverlayFlags();
-                SetCameraMode(cmCockpit);
-                m_pradarImage->SetRadarLOD(RadarImage::c_rlNone);
-                break;
-
-            case vmCommand:
-                SetCameraMode(m_cmPreviousCommand);
-                m_pwrapImageBackdrop->SetImage(trekClient.GetCluster() ? m_pgroupImage3D : Image::GetEmpty());
-                m_pscreen = NULL;
-                m_pimageScreen = NULL;
-                break;
-
-            case vmCombat:
-                assert (trekClient.GetViewCluster() == NULL);
-                SetCameraMode(cmCockpit);
-                m_pwrapImageBackdrop->SetImage(trekClient.GetCluster() ? m_pgroupImage3D : Image::GetEmpty());
-				m_pscreen = NULL;
-				m_pimageScreen = NULL;
-                break;
-
-            case vmOverride:
-                assert(false); // must call OverrideCamera()
-                break;
-
-            case vmUI:
-                assert(false); // must call screen()
-                break;
-
-            default:
-                assert(false);
-                break;
+        const std::map<std::string, Color> colors = m_pUiEngine->ReadColors();
+        auto plook = std::make_shared<MenuLook>();
+        const std::pair<const char*, Color*> names[] = {
+            { "panel", &plook->colorBack },
+            { "text", &plook->colorText },
+            { "panel_hover", &plook->colorSelected },
+            { "accent", &plook->colorHeading },
+            { "text_soft", &plook->colorKey },
+            { "edge", &plook->colorEdge },
+        };
+        for (const auto& name : names) {
+            auto found = colors.find(name.first);
+            if (found == colors.end()) {
+                debugf("Menu: the new screens have no color \"%s\", so the old menu shows\n", name.first);
+                return nullptr;
             }
+            *name.second = found->second;
+        }
+        // the font of the new screens, see Artwork/global/fonts.lua
+        plook->fnCreateFont = [](int height) { return CreateEngineFont("Bahnschrift", height, 0, false, false, false); };
+        plook->fnGetMouse = [this]() { return GetMousePosition(); };
+        plook->heightWindow = (int)GetScreenRectValue()->GetValue().YSize();
+        return plook;
+    }
 
-            TurnOffOverlayFlags(c_omBanishablePanes);
-            UpdateOverlayFlags();
+    // For a menu that opens at the mouse, while the new screens are in use. Their menus are larger, and could end outside the window.
+    Point KeepMenuInWindow(const Point& point, const Point& size)
+    {
+        if (!AreNewScreensInUse())
+            return point;
+        const Rect& rect = GetScreenRectValue()->GetValue();
+        return Point(
+            std::max((float)c_menuMargin, std::min(point.X(), rect.XSize() - c_menuMargin - size.X())),
+            std::max((float)c_menuMargin, std::min(point.Y(), rect.YSize() - c_menuMargin - size.Y()))
+        );
+    }
 
-            //
-            // if we are transitioning from the override camera or UI stuff,
-            // we may be locked down but not displaying the message box.
-            //
+    // For the screens outside a match. Null while the player uses the classic ones.
+    UiEngine* GetHomeLook()
+    {
+        return m_pUseOldUi->GetValue() ? NULL : (UiEngine*)m_pUiEngine;
+    }
 
-            if (trekClient.IsLockedDown())
-                StartLockDown(trekClient.GetLockDownReason());
+    bool WouldOpenNewEscapeMenu(bool bClassicMenu) const
+    {
+        return m_pUseOldUi && m_pUseOldBaseUi
+            && OpensNewEscapeMenu(bClassicMenu, GetScreenPlace(), m_pUseOldUi->GetValue(), m_pUseOldBaseUi->GetValue(), IsModernHUD() ? hudModern : hudClassic);
+    }
+
+    // For the Escape menu and the controls that open from it. Null if it's the classic one here.
+    UiEngine* GetMenuEngine()
+    {
+        return m_pUiEngine && m_pClassicEscapeMenu && WouldOpenNewEscapeMenu(m_pClassicEscapeMenu->GetValue()) ? (UiEngine*)m_pUiEngine : nullptr;
+    }
+
+    UiEngine* GetNewLook() override
+    {
+        return m_pUiEngine && AreNewScreensInUse() ? (UiEngine*)m_pUiEngine : nullptr;
+    }
+
+    void ShowChoices(const std::vector<std::string>& labels, int now, const std::function<void(int)>& fnChoose) override
+    {
+        class Sink : public IMenuCommandSink
+        {
+        private:
+            TrekWindowImpl* m_pwindow;
+            std::function<void(int)> m_fnChoose;
+
+        public:
+            Sink(TrekWindowImpl* pwindow, const std::function<void(int)>& fnChoose) : m_pwindow(pwindow), m_fnChoose(fnChoose) {}
+
+            void OnMenuCommand(IMenuItem* pitem) override
+            {
+                TRef<Sink> pthis = this; // the menu holds us
+                const int index = pitem->GetID() - 1;
+                m_pwindow->CloseMenu();
+                m_fnChoose(index);
+            }
+        };
+
+        m_pmenu = CreateMenu(GetModeler(), TrekResources::SmallFont(), new Sink(this, fnChoose), GetMenuLook());
+        for (size_t i = 0; i < labels.size(); ++i)
+            m_pmenu->AddMenuItem((int)i + 1, ZString((int)i == now ? "* " : "") + labels[i].c_str());
+        const Point& pointMouse = GetMousePosition();
+        OpenPopup(m_pmenu, KeepMenuInWindow(Point(pointMouse.X(), pointMouse.Y()), m_pmenu->GetRect().Size()));
+    }
+
+    MessageBoxDrawer GetMessageBoxDrawer() override
+    {
+        if (!m_pUiEngine || !AreNewScreensInUse())
+            return nullptr;
+        return [this](const MessageBoxContent& content) { return DrawNewMessageBox(*m_pUiEngine, content); };
+    }
+
+    void OpenJoiningBox(const char* szText) override
+    {
+        SetWaitCursor();
+        if (m_pscreen && m_pscreen->ShowsJoining()) {
+            debugf("Home: no box with \"%s\", because the screen says it\n", szText);
+            GetPopupContainer()->OpenPopup(CreateUnseenBox([this]() { CancelJoining(); }), false);
+        }
+        else {
+            TRef<IMessageBox> pmessageBox = CreateMessageBox(szText, NULL, false, true);
+            pmessageBox->GetEventSource()->AddSink(new CancelJoiningSink(this));
+            GetPopupContainer()->OpenPopup(pmessageBox, false);
         }
     }
+
+    class CancelJoiningSink : public IIntegerEventSink {
+        TrekWindowImpl* m_pwindow;
+    public:
+        CancelJoiningSink(TrekWindowImpl* pwindow) : m_pwindow(pwindow) {}
+        bool OnEvent(IIntegerEventSource* pevent, int value) override
+        {
+            m_pwindow->CancelJoining(); // it has no other button
+            return false;
+        }
+    };
+
+    void CancelJoining()
+    {
+        if (m_pscreen && m_pscreen->CancelJoining())
+            return;
+        trekClient.CancelJoin();
+        if (!GetPopupContainer()->IsEmpty())
+            GetPopupContainer()->ClosePopup(NULL);
+        RestoreCursor();
+    }
+
+    void ShowNewerHomeForTest()
+    {
+        // the home screen is chosen when it is made, so it is made again (screen() does nothing for the screen that is up)
+        m_pUseOldUi->SetValue(false);
+        if (m_screen == ScreenIDIntroScreen)
+            SetUiScreen(CreateHomeScreen());
+    }
+
+    void SetNewBaseUiForTest(bool bNew)
+    {
+        if (m_pUseOldBaseUi->GetValue() == bNew)
+            ToggleNewBaseUi();
+    }
+
+    // bIsOpen says that a hangar is up already. If that is the classic one, and the new one isn't wanted or can't be made, it
+    // stays: two classic ones can't exist at once, because the first takes the names in its layout away from the second.
+    void OpenHangarScreen(bool bIsOpen = false)
+    {
+        TRef<Screen> pscreen;
+        const bool bLiveBase = WantsLiveBase();
+        if (bLiveBase)
+            pscreen = CreateNewHangarScreen(*m_pUiEngine, true);
+        m_bLiveBaseFailed = m_bLiveBaseFailed || (bLiveBase && !pscreen);
+        m_bLiveBase = pscreen != NULL;
+
+        const bool bLiveWindow = !pscreen && WantsLiveWindow();
+        if (bLiveWindow)
+            pscreen = CreateNewHangarScreen(*m_pUiEngine, false, false, m_pliveWindow);
+        m_bLiveBaseFailed = m_bLiveBaseFailed || (bLiveWindow && !pscreen);
+        m_bLiveWindow = bLiveWindow && pscreen;
+        if (!pscreen && !m_pUseOldBaseUi->GetValue())
+            pscreen = CreateNewHangarScreen(*m_pUiEngine, false, m_pLiveBase->GetValue() && m_bHangarInLiveBase);
+        if (!pscreen && bIsOpen && !m_bNewHangar)
+            return;
+
+        m_bNewHangar = pscreen != NULL;
+        if (!pscreen)
+            pscreen = CreateHangarScreen(GetModeler(), "hangar");
+        SetCombatScreen(pscreen);
+    }
+
+    bool IsShowingNewLoadout() const
+    {
+        return m_bNewLoadout && m_viewmode == vmLoadout;
+    }
+
+    // bIsOpen as in OpenHangarScreen. The classic loadout has names in its layout too, and a copy of the ship.
+    void OpenLoadoutScreen(bool bIsOpen = false)
+    {
+        TRef<Screen> pscreen;
+        if (!m_pUseOldBaseUi->GetValue())
+            pscreen = CreateNewLoadoutScreen(*m_pUiEngine);
+        if (!pscreen && bIsOpen && !m_bNewLoadout)
+            return;
+
+        m_bNewLoadout = pscreen != NULL;
+        if (pscreen)
+            SetCombatScreen(pscreen);
+        else
+            SetCombatScreen(CreateLoadout(GetModeler(), GetWindow()->GetTime()));
+    }
+
+    #include "viewmode.inl"
 
     void EnableDisplacementCommandView(bool bEnable)
     {
@@ -6776,11 +8991,53 @@ public:
         return m_voverlaymask[m_viewmode];
     }
 
+    bool KeepFlightPanels() const
+    {
+        return KeepsPanels((m_viewmode == vmCombat || m_viewmode == vmCommand) && trekClient.flyingF(), IsModernHUD());
+    }
+
+    unsigned OpenPanels() const
+    {
+        const OverlayMask om = GetOverlayFlags();
+        return ((om & ofInvestment) ? c_panelInvest : 0)
+            | ((om & (ofTeam | ofExpandedTeam)) ? c_panelTeam : 0)
+            | ((om & ofGameState) ? c_panelScore : 0);
+    }
+
+    OverlayMask OtherPanes() const
+    {
+        return c_omBanishablePanes & ~(ofInvestment | ofTeam | ofExpandedTeam | ofGameState);
+    }
+
+    void CloseOtherPanes(unsigned key)
+    {
+        const unsigned close = PanelsToClose(key, KeepFlightPanels());
+        OverlayMask om = OtherPanes();
+        if (close & c_panelInvest) om |= ofInvestment;
+        if (close & c_panelTeam) om |= ofTeam | ofExpandedTeam;
+        if (close & c_panelScore) om |= ofGameState;
+        TurnOffOverlayFlags(om);
+    }
+
     void SetOverlayFlags(OverlayMask om)
     {
         m_voverlaymask[m_viewmode] = om;
-        if (m_pconsoleImage)
-            m_pconsoleImage->SetOverlayFlags(om);
+        m_freshPanels &= OpenPanels();
+        if (m_pconsoleImage) {
+            // the new hangar shows some of what the console draws over the old one, and has other places for the rest
+            OverlayMask omConsole = om;
+            if (IsShowingNewHangar() && (om & ofInHangar)) {
+                // the parts are in the loadout. Changing the camera can turn their pane on in base, where it would cover the chat
+                omConsole &= ~(ofInHangar | c_omNewBasePanels | ofSectorPane | ofInventory);
+                // the old map has a place over the ship, with those panels and with the map key, unless it draws the map itself
+                if ((om & (c_omNewBasePanels | ofSectorPane)) && !IsModernMapInHangar())
+                    omConsole |= ofMapInNewBase;
+            }
+            // the new loadout draws all of its own, but not the map
+            if (IsShowingNewLoadout())
+                omConsole &= ~(ofInLoadout | ofInventory);
+            m_pconsoleImage->SetOverlayFlags(omConsole);
+        }
 
         if (om & ofTeam)
             m_pnumberTeamPaneCollapsed->SetValue(1.0f);
@@ -6812,12 +9069,17 @@ public:
 
     void ResetOverlayMask()
     {
+        m_freshPanels = 0;
         for (int i = 0; i < c_cViewModes; i++)
         {
             m_voverlaymask[i] = 0;
         }
         m_voverlaymask[vmCombat] = ofSectorPane;
         m_voverlaymask[vmCommand] = ofSectorPane;
+        // the new hangar has room for its own map, and a click on it switches bases. The map key hides it as before
+        const HangarView view = GetChosenHangarView();
+        if (!m_pUseOldBaseUi->GetValue() && (view == HangarView::SectorMap || (view == HangarView::LiveSector && m_pModernSectorMap->GetValue())))
+            m_voverlaymask[vmHangar] = ofSectorPane;
     }
 
     void CopyOverlayFlags(OverlayMask om, bool bSet)
@@ -6831,14 +9093,15 @@ public:
     void UpdateOverlayFlags()
     {
         bool bInCommand = GetViewMode() == vmCommand;
-        bool bInFlight = trekClient.GetShip()->GetCluster() != NULL;
+        // F3 stays that of a ship in space until a destroyed one is in a base again
+        bool bInFlight = trekClient.GetShip()->GetCluster() != NULL || IsLostInCommand();
 
         CopyOverlayFlags(ofInHangar, GetViewMode() == vmHangar);
         CopyOverlayFlags(ofInLoadout, GetViewMode() == vmLoadout);
         CopyOverlayFlags(ofInFlightCommand, bInFlight && bInCommand);
         CopyOverlayFlags(ofInStationCommand, !bInFlight && bInCommand);
         CopyOverlayFlags(ofInFlight, bInFlight);
-        CopyOverlayFlags(ofInCockpit, bInFlight && GetCameraMode() == cmCockpit);
+        CopyOverlayFlags(ofInCockpit, bInFlight && InternalCamera(GetCameraMode()));
         CopyOverlayFlags(ofInChase, bInFlight && ((GetCameraMode() == cmExternalChase) || ((GetCameraMode() == cmExternalMissile) && (m_pmissileLast == 0))));
         CopyOverlayFlags(ofCommandPane, bInCommand && !(GetOverlayFlags() & c_omBanishablePanes));
         CopyOverlayFlags(ofGloatCam, GetCameraMode() == cmExternalOverride);
@@ -6889,24 +9152,13 @@ public:
         float   fDelayTime = 0.05f + (offset * 0.00333);
 
         // find the sample index to interpolate
-        int     iSampleIndex = ((m_turnRateSampleIndex - 1) + ARRAY_OF_SAMPLES_SIZE) % ARRAY_OF_SAMPLES_SIZE;
-
-		// BT - 8/17 Fixing DX9 hang when in chase mode, and the camera is zoomed all the way out, this would cause a hang withe Dx9 engine. 
-		// The experiance is still bad (it's jumping all over the place), but at  least it doesn't hang. The Dx7 engine 
-		// works smoothly here, and the ship itself turns a lot nicer under DX7. 
-		// I believe that if you can figure out why this is different between the two engines, you will have solved the issue that was 
-		// introduced with the Dx9 conversion that is causing some players to report aiming issues. 
-		// The issue with the Dx9 version is that the m_turnRateSamples[iSampleIndex].time + fDelayTime) > m_turnRateSamples[m_turnRateSampleIndex].time is always true. 
-		// In the Dx7 engine version, this is NOT always true. 
-		// TODO: Resolve difference between Dx7 and Dx9 versions of the engines. 
-        while ((m_turnRateSamples[iSampleIndex].time + fDelayTime) > m_turnRateSamples[m_turnRateSampleIndex].time && iSampleIndex != 0)
-            iSampleIndex = ((iSampleIndex - 1) + ARRAY_OF_SAMPLES_SIZE) % ARRAY_OF_SAMPLES_SIZE;
+        int     iSampleIndex = FindOlderSample(m_turnRateSamples, ARRAY_OF_SAMPLES_SIZE, m_turnRateSampleIndex, fDelayTime);
 
         // find the amount to interpolate
         float   fDeltaTime = m_turnRateSamples[m_turnRateSampleIndex].time - (m_turnRateSamples[iSampleIndex].time + fDelayTime);
         int     iNextSampleIndex = (iSampleIndex + 1) % ARRAY_OF_SAMPLES_SIZE;
         float   fIntervalSize = m_turnRateSamples[iNextSampleIndex].time - m_turnRateSamples[iSampleIndex].time;
-        float   fInterpolant = 1.0f - (fDeltaTime / fIntervalSize);
+        float   fInterpolant = GetSamplePart(fDeltaTime, fIntervalSize);
 
         // compute the angular displacements
         float   fYawDisplacement = 0.0f;
@@ -6966,11 +9218,6 @@ public:
         float   fCurrentOrientationOffset = offset * 0.5f;                                  // range 0 .. 50
         float   fOldOrientationOffset = (offset + 100.0f) * 0.5f;                           // range 50 .. 100
 
-        // compute orientations taking into account the POV (the joystick hat control)
-        const Orientation&  headOrientation = m_cameraControl.GetHeadOrientation();
-        Orientation         currentLookOrientation = headOrientation * shipOrientation;
-        Orientation         oldLookOrientation = headOrientation * orientationBfr;
-
         // We compute a new location for the camera by combining an offset
         // along the old forward vector, an offset along the new forward
         // vector, an offset along the actual velocity vector, and a bit
@@ -6979,18 +9226,74 @@ public:
             + (orientationBfr.GetUp ()                  * fOldUpOffset)
             + (orientationBfr.GetBackward ()            * fOldForwardVelocityOffset)
             + (velocityVector                           * fCurrentVelocityOffset)
-            + (currentLookOrientation.GetBackward ()    * fCurrentOrientationOffset)
-            + (oldLookOrientation.GetBackward ()        * fOldOrientationOffset)
+            + (shipOrientation.GetBackward ()           * fCurrentOrientationOffset)
+            + (orientationBfr.GetBackward ()            * fOldOrientationOffset)
             ;
+
+        // Looking around (free look, the view keys or the joystick hat) circles the ship: the camera turns around it as a
+        // whole, so a ship of any size stays where it was in the picture.
+        positionBfr = shipPosition
+            + orientationBfr.TimesInverse (positionBfr - shipPosition) * (m_cameraControl.GetHeadOrientation() * orientationBfr);
 
         // don't let the camera mode add an additional offset later
         offset = 0.0f;
     }
 
+    // The art for the cockpit view is <ship model>cockpit.mdl. Ships without it have no cockpit view.
+    Geo* GetCockpitFrame(const IhullTypeIGC* pht)
+    {
+        if (!pht)
+            return NULL;
+        ZString strModel = ZString(pht->GetModelName()).ToLower();
+        if (strModel != m_strCockpitModel) {
+            m_strCockpitModel = strModel;
+            m_pgeoCockpit = GetModeler()->LoadGeo(strModel + "cockpit", false);
+        }
+        return m_pgeoCockpit;
+    }
+
+    bool HasCockpitFrame(const IhullTypeIGC* pht)
+    {
+        return GetCockpitFrame(pht) != NULL;
+    }
+
+    // For the ship we are the pilot of. Gunners and observers look out from elsewhere.
+    Geo* GetOurCockpitFrame()
+    {
+        IshipIGC* pship = trekClient.GetShip();
+        return pship->GetParentShip() ? NULL : GetCockpitFrame(pship->GetBaseHullType());
+    }
+
+    void UpdateCockpit(bool bAnimating)
+    {
+        // not while the camera is still on its way from outside
+        if (m_cm != cmCockpitFrame || bAnimating) {
+            m_pwrapImageCockpit->SetImage(Image::GetEmpty());
+            return;
+        }
+        Geo* pgeo = GetOurCockpitFrame();
+        m_pwrapGeoCockpit->SetGeo(pgeo ? pgeo : Geo::GetEmpty());
+        m_pcameraCockpit->SetOrientation(m_cameraControl.GetHeadOrientation());
+        m_pcameraCockpit->SetFOV(m_pcamera->GetFOV());
+        m_pwrapImageCockpit->SetImage(m_pimageCockpit);
+    }
+
     void UpdateCamera(float dt)
     {
-        if (trekClient.GetCluster())
+        if (IsSceneAway())
         {
+            UpdateCommandView();
+            m_cameraControl.Apply(dt, false, false);
+            m_pCommandVisibleGeo->SetVisible(true);
+            m_pmuzzleFlareImage->SetVisible(false);
+            UpdateCockpit(false);
+        }
+        else if (trekClient.GetCluster())
+        {
+            // we may be in another ship now, such as an escape pod
+            if (m_cm == cmCockpitFrame && !GetOurCockpitFrame())
+                SetCameraToFirstPerson();
+
             bool        bJiggle = false;
 
             assert (trekClient.GetShip()->GetBaseHullType() || trekClient.GetShip()->GetParentShip());
@@ -7082,6 +9385,13 @@ public:
                 if (CommandCamera(m_cm))
                 {
                     UpdateCommandView();
+                }
+                else if (m_cm == cmExternalLiveWindow)
+                {
+                    m_pliveWindow->UpdateCamera(dt);
+                    m_cameraControl.SetAnimation(0.0f);
+                    m_cameraControl.SetPosition(m_pliveWindow->GetCamera().GetPosition());
+                    m_cameraControl.SetOrientation(m_pliveWindow->GetCamera().GetOrientation());
                 }
                 else
                 {
@@ -7282,7 +9592,8 @@ public:
 
                         m_cameraControl.SetPosition(offset == 0.0f
                                                     ? *pPosition
-                                                    : (*pPosition + offset * pOrientation->GetBackward()));
+                                                    // free look turns the camera around what it shows
+                                                    : (*pPosition + offset * (m_cameraControl.GetHeadOrientation() * *pOrientation).GetBackward()));
                         m_cameraControl.SetOrientation(*pOrientation);
                     }
                 }
@@ -7301,6 +9612,7 @@ public:
             }
 
             m_pmuzzleFlareImage->SetVisible(!bAnimating);
+            UpdateCockpit(bAnimating);
         }
     }
 
@@ -7421,128 +9733,7 @@ public:
         }
     }
 
-    void OrientCommandView(void)
-    {
-        assert (CommandCamera(m_cm));
-
-        Orientation o;
-        if (m_cm == cmExternalCommandView34)
-        {
-            static const Vector  forward(0.0f, sqrt2 / 2.0f, -sqrt2 / 2.0f);    //Remember negated in set
-            static const Vector  up(0.0f, sqrt2 / 2.0f, sqrt2 / 2.0f);
-            o.Set(forward, up);
-        }
-        else
-        {
-            assert (m_cm == cmExternalCommandViewTD);
-
-            o.Reset();
-        }
-        o.PostRoll(m_rollCommandCamera);
-        m_cameraControl.SetOrientation(o);
-    }
-
-    static void  GetDefaultPosition(Vector*    pposition, float*   pradiusMin)
-    {
-        IstationIGC*    pstation = trekClient.GetShip()->GetStation();
-        if (pstation && pstation->GetCluster() == trekClient.GetCluster())
-        {
-            *pposition = pstation->GetPosition();
-            *pradiusMin = pstation->GetRadius() * 2.0f;
-        }
-        else
-        {
-            IshipIGC*   pship = trekClient.GetShip()->GetSourceShip();
-            assert (pship);
-
-            *pposition = pship->GetPosition();
-            *pradiusMin = 5.0f + pship->GetRadius() * 2.0f;
-        }
-    }
-
-    void PositionCommandView(const Vector*  pposition, float dt)
-    {
-        if (CommandCamera(m_cm))
-        {
-            m_cameraControl.SetHeadOrientation(0.0f);
-            m_cameraControl.SetAnimation(dt);
-
-            OrientCommandView();
-
-            m_displacementCommandView = Vector::GetZero();
-
-            if (pposition)
-            {
-                m_positionCommandView = *pposition;
-                m_distanceCommandCamera = s_fCommandViewDistanceMax / 2.0f;
-            }
-            else
-            {
-                float   fMin;
-                GetDefaultPosition(&m_positionCommandView, &fMin);
-                if (m_distanceCommandCamera < fMin)
-                    m_distanceCommandCamera = fMin;
-            }
-        }
-    }
-
-	// mdvalley: the func return type has to be explicit now.
-    virtual void UpdateCommandView(void)
-    {
-        assert (CommandCamera(m_cm));
-
-        IclusterIGC*    pcluster = trekClient.GetCluster();
-        assert (pcluster);
-
-        if (!m_pconsoleImage->DrawSelectionBox())
-        {
-            float   fMin = s_fCommandViewDistanceMin;
-            Vector  positionTarget;
-            ImodelIGC*  pmodelTarget = trekClient.GetShip()->GetCommandTarget(c_cmdCurrent);
-            if (pmodelTarget != NULL)
-            {
-                if (m_bTrackCommandView)
-                {
-                    if (pmodelTarget->GetObjectType() == OT_ship)
-                        pmodelTarget = ((IshipIGC*)pmodelTarget)->GetSourceShip();
-
-                    if ((pmodelTarget->GetCluster() == pcluster) &&
-                        trekClient.GetShip()->CanSee(pmodelTarget))
-                    {
-                        positionTarget = pmodelTarget->GetPosition();
-                        fMin = 5.0f + pmodelTarget->GetRadius() * 2.0f;
-
-                        if (m_distanceCommandCamera < fMin)
-                            m_distanceCommandCamera = fMin;
-
-                        m_positionCommandView = positionTarget +
-                                                m_displacementCommandView;
-                    }
-                }
-            }
-            /*
-            else
-            {
-                GetDefaultPosition(&positionTarget, &fMin);
-                if (m_distanceCommandCamera < fMin)
-                    m_distanceCommandCamera = fMin;
-
-                m_positionCommandView = positionTarget +
-                                        m_displacementCommandView;
-            }
-            */
-
-            {
-                //No matter what ... never allow displacement over twice the normal max
-                float   l2 = m_positionCommandView.LengthSquared();
-                if (l2 > 4.0f * s_fCommandViewDisplacementMax * s_fCommandViewDisplacementMax)
-                    m_positionCommandView *= 2.0f * s_fCommandViewDisplacementMax / float(sqrt(l2));
-            }
-        }
-
-        const Orientation&  myOrientation = m_cameraControl.GetOrientation();
-        m_cameraControl.SetPosition(m_positionCommandView + (myOrientation.GetBackward() * m_distanceCommandCamera));
-    }
+    #include "mapcamera.inl"
 
     virtual void ChangeChatMessage(void)
     {
@@ -7592,22 +9783,7 @@ public:
         return m_fDeltaTime;
     }
 
-    void UpdateMouseEnabled() {
-        bool bEnable =
-            m_bEnableVirtualJoystick
-            && m_bActive
-            && GetPopupContainer()->IsEmpty()
-            && trekClient.flyingF()
-            && ((m_viewmode == vmCombat) || (m_viewmode == vmOverride))
-            && ((m_voverlaymask[m_viewmode] & (c_omBanishablePanes & ~ofInvestment)) == 0)
-            && (!m_bFreshInvestmentPane || (m_voverlaymask[m_viewmode] & ofInvestment) == 0);
-
-        //enabling mouse means that we listen to the mouse manually and ignore window events
-        m_pmouse->SetEnabled((bEnable || m_pengine->IsFullscreen()));
-        m_pjoystickImage->SetEnabled(bEnable, bEnable);
-        SetMoveOnHide(!bEnable);
-        ShowCursor(!bEnable);
-    }
+    #include "mousehands.inl"
 
     void EvaluateFrame(Time time)
     {
@@ -7637,10 +9813,20 @@ public:
         // Give the current screen a chance to do something on a per frame basis
         //
 
+        PanelAreas::StartFrame();
+        UpdateHomeScreen();
+        AskAboutOldControls();
+        UpdateColors();
+        UpdateLiveBase();
         if (m_pscreen) {
             m_pscreen->OnFrame();
         }
+        UpdateGameSetup();
+        TellUnsavedSetup();
+        LocalTest::OnFrame();
         CheckCountdownSound();
+        if (m_pmatchCount)
+            m_pmatchCount->Show(IsWaitingToPlay() ? trekClient.MyMission()->GetMatchCount() : 0, WantsModernPointers() ? (UiEngine*)m_pUiEngine : NULL);
 
         // Handle AutoDownload as needed, if we're not downloading, do nothing
         if (trekClient.m_pAutoDownload)
@@ -7659,8 +9845,17 @@ public:
 			debugf("*!* frame# %d dropped (net)\n",m_frameID);
 			return;     //bug out
 		}
+        UpdateLaunchCover();
+        UpdateHangarShown();
+        UpdateAutopilotText();
             
             // (CRC) Too much spew: ShouldBe ((!trekClient.m_serverOffsetValidF) || (fabs(Time::Now() - trekClient.m_timeLastPing) < 30.0f));
+
+        // after the messages, as they can put us somewhere else
+        UpdateLook();
+        UpdateFreeLook(dtime);
+        UpdateCommandTurn();
+        UpdatePartStyles();
 
         // Update the world
 		DoTrekUpdate(m_timeLastFrame, time, dtime, (m_frameID > 1));
@@ -7686,7 +9881,7 @@ public:
         if (m_timeRejectQueuedCommand < time)
             RejectQueuedCommand(false);
 
-        IclusterIGC*    pcluster = trekClient.GetCluster();
+        IclusterIGC*    pcluster = GetSceneCluster();
 
         if (pcluster && m_screen == ScreenIDCombat)
         {
@@ -8076,7 +10271,8 @@ public:
             else
                 m_cameraControl.SetZClip(5.0f, 10000.0f);
 
-            if ((pmodelTarget == NULL) && bAnyEnemyShips)
+            if ((pmodelTarget == NULL) && bAnyEnemyShips && m_cm != cmExternalLiveBase && m_cm != cmExternalLiveWindow
+                && !IsSceneAway())
             {
                 //We have no target and there are enemy ships ... select an appropriate ship
                 const Vector&   position = pshipSource->GetPosition();
@@ -8109,6 +10305,7 @@ public:
 
             m_pnumberFlash->SetValue(GetFlash(time) ? 1.0f : 0.0f);
         }
+        UpdateSecondView(time);
 
         if (m_pconsoleImage)
             m_pconsoleImage->Update(time);
@@ -8149,15 +10346,122 @@ public:
         if (!(Training::IsTraining () || (Training::GetTrainingMissionID () == Training::c_TM_7_Live)))
         {
             Training::StartMission (0);
+            trekClient.SendLootSetting(m_pContributeLoot->GetValue());
+
+            // Everyone starts in the hangar, and nobody is launched without pressing Launch: not from the home screen, not in
+            // a waiting room and not in the match after it.
+            const bool bRestarted = screen() == ScreenIDGameStarting;
+            const DWORD dwCookie = trekClient.MyMission()->GetCookie();
+            if (!m_bHangarFirstLogged || dwCookie != m_dwCookieHangarFirst)
+            {
+                m_bHangarFirstLogged = true;
+                m_dwCookieHangarFirst = dwCookie;
+                debugf("Hangar first: on\n");
+            }
+            if (trekClient.IsWaitingRoomNext() && trekClient.MyMission()->IsWaitingRoom())
+                debugf("Next waiting room: we are in it, on side %d of \"%s\"\n", trekClient.GetSideID(), trekClient.MyMission()->Name());
+            trekClient.ForgetWaitingRoomNext();
+
+            // After a waiting room everyone counted down together, so they all go into the hangar as soon as it is ready. Their
+            // briefing is behind a button there. With c_bBriefingFirst they would read it first, and it would close into the hangar.
+            const bool bBriefing = c_bBriefingFirst && bRestarted && trekClient.HasLeftWaitingRoom() && trekClient.GetSideID() >= 0
+                && !trekClient.GetBriefingText().IsEmpty();
+
+            // opening the flying screen lets go of these
+            TRef<Image>              pimageStarting = m_pimageScreen;
+            TRef<GameStartingScreen> pscreenStarting = m_pscreenGameStarting;
+            TRef<MatrixTransform2>   ptransformStarting = m_pMatrixTransformScreen;
+            m_pscreenGameStarting = NULL;
+            DropLaunchCover();
 
             SetCluster(trekClient.GetShip()->GetCluster());
             screen(ScreenIDCombat);
 
             IstationIGC*    pstation = trekClient.GetShip()->GetStation();
             if (pstation)
-                trekClient.ReplaceLoadout(pstation);
+                trekClient.ReplaceLoadout(pstation); // the last used ship, or a default one
+
+            // The flying screen starts in base. Keep "Match starting" over it until the hangar is ready.
+            // It isn't the current screen any more, so the base keeps its own (m_pscreen).
+            if (bRestarted && pimageStarting && pscreenStarting)
+            {
+                m_pimageLaunchCover = bBriefing ? (Image*)new GroupImage(new BriefingClickImage(this), pimageStarting) : (Image*)pimageStarting;
+                m_pscreenLaunchCover = pscreenStarting;
+                m_pMatrixTransformCover = ptransformStarting;
+                m_pwrapImageTop->SetImage(m_pimageLaunchCover);
+                m_timeCoverEnds = Time::Now() + 3.0f; // in case the hangar never gets ready
+                if (bBriefing)
+                    OpenBriefing();
+                else if (!c_bBriefingFirst && trekClient.HasLeftWaitingRoom())
+                {
+                    DropLockdownMessage();
+                    WaitForHangar();
+                }
+            }
         }
     }
+
+    TRef<GameStartingScreen> m_pscreenGameStarting;     // the one made last
+    TRef<Image>              m_pimageLaunchCover;
+    TRef<GameStartingScreen> m_pscreenLaunchCover;
+    TRef<MatrixTransform2>   m_pMatrixTransformCover;
+    Time                     m_timeCoverEnds;
+    bool                     m_bHangarFirstLogged = false;
+    DWORD                    m_dwCookieHangarFirst = 0;     // the game that was logged for
+
+    //////////////////////////////////////////////////////////////////////////////
+    //
+    // The briefing. A button in the hangar opens it (ShowBriefing), and it closes at a key or a click. With c_bBriefingFirst it is
+    // over "Match starting" for everyone who was in the waiting room when its match started, and also closes by itself, and then
+    // the hangar shows. Each player skips only their own.
+    //
+    //////////////////////////////////////////////////////////////////////////////
+
+    // Over the whole cover, so a click anywhere counts and none reaches the map in the briefing.
+    class BriefingClickImage : public Image
+    {
+    private:
+        TrekWindowImpl* m_pwindow;
+
+    public:
+        BriefingClickImage(TrekWindowImpl* pwindow) :
+            m_pwindow(pwindow)
+        {
+        }
+
+        MouseResult HitTest(IInputProvider* pprovider, const Point& point, bool bCaptured)
+        {
+            return m_pwindow->IsBriefingOpen() || m_pwindow->IsSkipButtonHeld() ? MouseResultHit() : MouseResult();
+        }
+
+        MouseResult Button(IInputProvider* pprovider, const Point& point, int button, bool bCaptured, bool bInside, bool bDown)
+        {
+            if (bDown && button < 8) // not the wheel
+                m_pwindow->SkipBriefingWithButton(button);
+            else if (!bDown)
+                m_pwindow->OnSkipButtonUp(button);
+            return MouseResult();
+        }
+
+        ZString GetFunctionName() { return "BriefingClickImage"; }
+    };
+
+    static constexpr bool  c_bBriefingFirst = !c_bMatchCountdown; // it opens by itself when the match starts
+    static constexpr float c_secondsBriefing = 15.0f;       // as long as the classic countdown was
+    static constexpr float c_secondsBriefingClassic = 60.0f; // from the classic hangar, as that page always shows how long is left
+    static constexpr float c_secondsBriefingKept = 1.0f;    // before it can be skipped, as everyone was flying and firing until now
+    static constexpr float c_secondsBriefingKeptInHangar = 0.5f; // the second click of a double click on the button
+
+    TRef<IPopup>     m_pbriefing;
+    bool             m_bBriefingInHangar = false; // the button there opened it
+    Time             m_timeBriefingOpened;
+    std::bitset<256> m_keysHeld;    // since before it could be skipped. They repeat, which isn't a new key
+    int              m_vkSkippedWith = 0; // until it is let go, as its repeats aren't for the game either
+    int              m_buttonSkippedWith = -1; // until it is let go, as the maps in the hangar act on that
+    Time             m_timeSkippedWithButton;
+    bool             m_bWaitsForHangar = false; // the match started or the briefing has closed, and the hangar isn't showing yet
+
+    #include "launchcover.inl"
 
     void PlayFFEffect(ForceEffectID effectID, LONG lDirection = 0)
     {
@@ -8173,6 +10477,9 @@ public:
 	{
 		// BT - STEAM
 		SteamAPI_RunCallbacks();
+#ifdef STEAM_APP_ID
+		m_availableSteamClans.Update();
+#endif
 
 		//Spunky #76 - only update throttle if enough time elapsed
 		static const float delay[] = {0.066f, 0.033f, 0.022f, 0.016f, 0.0f}; //#282
@@ -8219,7 +10526,7 @@ public:
             //Only process joystick if we have focus
             if (GetFocus())
             {
-                bool bAllowKeyboardMovement = !m_pconsoleImage->IsComposing() && GetPopupContainer()->IsEmpty();
+                bool bAllowKeyboardMovement = !m_pconsoleImage->IsComposing() && GetPopupContainer()->IsEmpty() && !IsGameSetupOpen();
                 bool bNoCameraControl = NoCameraControl(m_cm);
 
                 if (trekClient.flyingF())
@@ -8228,7 +10535,8 @@ public:
                     // Handle any joystick button commands
                     //
 
-                    m_ptrekInput->GetButtonTrekKeys(this);
+                    if (!IsGameSetupOpen())
+                        m_ptrekInput->GetButtonTrekKeys(this);
 
                     //Process joystick input for the player
                     //Carry over persistent bits
@@ -8250,22 +10558,30 @@ public:
 								TimeSinceThrottleUpdate = 0;
 							}
 
-						bool    bControlsInUse = SenseJoystick(&js, bNoCameraControl, bAllowKeyboardMovement, bUpdateThrottle);
+						bool    bControlsInUse = SenseJoystick(&js, bNoCameraControl || m_lookControls.IsSharing(), bAllowKeyboardMovement, bUpdateThrottle);
                         int     oldButtonsM = buttonsM;
 
-                        if (!CommandCamera(m_cm)) {
-                            if (m_ptrekInput->IsTrekKeyDown(TK_ThrustLeft, bAllowKeyboardMovement))
+                        if (m_bFreeLook)
+                        {
+                            // the ship holds its course, and so does the autopilot
+                            js.controls.jsValues[c_axisYaw] = js.controls.jsValues[c_axisPitch] = js.controls.jsValues[c_axisRoll] = 0.0f;
+                            if (fAutoPilot)
+                                trekClient.bInitTrekJoyStick = true;
+                        }
+
+                        if (!CommandCamera(m_cm) || m_lookControls.IsSharing()) {
+                            if (IsShipKeyDown(TK_ThrustLeft, LookKey::Slide, bAllowKeyboardMovement))
                                 buttonsM |= leftButtonIGC;
-                            if (m_ptrekInput->IsTrekKeyDown(TK_ThrustRight, bAllowKeyboardMovement))
+                            if (IsShipKeyDown(TK_ThrustRight, LookKey::Slide, bAllowKeyboardMovement))
                                 buttonsM |= rightButtonIGC;
-                            if (m_ptrekInput->IsTrekKeyDown(TK_ThrustUp, bAllowKeyboardMovement))
+                            if (IsShipKeyDown(TK_ThrustUp, LookKey::Slide, bAllowKeyboardMovement))
                                 buttonsM |= upButtonIGC;
-                            if (m_ptrekInput->IsTrekKeyDown(TK_ThrustDown, bAllowKeyboardMovement))
+                            if (IsShipKeyDown(TK_ThrustDown, LookKey::Slide, bAllowKeyboardMovement))
                                 buttonsM |= downButtonIGC;
                         }
                         if (m_ptrekInput->IsTrekKeyDown(TK_ThrustForward, bAllowKeyboardMovement))
                             buttonsM |= forwardButtonIGC;
-                        if (m_ptrekInput->IsTrekKeyDown(TK_ThrustBackward, bAllowKeyboardMovement))
+                        if (m_ptrekInput->IsTrekKeyDown(TK_ThrustBackward, bAllowKeyboardMovement && !DoesMapTakeBackKey()))
                             buttonsM |= backwardButtonIGC;
                         if (m_ptrekInput->IsTrekKeyDown(TK_FireBooster, bAllowKeyboardMovement))
                             buttonsM |= afterburnerButtonIGC;
@@ -8382,7 +10698,7 @@ public:
                     buttonsM = Training::ApproveActions (buttonsM);
                     // end training mission hook
 
-                    if (m_cm == cmCockpit)
+                    if (InternalCamera(m_cm))
 					{
                         if (trekClient.GetShip()->GetTurretID() != NA)
                         {
@@ -8393,7 +10709,7 @@ public:
                         else
 						{
                             float   fov = m_cameraControl.GetFOV();
-                            if (m_ptrekInput->IsTrekKeyDown(TK_ZoomIn, true))
+                            if (IsShipKeyDown(TK_ZoomIn, LookKey::Zoom, true))
                             {
                                 fov -= dt;
                                 if (fov < s_fMinFOV)
@@ -8401,7 +10717,7 @@ public:
 
                                 m_cameraControl.SetFOV(fov);
                             }
-                            else if (m_ptrekInput->IsTrekKeyDown(TK_ZoomOut, true))
+                            else if (IsShipKeyDown(TK_ZoomOut, LookKey::Zoom, true))
                             {
                                 fov += dt;
                                 if (fov > s_fMaxFOV)
@@ -8443,7 +10759,9 @@ public:
                     trekClient.GetShip()->SetStateBits(buttonsMaskIGC | weaponsMaskIGC | selectedWeaponMaskIGC |
                                                        missileFireIGC | mineFireIGC | chaffFireIGC, buttonsM);
 
-					if ((m_cm == cmCockpit) || (m_cm == cmExternalChase)) { 
+					if (IsLookTurned())
+						m_cameraControl.SetHeadLook(m_yawLook, m_pitchLook); // a change of view faces ahead
+					else if (InternalCamera(m_cm) || (m_cm == cmExternalChase)) { 
 						if (!m_ptrekInput->IsTrekKeyDown(TK_ViewRearLeft,bAllowKeyboardMovement) //TheRock 31-7-2009 Allow keyboard users to look around
 							&& !m_ptrekInput->IsTrekKeyDown(TK_ViewRearRight,bAllowKeyboardMovement) 
 							&& !m_ptrekInput->IsTrekKeyDown(TK_ViewFrontLeft,bAllowKeyboardMovement)
@@ -8466,16 +10784,16 @@ public:
                                                    : (js.controls.jsValues[c_axisThrottle] * 0.5f + 0.5f)));
                 }
 
-                if (CommandCamera(m_cm) && m_bEnableDisplacementCommandView && !m_pconsoleImage->DrawSelectionBox())
+                if ((CommandCamera(m_cm) || m_bMapInWindow) && m_bEnableDisplacementCommandView && CanUseMapInput(m_bTurningCommand, m_viewmode == vmCommand || m_bMapInWindow, true) && !m_mapPull.Pulls() && !m_pconsoleImage->DrawSelectionBox())
                 {
-                    float delta = dt * m_distanceCommandCamera;
+                    float delta = dt * (m_bFreeCamera ? s_fFreeCameraSpeed : m_distanceCommandCamera);
 
                     float   dRight = 0.0f;
                     float   dUp = 0.0f;
 
                     Point point;
                     bool  bInside;
-                    Rect  rectImage = GetScreenRectValue()->GetValue();
+                    Rect  rectImage = GetMapRect();
 
                     if (GetEngine()->IsFullscreen()) {
                         point = GetMousePosition();
@@ -8492,7 +10810,8 @@ public:
                         }
                     }
 
-                    if (bInside) {
+                    // not while the player works in another window: the pointer that we know then rests where it left
+                    if (!m_bTurningCommand && bInside && GetActive() && CanMapHaveMouse(m_lookControls)) {
                         static const float gutter = 8.0f;
                         static const float maxGutter = 12.0f;
 
@@ -8517,80 +10836,87 @@ public:
 
                     // Cheat ... horizontal is always parallel to the plane
 
-                    if (m_ptrekInput->IsTrekKeyDown(TK_YawLeft, bAllowKeyboardMovement))
+                    if (IsMapKeyDown(TK_YawLeft, LookKey::Turn, bAllowKeyboardMovement))
                     {
                         dRight -= delta;
                     }
-                    else if (m_ptrekInput->IsTrekKeyDown(TK_YawRight, bAllowKeyboardMovement))
+                    else if (IsMapKeyDown(TK_YawRight, LookKey::Turn, bAllowKeyboardMovement))
                     {
                         dRight += delta;
                     }
 
-                    if (m_ptrekInput->IsTrekKeyDown(TK_PitchUp, bAllowKeyboardMovement))
+                    if (IsMapKeyDown(TK_PitchUp, LookKey::Turn, bAllowKeyboardMovement))
                     {
                         dUp -= delta;
                     }
-                    else if (m_ptrekInput->IsTrekKeyDown(TK_PitchDown, bAllowKeyboardMovement))
+                    else if (IsMapKeyDown(TK_PitchDown, LookKey::Turn, bAllowKeyboardMovement))
                     {
                         dUp += delta;
                     }
 
-                    if (m_ptrekInput->IsTrekKeyDown(TK_ZoomOut, bAllowKeyboardMovement))
+                    if (IsMapKeyDown(TK_ZoomOut, LookKey::Zoom, bAllowKeyboardMovement))
                     {
-                        m_distanceCommandCamera += delta * 2.0f;
-                        if (m_distanceCommandCamera > s_fCommandViewDistanceMax)
-                            m_distanceCommandCamera = s_fCommandViewDistanceMax;
+                        ZoomCommandView(delta * 2.0f);
                     }
-                    else if (m_ptrekInput->IsTrekKeyDown(TK_ZoomIn, bAllowKeyboardMovement))
+                    else if (IsMapKeyDown(TK_ZoomIn, LookKey::Zoom, bAllowKeyboardMovement))
                     {
-                        m_distanceCommandCamera -= delta * 2.0f;
-
-                        if (m_distanceCommandCamera < s_fCommandViewDistanceMin)
-                            m_distanceCommandCamera = s_fCommandViewDistanceMin;
+                        ZoomCommandView(delta * -2.0f);
                     }
 
-                    if (m_ptrekInput->IsTrekKeyDown(TK_RollRight, bAllowKeyboardMovement))
+                    if (IsMapKeyDown(TK_RollRight, LookKey::Turn, bAllowKeyboardMovement))
                     {
                         m_rollCommandCamera += dt;
 
                         if (m_rollCommandCamera >= 2.0f * pi)
                             m_rollCommandCamera -= 2.0f * pi;
 
+                        OnViewMoved(false);
                         OrientCommandView();
                     }
-                    else if (m_ptrekInput->IsTrekKeyDown(TK_RollLeft, bAllowKeyboardMovement))
+                    else if (IsMapKeyDown(TK_RollLeft, LookKey::Turn, bAllowKeyboardMovement))
                     {
                         m_rollCommandCamera -= dt;
 
                         if (m_rollCommandCamera < 0.0f)
                             m_rollCommandCamera += 2.0f * pi;
 
+                        OnViewMoved(false);
                         OrientCommandView();
                     }
 
-                    if (m_ptrekInput->IsTrekKeyDown(TK_ThrustRight, bAllowKeyboardMovement))
+                    if (IsMapKeyDown(TK_ThrustRight, LookKey::Slide, bAllowKeyboardMovement))
                         dRight += delta / 2;
-                    if (m_ptrekInput->IsTrekKeyDown(TK_ThrustLeft, bAllowKeyboardMovement))
+                    if (IsMapKeyDown(TK_ThrustLeft, LookKey::Slide, bAllowKeyboardMovement))
                         dRight -= delta / 2;
-                    if (m_ptrekInput->IsTrekKeyDown(TK_ThrustUp, bAllowKeyboardMovement))
+                    if (IsMapKeyDown(TK_ThrustUp, LookKey::Slide, bAllowKeyboardMovement))
                         dUp -= delta / 2; // Something is off here - should be called dDown. This is what happens if you don't just stick with top/left as 0/0 as it's meant to be done. Also costs performance above.
-                    if (m_ptrekInput->IsTrekKeyDown(TK_ThrustDown, bAllowKeyboardMovement))
+                    if (IsMapKeyDown(TK_ThrustDown, LookKey::Slide, bAllowKeyboardMovement) || IsMapBackKeyDown(bAllowKeyboardMovement))
                         dUp += delta / 2;
 
+                    if (dRight || dUp)
+                        OnViewMoved(true); // it goes where the player moves it now
+
+                    const Orientation orientationMap = m_bMapInWindow ? GetCommandOrientation() : m_cameraControl.GetOrientation();
                     if (dRight)
                     {
-                        Vector  v = m_cameraControl.GetOrientation().GetRight() * dRight;
+                        Vector  v = orientationMap.GetRight() * dRight;
                         m_displacementCommandView += v;
                         m_positionCommandView += v;
                     }
 
                     if (dUp)
                     {
-                        Vector  up = m_cameraControl.GetOrientation().GetUp();
+                        Vector  up = orientationMap.GetUp();
                         up.z = 0.0f;
 
                         float   l = (float)sqrt(up.x * up.x + up.y * up.y);
-                        assert (l != 0.0f);
+                        if (l < 0.01f)
+                        {
+                            // it looks along the plane, so up in the window is up, and what it looks at is ahead
+                            up = orientationMap.GetBackward() * -1.0f;
+                            up.z = 0.0f;
+                            l = std::max(0.01f, (float)sqrt(up.x * up.x + up.y * up.y));
+                        }
 
 
                         Vector  v = up * (dUp / l);
@@ -8675,7 +11001,7 @@ public:
 
             IsideIGC* pside = trekClient.GetShip()->GetSide();
             assert (pside);
-            Color   colorHUD = pside->GetColor();
+            Color   colorHUD = GetTeamColor(pside);
             colorHUD = colorHUD * g_hudBright;
             colorHUD.SetAlpha(alpha);
             m_pcolorHUD->SetValue(colorHUD);
@@ -8717,6 +11043,7 @@ public:
             // End interception for training missions
             //------------------------------------------------------------------------------
         }
+        m_ptrekInput->SetLesson(Training::IsTraining());
 
         trekClient.m_pCoreIGC->Update(now);
 
@@ -8737,6 +11064,10 @@ public:
 
     bool OnKey(IInputProvider* pprovider, const KeyState& ks, bool& bForceTranslate)
     {
+        // the game goes on behind the game setup, and its keys must not fly the ship
+        if (IsGameSetupOpen())
+            return false;
+
         if (IsInputEnabled (ks.vk)) {
             m_ptrekInput->SetFocus(true);
             TrekKey tk = m_ptrekInput->HandleKeyMessage(ks);
@@ -8756,11 +11087,13 @@ public:
                     {
                         if (
                                trekClient.IsInGame()
-                            && ((GetViewMode() != vmOverride) || (tk == TK_StartChat))
+                            && ((GetViewMode() != vmOverride && !IsLostInCommand()) || (tk == TK_StartChat))
                             && !trekClient.IsLockedDown()
                         ) {
                             OnTrekKey(tk);
                         }
+                        else if (tk == TK_Ripcord && trekClient.IsInGame())
+                            trekClient.PostPlainText(true, c_szRipcordNotNow); // no press of it stays without an answer
 
                         return true;
                     }
@@ -8794,7 +11127,7 @@ public:
 
             if ((pmodel != trekClient.GetShip()->GetSourceShip()) &&
                 (pmodel->GetHitTest() != NULL) &&
-                (pmodel->GetCluster() == trekClient.GetCluster()) &&
+                (pmodel->GetCluster() == GetSceneCluster()) &&
                 trekClient.GetShip()->CanSee(pmodel))
             {
                 ThingSite* pthingSite = pmodel->GetThingSite();
@@ -8811,7 +11144,7 @@ public:
             IsideIGC* pside = pmodel->GetSide();
             if (pside)
             {
-                colorTargetHUD = pside->GetColor();
+                colorTargetHUD = GetTeamColor(pside);
                 colorTargetHUD = colorTargetHUD * g_hudBright;
                 colorTargetHUD.SetAlpha(alpha);
             }
@@ -8820,8 +11153,57 @@ public:
         m_pcolorTargetHUD->SetValue(colorTargetHUD);
     }
 
+    // The autopilot keeps flying to its target when the player picks another one, so a line says that for a while. It comes in the next
+    // frame: what sends the autopilot to a new target picks that target first. Another line says it if the autopilot has no target when the player
+    // takes an order, or if it arrives while the first line is there after an order.
+    static constexpr float c_secondsAutopilotText = 4.0f;
+
+    bool    m_bTargetPicked = false;
+    bool    m_bOrderTaken = false;
+    ZString m_strAutopilotText;
+    bool    m_bAutopilotTextIdle = false; // which of the two it is
+    bool    m_bAutopilotTextOrder = false; // an order was taken for it or since it came
+    Time    m_timeAutopilotText;
+
+    void UpdateAutopilotText()
+    {
+        if (!m_bTargetPicked && !m_bOrderTaken && m_strAutopilotText.IsEmpty())
+            return;
+
+        IshipIGC* pship = trekClient.GetShip();
+        const bool bAutopilot = pship && trekClient.autoPilot();
+        ImodelIGC* pmodelPlan = bAutopilot ? pship->GetCommandTarget(c_cmdPlan) : NULL;
+        ImodelIGC* pmodelPicked = pship ? pship->GetCommandTarget(c_cmdCurrent) : NULL;
+        const bool bElsewhere = pmodelPlan && pmodelPicked && pmodelPlan != pmodelPicked;
+        const bool bIdle = bAutopilot && !pmodelPlan && pmodelPicked;
+
+        m_bAutopilotTextOrder = m_bAutopilotTextOrder || m_bOrderTaken;
+        if (!m_strAutopilotText.IsEmpty()
+            && (!(m_bAutopilotTextIdle ? bIdle : bElsewhere) || Time::Now() - m_timeAutopilotText >= c_secondsAutopilotText))
+        {
+            if (m_pconsoleImage)
+                m_pconsoleImage->GetConsoleData()->DropCriticalTipText(m_strAutopilotText);
+            m_strAutopilotText = "";
+            if (bIdle && !m_bAutopilotTextIdle)
+                m_bOrderTaken = m_bAutopilotTextOrder; // it has just arrived, so the player still has to hear that the order waits
+        }
+        if (((bElsewhere && m_bTargetPicked) || ((bElsewhere || bIdle) && m_bOrderTaken)) && m_strAutopilotText.IsEmpty() && m_pconsoleImage)
+        {
+            const std::string strKey = GetPlayerKeyName(TK_ToggleAutoPilot); // reads the file, so only now
+            m_strAutopilotText = (bIdle ? GetIdleAutopilotText(strKey) : GetAutopilotText(GetModelName(pmodelPlan), strKey)).c_str();
+            m_bAutopilotTextIdle = bIdle;
+            m_bAutopilotTextOrder = m_bOrderTaken;
+            m_timeAutopilotText = Time::Now();
+            trekClient.PostPlainText(true, m_strAutopilotText);
+        }
+        m_bTargetPicked = false;
+        m_bOrderTaken = false;
+    }
+
     void SetTarget(ImodelIGC* pmodel, CommandID cid)
     {
+        m_bTargetPicked = m_bTargetPicked || (pmodel && pmodel != trekClient.GetShip()->GetCommandTarget(c_cmdCurrent));
+
         if (pmodel && trekClient.GetShip()->GetCommandTarget(c_cmdCurrent) != pmodel)
         {
             StartSound(newTargetSound);
@@ -8838,7 +11220,7 @@ public:
             BEGIN_PFM_CREATE(trekClient.m_fm, pfmOC, CS, ORDER_CHANGE)
             END_PFM_CREATE
 
-            //Don't bother to set ship ID
+            pfmOC->shipID = trekClient.GetShipID();
             pfmOC->command = c_cmdCurrent;
             pfmOC->commandID = cid;
             if (pmodel)
@@ -8853,24 +11235,27 @@ public:
             }
         }
 
-        if (CommandCamera(m_cm))
+        // in base only after the player moved or zoomed the view: the whole sector stays between the panels
+        if (CommandCamera(m_cm) && (m_cm != cmExternalLiveBase || !m_bLiveViewWhole || m_shareLiveView < 1.0f))
         {
             if (m_cameraControl.GetAnimation() < 1.0f)
                 m_cameraControl.SetAnimation(1.0f);
 
-            if (pmodel && !m_bTrackCommandView)
+            if (pmodel && !m_bTrackCommandView && !m_bFreeCamera && m_idFollowed == -1)
             {
                 if (pmodel->GetObjectType() == OT_ship)
                     pmodel = ((IshipIGC*)pmodel)->GetSourceShip();
 
-                if ((pmodel->GetCluster() == trekClient.GetCluster()) &&
+                if ((pmodel->GetCluster() == GetSceneCluster()) &&
                     trekClient.GetShip()->CanSee(pmodel))
                 {
                     m_positionCommandView = pmodel->GetPosition();
+                    m_bLiveViewWhole = false;   // not OnViewMoved: the game picks targets by itself too, and that isn't a view to keep
                 }
             }
 
-            m_displacementCommandView = Vector::GetZero();
+            if (m_idFollowed == -1)
+                m_displacementCommandView = Vector::GetZero();
         }
 
     }
@@ -8903,7 +11288,7 @@ public:
             BEGIN_PFM_CREATE(trekClient.m_fm, pfmOC, CS, ORDER_CHANGE)
             END_PFM_CREATE
 
-            //Don't bother to set ship ID
+            pfmOC->shipID = trekClient.GetShipID();
             pfmOC->command = c_cmdAccepted;
             pfmOC->commandID = cid;
             if (pmodel)
@@ -8921,6 +11306,7 @@ public:
 
     void    SetTimeDamaged(Time now)
     {
+        m_secondsHit = now.clock() / 1000.0;
         if (now <= m_timeLastDamage + c_dtFlashingDuration)
         {
             //We were already hit and flashing. Fudge the time hit to the most recent boundary between
@@ -9165,6 +11551,57 @@ public:
         m_pnumberStyleHUD->SetValue (newStyle);
     }
 
+    bool    IsModernHUD (void) const
+    {
+        return m_pwrapNumberStyleHUD->GetValue () == float(hudModern);
+    }
+
+    bool    IsModernReticle (void) const
+    {
+        return GetPartStyle(HudStylePart::Center) == hudModern;
+    }
+
+    int     GetPartStyle (HudStylePart part) const
+    {
+        // A lesson points at the Modern parts, and only knows where those are
+        const bool bOwnChoice = part == HudStylePart::Center || !Training::IsTraining();
+        int look = bOwnChoice ? m_vpartLook[(int)part] : hudModern;
+        // The window with the other sector stands where that style has its target
+        if (part == HudStylePart::Target && look == hudGlass && !m_lookLayout.frame.IsEmpty() && GetShipViewNow() == shipViewSwapped)
+            look = hudModern;
+        return GetCenterStyle(int(m_pwrapNumberStyleHUD->GetValue()), look);
+    }
+
+    // Every frame: the style changes in several places
+    void    UpdatePartStyles()
+    {
+        for (int i = 0; i < (int)HudStylePart::Count; ++i)
+        {
+            const float style = float(GetPartStyle((HudStylePart)i));
+            if (m_vpnumberPartStyle[i] && m_vpnumberPartStyle[i]->GetValue() != style)
+                m_vpnumberPartStyle[i]->SetValue(style);
+        }
+    }
+
+    ZString GetShipViewMenuString()
+    {
+        return GetShipViewMenuText(m_shipView);
+    }
+
+    ZString GetLookControlsMenuString()
+    {
+        const LookSharing sharing = m_lookSharing != lookAsToday ? m_lookSharing : m_lookSharingAway;
+        return sharing == lookHandOver ? "Mouse and keys on the map: 3, handed over together"
+            : sharing == lookHoldForMap ? "Mouse and keys on the map: 2, hold a key for the map" : "Mouse and keys on the map: 1, the keys always fly";
+    }
+
+    void    CyclePartLook(HudStylePart part)
+    {
+        int& look = m_vpartLook[(int)part];
+        look = NextPartLook(part, look);
+        SavePreference(c_hudPartLooks[(int)part].szSetting, HudStyleSetting(look));
+    }
+
     //////////////////////////////////////////////////////////////////////////////
     //
     // Help stuff
@@ -9213,6 +11650,11 @@ public:
             m_valueStart = m_value;
         }
 
+        bool IsOn() { return m_bOn; }
+
+        // Closed, and it has slid out at the left
+        bool IsOut() { return !m_bOn && m_value <= 0; }
+
         void Evaluate()
         {
             if (m_bOn) {
@@ -9222,6 +11664,25 @@ public:
             }
 
             GetValueInternal() = Interpolate(m_positionOff, m_positionOn, m_value);
+        }
+    };
+
+    // The help is only out of sight while it is closed. Without this it was painted in every frame all the same.
+    class HelpImage : public WrapImage
+    {
+        TRef<HelpPosition> m_pposition;
+
+    public:
+        HelpImage(Image* pimage, HelpPosition* pposition) :
+            WrapImage(pimage),
+            m_pposition(pposition)
+        {
+        }
+
+        void Render(Context* pcontext) override
+        {
+            if (!m_pposition->IsOut())
+                WrapImage::Render(pcontext);
         }
     };
 
@@ -9251,22 +11712,42 @@ public:
 		GetModeler()->SetColorKeyHint( true );
 
         m_pwrapImageHelp->SetImage(
-            new TransformImage(
-                CreatePaneImage(
-                    GetEngine(),
-                    true,
-                    m_phelp
+            new HelpImage(
+                new TransformImage(
+                    CreatePaneImage(
+                        GetEngine(),
+                        true,
+                        m_phelp
+                    ),
+                    new TranslateTransform2(m_phelpPosition)
                 ),
-                new TranslateTransform2(m_phelpPosition)
+                m_phelpPosition
             )
         );
 
 		GetModeler()->SetColorKeyHint( false );
 	}
 
+    // False while the classic look is in use, or if the script failed
+    bool ShowNewHelp()
+    {
+        UiEngine* puiEngine = GetNewLook();
+        if (!puiEngine)
+            return false;
+        HelpContent content;
+        content.fnIsHelpKey = [this](const KeyState& ks) { return m_ptrekInput->TranslateKeyMessage(ks) == TK_Help; };
+        content.bMatchGoesOn = trekClient.IsInGame() && !Training::IsTraining();
+        TRef<IPopup> ppopup = CreateHelpPopup(*puiEngine, content);
+        if (ppopup)
+            OpenPopup(ppopup, Point(0, 0));
+        return ppopup != NULL;
+    }
+
     void OnHelp(bool bOn)
     {
         trekClient.PlaySoundEffect(positiveButtonClickSound);
+        if (!m_phelpPosition->IsOn() && ShowNewHelp())
+            return;
         m_phelpPosition->Toggle(bOn);
     }
 
@@ -9275,6 +11756,14 @@ public:
     //
     //
     //////////////////////////////////////////////////////////////////////////////
+
+    bool CanOpenMainMenu()
+    {
+        return (!trekClient.IsInGame() || GetViewMode() != vmOverride)
+            && !trekClient.IsLockedDown()
+            && (m_pconsoleImage == NULL || !m_pconsoleImage->IsComposing()
+                || IsGameSetupOpen()); // chat begun before it opened waits behind it and gets no keys
+    }
 
     bool OnTrekKeyFilter(TrekKey tk)
     {
@@ -9302,33 +11791,20 @@ public:
                     return true;
 
                 case TK_MainMenu:
-                    if (
-                           (
-                               !trekClient.IsInGame()
-                            || (GetViewMode() != vmOverride)
-                           )
-                        && !trekClient.IsLockedDown()
-                        && (
-                               m_pconsoleImage == NULL
-                            || !m_pconsoleImage->IsComposing()
-                           )
-                    ) {
-                        ShowMainMenu();
+                    if (CanOpenMainMenu()) {
+                        if (!CloseOnEscape())
+                            ShowMainMenu();
                         return true;
                     }
 
                     return false;
 
                 case TK_ChatPageUp:
-                    if (m_pchatListPane != NULL) {
-                        m_pchatListPane->PageUp();
-                    }
+                    PageChat(true);
                     return true;
 
                 case TK_ChatPageDown:
-                    if (m_pchatListPane != NULL) {
-                        m_pchatListPane->PageDown();
-                    }
+                    PageChat(false);
                     return true;
 
                 case TK_QuickChatMenu:
@@ -9354,6 +11830,24 @@ public:
     //
     //
     //////////////////////////////////////////////////////////////////////////////
+    // First person, even for a player who prefers the chase view, which SetCameraMode would give them instead.
+    void SetViewToFirstPerson()
+    {
+        bool bOldPreference = m_bPreferChaseView;
+        m_bPreferChaseView = false;
+        SetViewToCombatMode(cmCockpit);
+        m_bPreferChaseView = bOldPreference;
+    }
+
+    // The same, without closing any pane or turning the head.
+    void SetCameraToFirstPerson()
+    {
+        bool bOldPreference = m_bPreferChaseView;
+        m_bPreferChaseView = false;
+        SetCameraMode(cmCockpit);
+        m_bPreferChaseView = bOldPreference;
+    }
+
     void SetViewToCombatMode (CameraMode newCameraMode)
     {
         // turn off command view overlays
@@ -9392,18 +11886,22 @@ public:
     {
         bool suicideF = false;
 
+        // a mouse button can be a key of the game too
+        if (IsGameSetupOpen() && tk != TK_ChatPageUp && tk != TK_ChatPageDown)
+            return;
+
         switch(tk)
         {
             
             case TK_ChatPageUp: // Imago uncommented for mouse wheel 8/14/09
-                if (m_pchatListPane != NULL && !m_ptrekInput->IsTrekKeyDown(TK_ChatPageUp, true)) {
-                    m_pchatListPane->PageUp();
+                if (!m_ptrekInput->IsTrekKeyDown(TK_ChatPageUp, true)) {
+                    PageChat(true);
                 }
                 break;
 
             case TK_ChatPageDown: // Imago uncommented for mouse wheel 8/14/09
-                if (m_pchatListPane != NULL && !m_ptrekInput->IsTrekKeyDown(TK_ChatPageDown, true)) {
-                    m_pchatListPane->PageDown();
+                if (!m_ptrekInput->IsTrekKeyDown(TK_ChatPageDown, true)) {
+                    PageChat(false);
                 }
                 break;
             /*
@@ -9420,12 +11918,18 @@ public:
 
             case TK_ToggleMouse:
             {
-                if (m_voverlaymask[m_viewmode] & (c_omBanishablePanes & ~ofInvestment)) {
-                    TurnOffOverlayFlags(c_omBanishablePanes & ~ofInvestment);
+                const bool together = KeepFlightPanels();
+                const OverlayMask close = together ? OtherPanes() : (c_omBanishablePanes & ~ofInvestment);
+                if (GetOverlayFlags() & close) {
+                    TurnOffOverlayFlags(close);
                     m_bEnableVirtualJoystick = true;
                 }
-                else if (m_bFreshInvestmentPane && (m_voverlaymask[m_viewmode] & ofInvestment))
-                    m_bFreshInvestmentPane = false;
+                else if (together && OpenPanels())
+                    m_freshPanels = FreshAfterMouseKey(OpenPanels(), m_freshPanels);
+                else if (m_freshPanels & c_panelInvest)
+                    m_freshPanels &= ~c_panelInvest;
+                else if ((m_bEnableVirtualJoystick || !m_lookControls.IsShipLarge()) && m_lookControls.HandOver())
+                    OnLookHanded();     // beside a sector, the pointer is the map's
                 else
                     m_bEnableVirtualJoystick = !m_bEnableVirtualJoystick;
             }
@@ -9434,14 +11938,14 @@ public:
             case TK_TrackCommandView:
             {
                 m_bTrackCommandView = !m_bTrackCommandView;
+                m_bLiveViewWhole = m_bLiveViewWhole && !m_bTrackCommandView;
                 trekClient.PostText(false, m_bTrackCommandView ? "Command view tracking enabled" : "Command view tracking disabled");
             }
             break;
 
             case TK_StartChat:
             {
-                m_pconsoleImage->StartChat();
-                m_ptrekInput->SetFocus(false);
+                StartChat();
             }
             break;
 
@@ -9475,20 +11979,23 @@ public:
             case TK_Ripcord:
             {
                 
-                    if ((trekClient.GetShip()->GetParentShip() == NULL) &&
-                        trekClient.GetShip()->GetCluster())
+                    if (const char* szRefusal = trekClient.GetRipcordRefusalNow())
                     {
-                        if ((trekClient.GetShip()->GetFlag() != NA) ||
-                            trekClient.GetShip()->GetBaseHullType()->HasCapability(c_habmNoRipcord))
+                        // the voice is for a ship that flies, and can't
+                        if ((trekClient.GetShip()->GetParentShip() == NULL) &&
+                            trekClient.GetShip()->GetCluster())
                         {
                             trekClient.PlayNotificationSound(salShipCantRipcordSound, trekClient.GetShip());
                         }
-                        else
+                        trekClient.PostPlainText(true, szRefusal);
+                    }
+                    else
                         {
                             IclusterIGC*    pcluster = NULL;
+                            ImodelIGC*      pmodel = NULL;
                             if (!trekClient.GetShip()->fRipcordActive())
                             {
-                                ImodelIGC*  pmodel = trekClient.GetShip()->GetCommandTarget(c_cmdCurrent);
+                                pmodel = trekClient.GetShip()->GetCommandTarget(c_cmdCurrent);
 
                                 if (!pmodel)
                                     pmodel = trekClient.GetShip()->GetCommandTarget(c_cmdAccepted);
@@ -9500,9 +12007,12 @@ public:
                                     pcluster = trekClient.GetShip()->GetCluster();
                                 assert (pcluster);
                             }
-                            trekClient.RequestRipcord(trekClient.GetShip(), pcluster);
+
+                            //Hand the goal over as well as the sector: a waypoint is a buoy
+                            //this client made, so the server has no way to look it up and would
+                            //otherwise fall back on aiming at a dockable base.
+                            trekClient.RequestRipcord(trekClient.GetShip(), pcluster, pmodel);
                         }
-                    }
             }
             break;
 
@@ -9700,8 +12210,14 @@ public:
                 if (trekClient.flyingF() && (trekClient.GetShip()->GetParentShip() == NULL))
                 {
                     IpartIGC* ppart = trekClient.GetCargoPart();
+                    const int slotCash = trekClient.GetSelectedCash();
 
-                    if (ppart)
+                    if (slotCash != NA)
+                    {
+                        trekClient.DropCash(slotCash);
+                        trekClient.PlaySoundEffect(dropSound, trekClient.GetShip());
+                    }
+                    else if (ppart)
                     {
                         // to keep from changing the order of things in the
                         // inventory pane, always drop the last instance of
@@ -9732,7 +12248,7 @@ public:
 
             case TK_ViewRearLeft:
             {
-                if ((m_cm == cmCockpit) || (m_cm == cmExternalChase))
+                if (InternalCamera(m_cm) || (m_cm == cmExternalChase))
                 {
                     m_cameraControl.SetHeadOrientation(pi * 1.25f);
                 }
@@ -9741,7 +12257,7 @@ public:
 
             case TK_ViewRearRight:
             {
-                if ((m_cm == cmCockpit) || (m_cm == cmExternalChase))
+                if (InternalCamera(m_cm) || (m_cm == cmExternalChase))
                 {
                     m_cameraControl.SetHeadOrientation(pi * 0.75f);
                 }
@@ -9750,7 +12266,7 @@ public:
 
             case TK_ViewFrontLeft:
             {
-                if ((m_cm == cmCockpit) || (m_cm == cmExternalChase))
+                if (InternalCamera(m_cm) || (m_cm == cmExternalChase))
                 {
                     m_cameraControl.SetHeadOrientation(pi * 1.75f);
                 }
@@ -9759,7 +12275,7 @@ public:
 
             case TK_ViewFrontRight:
             {
-                if ((m_cm == cmCockpit) || (m_cm == cmExternalChase))
+                if (InternalCamera(m_cm) || (m_cm == cmExternalChase))
                 {
                     m_cameraControl.SetHeadOrientation(pi * 0.25f);
                 }
@@ -9768,7 +12284,7 @@ public:
 
             case TK_ViewRear:
             {
-                if ((m_cm == cmCockpit) || (m_cm == cmExternalChase))
+                if (InternalCamera(m_cm) || (m_cm == cmExternalChase))
                 {
                     m_cameraControl.SetHeadOrientation(pi);
                 }
@@ -9777,7 +12293,7 @@ public:
 
             case TK_ViewLeft:
             {
-                if ((m_cm == cmCockpit) || (m_cm == cmExternalChase))
+                if (InternalCamera(m_cm) || (m_cm == cmExternalChase))
                 {
                     m_cameraControl.SetHeadOrientation(pi * 1.5f);
                 }
@@ -9786,7 +12302,7 @@ public:
 
             case TK_ViewRight:
             {
-                if ((m_cm == cmCockpit) || (m_cm == cmExternalChase))
+                if (InternalCamera(m_cm) || (m_cm == cmExternalChase))
                 {
                     m_cameraControl.SetHeadOrientation(pi * 0.5f);
                 }
@@ -9835,8 +12351,29 @@ public:
             }
             break;
 
+            case TK_ViewNext:
+            {
+                // First person, third person, the cockpit if this ship has one, and around again. Any other outside view goes to first person.
+                // It does nothing in base or on the command map, so a stray click can't leave those.
+                if (trekClient.flyingF() && GetViewMode() == vmCombat)
+                {
+                    if (GetCameraMode() == cmCockpit)
+                        SetViewToCombatMode(cmExternalChase);
+                    else if (GetCameraMode() == cmExternalChase && GetOurCockpitFrame())
+                        SetViewToCombatMode(cmCockpitFrame);
+                    else
+                        SetViewToFirstPerson();
+                }
+            }
+            break;
+
             case TK_ViewChase:
             {
+                const bool docked = trekClient.GetShip()->GetStation() != NULL;
+                if (docked && ChaseKeyMoves(docked, !GetPlayerKeyName(TK_ConModeTeleport).empty())) {
+                    OnTrekKey(TK_ConModeTeleport);
+                    break;
+                }
                 SetViewToCombatMode((GetCameraMode() != cmExternalChase) ? cmExternalChase : cmCockpit);
 /*
                 if (m_bUsePreferChaseView)
@@ -9872,8 +12409,9 @@ public:
             {
                 if (GetViewMode() != vmOverride && trekClient.m_fm.IsConnected())
                 {
-                    TurnOffOverlayFlags(c_omBanishablePanes & ~ofGameState);
+                    CloseOtherPanes(c_panelScore);
                     ToggleOverlayFlags(ofGameState);
+                    m_freshPanels = FreshAfterKey(OpenPanels(), m_freshPanels, c_panelScore);
                 }
             }
             break;
@@ -9891,14 +12429,30 @@ public:
             }
             break;
 
+            case TK_NextSector:
+            case TK_PreviousSector:
+                if (!IsTypingChat())
+                    StepSector(tk == TK_NextSector);
+                break;
+
             case TK_ViewCommand:
             case TK_ConModeCommand:
             {
+                // in base the view is behind the hangar already, so no other screen opens
+                if (IsShowingLiveBase())
+                {
+                    ShowWholeSector();
+                    break;
+                }
+                if (m_viewmode == vmLoadout && WantsLiveBase())
+                    break;
 
-                if (CommandCamera(m_cm))
+                if (m_bMapInWindow)
+                    EndLook();
+                else if (CommandCamera(m_cm))
                 {
                     if (GetOverlayFlags() & c_omBanishablePanes) 
-                        TurnOffOverlayFlags(c_omBanishablePanes);
+                        TurnOffOverlayFlags(KeepFlightPanels() ? OtherPanes() : c_omBanishablePanes);
 
                     if (!trekClient.GetShip()->IsGhost()) {
                         if (trekClient.flyingF()) {
@@ -9912,7 +12466,7 @@ public:
                 {
                     //Turn off overlay flags, as overlays get closed anyway. Without, their closing anim shows on closing command view.
                     if (GetOverlayFlags() & c_omBanishablePanes)
-                        TurnOffOverlayFlags(c_omBanishablePanes);
+                        TurnOffOverlayFlags(KeepFlightPanels() ? OtherPanes() : c_omBanishablePanes);
 
                     if ((trekClient.GetViewCluster() == NULL) && !trekClient.flyingF())
                     {
@@ -9924,12 +12478,33 @@ public:
                         trekClient.RequestViewCluster(pcluster);
                         SetViewMode(vmCommand);
                     }
+                    else if (HasShipViews() && IsShipLarge(m_shipView) && GetViewMode() == vmCombat && trekClient.flyingF())
+                        StartMapInWindow();
                     else
                     {
                         SetViewMode(vmCommand);
                         PositionCommandView(NULL, 2.0f);
                     }
                 }
+            }
+            break;
+
+            case TK_NextShipView:
+            {
+                if (HasShipViews() && m_lookControls.IsLooking() && !IsTypingChat())
+                    SetShipView(NextShipView(m_shipView));
+            }
+            break;
+
+            case TK_LookHere:
+            {
+                // Home isn't held back while somebody types, as the other keys are
+                if (m_pconsoleImage && m_pconsoleImage->IsComposing())
+                    break;
+
+                // the mouse can fly the ship meanwhile, and then it points at nothing
+                if (!IsTypingChat())
+                    AskLookHere(CommandCamera(m_cm) && !(m_lookControls.IsSharing() && m_lookControls.DoesMouseSteer()));
             }
             break;
 
@@ -9943,10 +12518,13 @@ public:
                 {
                     m_cmPreviousCommand = cmExternalCommandViewTD;
                 }
+                m_turnCommand.Reset();
 
                 if (CommandCamera(m_cm))
                 {
-                    SetCameraMode(m_cmPreviousCommand);
+                    m_sectorViews.Clear();  // it is about every sector, and shows them from the new side
+                    if (m_cm != cmExternalLiveBase)
+                        SetCameraMode(m_cmPreviousCommand);
                     PositionCommandView(NULL, 2.0f);
                 }
             }
@@ -9956,14 +12534,14 @@ public:
             {
                 extern const char* c_szRadarLODs[];
 				DWORD value = 0;
-                if (m_cm == cmCockpit && GetViewMode() == vmCombat)
+                if (InternalCamera(m_cm) && GetViewMode() == vmCombat)
                 {
                     value = m_radarCockpit = (m_radarCockpit + 1) % (int(RadarImage::c_rlMax) + 1);
                     m_pradarImage->SetRadarLOD((RadarImage::RadarLOD)m_radarCockpit);
 
                     trekClient.PostText(false, "%s", c_szRadarLODs[m_radarCockpit]);
                 }
-                else if (GetViewMode() == vmCommand)
+                else if (GetViewMode() == vmCommand || IsShowingLiveBase())
                 {
                     value = m_radarCommand = (m_radarCommand + 1) % (int(RadarImage::c_rlMax) + 1);
                     m_pradarImage->SetRadarLOD((RadarImage::RadarLOD)m_radarCommand);
@@ -9976,20 +12554,11 @@ public:
 
             case TK_ConModeCombat:
             {
+                if (m_bMapInWindow)
+                    EndLook();
                 if (GetCameraMode() != cmCockpit)
                 {
-                    // save the old default state
-                    bool    bOldPreference = m_bPreferChaseView;
-
-                    // if we are using the prefer chase view option, then make
-                    // chase view unsticky
-                    m_bPreferChaseView = false;
-
-                    // always set the view mode to cockpit
-                    SetViewToCombatMode (cmCockpit);
-
-                    // restore the old default state
-                    m_bPreferChaseView = bOldPreference;
+                    SetViewToFirstPerson();
                 }
                 else
                 {
@@ -10028,9 +12597,13 @@ public:
                 if (GetViewMode() != vmOverride && trekClient.m_fm.IsConnected()
                     && trekClient.MyMission()->AllowDevelopments())
                 {
-                    TurnOffOverlayFlags(c_omBanishablePanes & ~ofInvestment);
+                    // the new panel is in the hangar, so go there from the loadout
+                    if (GetViewMode() == vmLoadout && !m_pUseOldBaseUi->GetValue() && !(GetOverlayFlags() & ofInvestment))
+                        SetViewMode(vmHangar);
+
+                    CloseOtherPanes(c_panelInvest);
                     ToggleOverlayFlags(ofInvestment);
-                    m_bFreshInvestmentPane = (m_voverlaymask[m_viewmode] & ofInvestment);
+                    m_freshPanels = FreshAfterKey(OpenPanels(), m_freshPanels, c_panelInvest);
                 }
             }
             break;
@@ -10038,7 +12611,7 @@ public:
             case TK_ConModeTeam:
             {
 
-                TurnOffOverlayFlags(c_omBanishablePanes & ~(ofTeam | ofExpandedTeam));
+                CloseOtherPanes(c_panelTeam);
                 if (GetViewMode() != vmOverride)
                 {
                     if (GetOverlayFlags() & ofTeam)
@@ -10054,6 +12627,7 @@ public:
                     {
                         TurnOnOverlayFlags(ofExpandedTeam);
                     }
+                    m_freshPanels = FreshAfterKey(OpenPanels(), m_freshPanels, c_panelTeam);
                 }
             }
             break;
@@ -10061,7 +12635,14 @@ public:
             case TK_ConModeMiniTeam:
             {
 
-                TurnOffOverlayFlags(c_omBanishablePanes & ~(ofTeam | ofExpandedTeam));
+                CloseOtherPanes(c_panelTeam);
+                if (IsShowingNewHangar())
+                {
+                    // its teams panel has only one size
+                    ToggleOverlayFlags(ofExpandedTeam);
+                    m_freshPanels = FreshAfterKey(OpenPanels(), m_freshPanels, c_panelTeam);
+                    break;
+                }
                 if ((GetViewMode() != vmOverride) && trekClient.m_fm.IsConnected())
                 {
                     if (GetOverlayFlags() & ofTeam)
@@ -10077,6 +12658,7 @@ public:
                     {
                         TurnOnOverlayFlags(ofTeam);
                     }
+                    m_freshPanels = FreshAfterKey(OpenPanels(), m_freshPanels, c_panelTeam);
                     UpdateOverlayFlags();
                 }
             }
@@ -10389,7 +12971,9 @@ public:
             case TK_ExecuteCommand:
             case TK_AcceptCommand:     // queued command becomes accepted command
             {
-                AcceptQueuedCommand(tk == TK_ExecuteCommand);
+                // A lesson says that accepting an order starts the autopilot, as this key did when its voices were recorded. Lesson 4 also blocks the
+                // key of the autopilot.
+                AcceptQueuedCommand(tk == TK_ExecuteCommand || Training::IsTraining());
             }
             break;
 
@@ -10471,17 +13055,10 @@ public:
             {
                 if (!m_ptrekInput->IsTrekKeyDown(TK_ZoomOut, true) && !m_ptrekInput->IsTrekKeyDown(TK_ZoomIn, true)) {
                     float dt = 0.1f;
-                    if (CommandCamera(m_cm) && !m_pconsoleImage->DrawSelectionBox()) {
-                        float delta = dt * m_distanceCommandCamera;
-                        if (tk == TK_ZoomIn) {
-                            m_distanceCommandCamera -= delta * 2.0f;
-                            if (m_distanceCommandCamera < s_fCommandViewDistanceMin)
-                                m_distanceCommandCamera = s_fCommandViewDistanceMin;
-                        } else {
-                            m_distanceCommandCamera += delta * 2.0f;
-                            if (m_distanceCommandCamera > s_fCommandViewDistanceMax)
-                                m_distanceCommandCamera = s_fCommandViewDistanceMax;
-                        }
+                    if ((CommandCamera(m_cm) || IsMouseOnMap()) && !m_pconsoleImage->DrawSelectionBox()) {
+                        const float step = m_bFreeCamera ? GetFreeCameraNotch(m_positionCommandView.z, GetCommandOrientation().GetBackward().z)
+                            : dt * m_distanceCommandCamera * 2.0f;
+                        ZoomCommandView(tk == TK_ZoomIn ? -step : step);
                     } else if (m_cm == cmExternalChase || !NoCameraControl(m_cm)) {
                         if (tk == TK_ZoomIn) {
                             m_distanceExternalCamera -= dt * m_distanceExternalCamera;
@@ -10493,7 +13070,7 @@ public:
                                 m_distanceExternalCamera = s_fExternalViewDistanceMax;
                         }
                     } 
-					else if (m_cm == cmCockpit) {
+					else if (InternalCamera(m_cm)) {
                         float   fov = m_cameraControl.GetFOV();
                         if (tk == TK_ZoomIn) {
                             fov -= dt;
@@ -10681,6 +13258,7 @@ public:
 
                         SetTarget(pmodel, cid);
                         SetAccepted(pmodel, cid);
+                        m_bOrderTaken = true;
 
                         if (bExecute &&
                             (trekClient.GetShip()->GetStation() == NULL) &&
@@ -10759,7 +13337,17 @@ public:
 
     void SetChatListPane(ChatListPane* pchatListPane)
     {
-        m_pchatListPane = pchatListPane;
+        // the game behind the game setup can change its screen, as when the ship docks
+        if (IsGameSetupOpen() && !m_bMakingSetup)
+            m_pchatListPaneBehindSetup = pchatListPane;
+        else
+            m_pchatListPane = pchatListPane;
+    }
+
+    // the game's own, whose size the player chooses, also while the game setup has another one up
+    ChatListPane* GetGameChatListPane() const
+    {
+        return IsGameSetupOpen() ? m_pchatListPaneBehindSetup : m_pchatListPane;
     }
 
     void SetLobbyChatTarget(ChatTarget ct, ObjectID recip = NA)
@@ -10884,33 +13472,33 @@ public:
         {
             // roll left/right
 
-            if (m_ptrekInput->IsTrekKeyDown(TK_RollRight, bReadKeyboard)) {
+            if (IsShipKeyDown(TK_RollRight, LookKey::Turn, bReadKeyboard)) {
                 js->controls.jsValues[c_axisRoll] = -1.0f;
-            } else if (m_ptrekInput->IsTrekKeyDown(TK_RollLeft, bReadKeyboard)) {
+            } else if (IsShipKeyDown(TK_RollLeft, LookKey::Turn, bReadKeyboard)) {
                 js->controls.jsValues[c_axisRoll] = 1.0f;
             }
 
             // yaw left/right
 
             if (m_ptrekInput->IsTrekKeyDown(TK_RollModifier, bReadKeyboard)) {
-                if (m_ptrekInput->IsTrekKeyDown(TK_YawRight, bReadKeyboard)) {
+                if (IsShipKeyDown(TK_YawRight, LookKey::Turn, bReadKeyboard)) {
                     js->controls.jsValues[c_axisRoll] = -1.0f;
-                } else if (m_ptrekInput->IsTrekKeyDown(TK_YawLeft, bReadKeyboard)) {
+                } else if (IsShipKeyDown(TK_YawLeft, LookKey::Turn, bReadKeyboard)) {
                     js->controls.jsValues[c_axisRoll] = 1.0f;
                 }
             } else {
-                if (m_ptrekInput->IsTrekKeyDown(TK_YawRight, bReadKeyboard)) {
+                if (IsShipKeyDown(TK_YawRight, LookKey::Turn, bReadKeyboard)) {
                     js->controls.jsValues[c_axisYaw] = -1.0f;
-                } else if (m_ptrekInput->IsTrekKeyDown(TK_YawLeft, bReadKeyboard)) {
+                } else if (IsShipKeyDown(TK_YawLeft, LookKey::Turn, bReadKeyboard)) {
                     js->controls.jsValues[c_axisYaw] = 1.0f;
                 }
             }
 
             // up/down == pitch
 
-            if (m_ptrekInput->IsTrekKeyDown(TK_PitchDown, bReadKeyboard)) {
+            if (IsShipKeyDown(TK_PitchDown, LookKey::Turn, bReadKeyboard)) {
                 js->controls.jsValues[c_axisPitch] = -1.0f;
-            } else if (m_ptrekInput->IsTrekKeyDown(TK_PitchUp, bReadKeyboard)) {
+            } else if (IsShipKeyDown(TK_PitchUp, LookKey::Turn, bReadKeyboard)) {
                 js->controls.jsValues[c_axisPitch] = 1.0f;
             }
 
@@ -11037,8 +13625,31 @@ public:
 
                 if (trekClient.GetSideID() != SIDE_TEAMLOBBY)
                     screen(ScreenIDGameOverScreen);
+                else if (ReturnsToWaitingRoom()) // they were watching from the team screen, so there are no results to show
+                    AskForWaitingRoom();
             }
             break;
+
+            case FM_S_GAME_RESTART:
+            {
+                // The map is gone, so the flying screen goes too. OnEnterMission opens a new one.
+                if (trekClient.GetSideID() != SIDE_TEAMLOBBY)
+                    screen(ScreenIDGameStarting);
+                LocalTest::Step("restarted");
+            }
+            break;
+
+            case FM_S_READY_CHECK:
+            {
+                CASTPFM(pfmReadyCheck, S, READY_CHECK, pfm);
+                if (pfmReadyCheck->secondsLeft >= 0.0f)
+                    trekClient.PlaySoundEffect(countdownStartingSound);
+            }
+            break;
+
+            case FM_CS_SETUP_UNSAVED:
+                TellUnsavedSetup(true);
+                break;
 
             case FM_S_GAME_OVER_PLAYERS:
             {
@@ -11124,94 +13735,7 @@ public:
         }
     }
 
-    virtual void OnMissionCountdown(MissionInfo* pMissionDef)
-    {
-        m_nLastCountdown = c_nCountdownMax;
-        trekClient.PlaySoundEffect(countdownStartingSound);
-    }
-
-    void CheckCountdownSound()
-    {
-        if (trekClient.MyMission()
-            && (trekClient.MyMission()->GetStage() == STAGE_STARTING
-                || (trekClient.MyMission()->GetStage() == STAGE_STARTED
-                    && trekClient.MyMission()->GetMissionParams().IsCountdownGame())))
-        {
-            // note: have the timer lag by 1 second to give users the familiar countdown feel
-            int nTimeLeft;
-
-            if (trekClient.MyMission()->GetStage() == STAGE_STARTING)
-                nTimeLeft = std::max(0, int(trekClient.MyMission()->GetMissionParams().timeStart - Time::Now()) + 1);
-            else
-                nTimeLeft = std::max(0, int(
-                    trekClient.MyMission()->GetMissionParams().GetCountDownTime()
-                        - (Time::Now() - trekClient.MyMission()->GetMissionParams().timeStart) + 1));
-
-            if (nTimeLeft != m_nLastCountdown)
-            {
-                m_nLastCountdown = nTimeLeft;
-
-                switch (m_nLastCountdown)
-                {
-                case 10 * 60:
-                    trekClient.PlaySoundEffect(countdown10minSound);
-                    break;
-
-                case 5 * 60:
-                    trekClient.PlaySoundEffect(countdown5minSound);
-                    break;
-
-                case 1 * 60:
-                    trekClient.PlaySoundEffect(countdown1minSound);
-                    break;
-
-                case 30:
-                    trekClient.PlaySoundEffect(countdown30Sound);
-                    break;
-
-                case 10:
-                    trekClient.PlaySoundEffect(countdown10Sound);
-                    break;
-
-                case 9:
-                    trekClient.PlaySoundEffect(countdown9Sound);
-                    break;
-
-                case 8:
-                    trekClient.PlaySoundEffect(countdown8Sound);
-                    break;
-
-                case 7:
-                    trekClient.PlaySoundEffect(countdown7Sound);
-                    break;
-
-                case 6:
-                    trekClient.PlaySoundEffect(countdown6Sound);
-                    break;
-
-                case 5:
-                    trekClient.PlaySoundEffect(countdown5Sound);
-                    break;
-
-                case 4:
-                    trekClient.PlaySoundEffect(countdown4Sound);
-                    break;
-
-                case 3:
-                    trekClient.PlaySoundEffect(countdown3Sound);
-                    break;
-
-                case 2:
-                    trekClient.PlaySoundEffect(countdown2Sound);
-                    break;
-
-                case 1:
-                    trekClient.PlaySoundEffect(countdown1Sound);
-                    break;
-                }
-            }
-        }
-    }
+    #include "matchcountdown.inl"
 
     void OnChatMessageChange()
     {
@@ -11270,7 +13794,7 @@ public:
 
     TRef<ISoundInstance>  StartSound(SoundID soundId, ISoundPositionSource* psource = NULL)
     {
-        if (soundId < 0 || soundId > m_vSoundMap.GetCount())
+        if (soundId < 0 || soundId >= m_vSoundMap.GetCount())
         {
             // may avoid some art crashes in retail builds
             ZAssert(false);
@@ -11286,8 +13810,14 @@ public:
 
         if (m_pmessageBoxLockdown)
             GetPopupContainer()->ClosePopup(m_pmessageBoxLockdown);
+        m_pmessageBoxLockdown = NULL;
 
-        if ((GetViewMode() != vmOverride) && (GetViewMode() != vmUI))
+        // the live base has a line for it, and opens this box itself if it takes long
+        if (IsShowingLiveBase() && LiveBaseReader::IsMovingQuietly())
+            return;
+
+        // not over the briefing, which any key or click closes, and not over "Match starting", which waits for it (UpdateLaunchCover)
+        if ((GetViewMode() != vmOverride) && (GetViewMode() != vmUI) && !IsBriefingOpen() && !m_bWaitsForHangar)
         {
             m_pmessageBoxLockdown = CreateMessageBox(strReason, NULL, false, false, 1.0f);
             GetWindow()->SetWaitCursor();
@@ -11299,7 +13829,8 @@ public:
     {
         if (!trekClient.IsLockedDown())
         {
-            GetPopupContainer()->ClosePopup(m_pmessageBoxLockdown);
+            if (m_pmessageBoxLockdown) // closing NULL would close every popup
+                GetPopupContainer()->ClosePopup(m_pmessageBoxLockdown);
             GetWindow()->RestoreCursor();
             m_pmessageBoxLockdown = NULL;
         }
@@ -11314,6 +13845,13 @@ TrekWindowImpl::TerritoryWinConditionInfo      TrekWindowImpl::s_territoryWinCon
 TrekWindowImpl::ProsperityWinConditionInfo     TrekWindowImpl::s_prosperityWinConditionInfo;
 TrekWindowImpl::ArtifactsWinConditionInfo      TrekWindowImpl::s_artifactsWinConditionInfo;
 TrekWindowImpl::FlagsWinConditionInfo          TrekWindowImpl::s_flagsWinConditionInfo;
+
+float UpdateLiveDoorSpace(float doors)
+{
+    TrekWindowImpl* window = static_cast<TrekWindowImpl*>(GetWindow());
+    window->m_liveDoorSpace = doors;
+    return window->m_shareLivePanel;
+}
 
 TRef<TrekWindow> TrekWindow::Create(
     EffectApp*     papp,

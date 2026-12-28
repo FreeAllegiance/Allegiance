@@ -2,6 +2,7 @@
 
 #include <button.h>
 #include <controls.h>
+#include "homewindows.h"
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -168,5 +169,9 @@ public:
 
 TRef<IPopup> CreateCDKeyPopup()
 {
+    if (UiEngine* puiEngine = GetWindow()->GetNewLook()) {
+        if (TRef<IPopup> ppopup = CreateNewCDKeyPopup(*puiEngine))
+            return ppopup;
+    }
     return new CDKeyDialogImpl();
 }

@@ -1,15 +1,25 @@
 #include "pch.h"
 
 #include <AllegianceSecurity.h>
+#include <steamkit.h>
 #include <ClubMessages.h>
 #include <guids.h>
 #include <regkey.h>
+#include <loadtimer.h>
+#include <startrules.h>
+#include <launchrules.h>
+#include <features.h>
 
 #include "AutoDownload.h"
 
 ALLOC_MSG_LIST;
 
 bool g_bCheckFiles = false;
+void (*g_pfnLocalTestStep)(const char* szStep) = nullptr;
+
+const char* const c_szNoServerToCreateGame = "There are no available servers on which to create a game.";
+const char* const c_szNoRoomOnServer = "There is no more room on this server.";
+const char* const c_szCantConnectToServer = "Failed to connect to the server.";
 
 CriticalSectionManager g_criticalSectionManager;
 
@@ -244,6 +254,26 @@ public:
     void OnClusterChanged(IclusterIGC* pcluster)
     {
         ForEachSink( OnClusterChanged(pcluster) )
+    }
+
+    void OnLookChanged(IclusterIGC* pcluster)
+    {
+        ForEachSink( OnLookChanged(pcluster) )
+    }
+
+    void OnMarksChanged(IclusterIGC* pcluster)
+    {
+        ForEachSink( OnMarksChanged(pcluster) )
+    }
+
+    void OnRadarChanged(IclusterIGC* pcluster)
+    {
+        ForEachSink( OnRadarChanged(pcluster) )
+    }
+
+    void OnLookHere(const LookHereMark& mark)
+    {
+        ForEachSink( OnLookHere(mark) )
     }
 
     void OnGameoverStats()
@@ -516,6 +546,26 @@ public:
         m_psink->OnClusterChanged(pcluster);
     }
 
+    void OnLookChanged(IclusterIGC* pcluster)
+    {
+        m_psink->OnLookChanged(pcluster);
+    }
+
+    void OnMarksChanged(IclusterIGC* pcluster)
+    {
+        m_psink->OnMarksChanged(pcluster);
+    }
+
+    void OnRadarChanged(IclusterIGC* pcluster)
+    {
+        m_psink->OnRadarChanged(pcluster);
+    }
+
+    void OnLookHere(const LookHereMark& mark)
+    {
+        m_psink->OnLookHere(mark);
+    }
+
     void OnGameoverStats()
     {
         m_psink->OnGameoverStats();
@@ -651,6 +701,7 @@ MissionInfo::MissionInfo(DWORD dwCookie) :
     m_fCountdownStarted = false;
     m_nNumPlayers = 0;
 	m_nNumNoatPlayers = 0; //Imago #169
+    ClearCommanders();
 }
 
 MissionInfo::~MissionInfo()
@@ -694,7 +745,149 @@ void MissionInfo::Update(FMD_S_MISSIONDEF* pfmMissionDef)
     m_mapSideInfo.GetSink()();
 }
 
+void MissionInfo::ClearCommanders()
+{
+    for (ShipID& shipID : m_rgshipidCommanders)
+        shipID = NA;
+    for (bool& bAutoAccept : m_rgfPickAutoAccept)
+        bAutoAccept = true;
+    m_picks.clear();
+    m_bReadyCheck = m_bMissedReady = false;
+    m_readyPlayers.clear();
+}
 
+void MissionInfo::SetReadyCheck(float secondsLeft, ShipID shipidUs)
+{
+    m_bMissedReady = secondsLeft < 0.0f && m_bReadyCheck && m_readyPlayers.count(shipidUs) == 0;
+    m_bReadyCheck = secondsLeft >= 0.0f;
+    m_bMatchCounting = false;
+    m_timeReadyCheck = Time::Now() + secondsLeft;
+    m_readyPlayers.clear();
+}
+
+int MissionInfo::GetMatchCount()
+{
+    return IsReadyCheckRunning() && m_bMatchCounting ? ::GetMatchCount(m_timeMatch - Time::Now()) : 0;
+}
+
+void MissionInfo::SetReadyForMatch(ShipID shipID, ShipID shipidUs)
+{
+    if (m_bReadyCheck)
+        m_readyPlayers.insert(shipID);
+    else if (shipID == shipidUs)
+        m_bMissedReady = false;
+}
+
+void MissionInfo::SetRoles(ShipID shipidOwner, const ShipID* rgshipidCommanders, const bool* rgfAutoAccept)
+{
+    m_shipidOwner = shipidOwner;
+    if (shipidOwner != NA)
+        m_pfmMissionDef->iSideMissionOwner = NA;
+    memcpy(m_rgshipidCommanders, rgshipidCommanders, sizeof(m_rgshipidCommanders));
+    memcpy(m_rgfPickAutoAccept, rgfAutoAccept, sizeof(m_rgfPickAutoAccept));
+    m_nSetupRevision++;
+}
+
+MissionInfo::TeamPick MissionInfo::GetTeamPick(ShipID shipID)
+{
+    auto it = m_picks.find(shipID);
+    return IsWaitingRoom() && it != m_picks.end() ? it->second : TeamPick();
+}
+
+void MissionInfo::SetTeamPick(ShipID shipID, const TeamPick& pick)
+{
+    m_picks[shipID] = pick;
+    m_nSetupRevision++;
+}
+
+int MissionInfo::CountPickRequests(SideID sideID)
+{
+    int c = 0;
+    for (const auto& pick : m_picks)
+        c += sideID != NA && pick.second.sideID == sideID && !pick.second.bAccepted ? 1 : 0;
+    return c;
+}
+
+ShipID MissionInfo::GetPickCommander(SideID sideID)
+{
+    const ShipID shipID = GetVolunteer(sideID);
+    if (shipID != NA || sideID != 0)
+        return shipID;
+    return GetCommandSide(SideLeaderShipID(0)) == 0 ? SideLeaderShipID(0) : NA;
+}
+
+bool MissionInfo::HasVolunteered(ShipID shipID)
+{
+    for (SideID sideID = 0; shipID != NA && sideID < c_cSidesMax; sideID++)
+    {
+        if (GetVolunteer(sideID) == shipID)
+            return true;
+    }
+    return false;
+}
+
+SideID MissionInfo::GetCommandSide(ShipID shipID)
+{
+    if (!IsWaitingRoom() || shipID == NA)
+        return NA;
+    for (SideID sideID = 0; sideID < c_cSidesMax; sideID++)
+    {
+        if (m_rgshipidCommanders[sideID] == shipID)
+            return sideID;
+    }
+    return SideLeaderShipID(0) == shipID && GetTeamPick(shipID).sideID <= 0 ? 0 : NA;
+}
+
+void MissionInfo::CopySetup(MissionInfo& missionWaiting)
+{
+    const GameSetup* psetup = missionWaiting.GetSetup();
+    if (!psetup)
+        return;
+
+    FMD_S_MISSIONDEF def = *missionWaiting.m_pfmMissionDef;
+    SideID nTeamsWaiting = def.misparms.nTeams;
+
+    def.misparms = psetup->misparms;
+    def.misparms.bObjectModelCreated = false;
+    memcpy(def.rgszName, psetup->rgszName, sizeof(def.rgszName));
+    memcpy(def.rgfActive, psetup->rgfActive, sizeof(def.rgfActive));
+    memcpy(def.rgfAllies, psetup->rgfAllies, sizeof(def.rgfAllies));
+    def.fInProgress = false;
+    def.stage = STAGE_NOTSTARTED;
+
+    // a waiting room has fewer teams than its match may have
+    for (SideID sideID = std::max<SideID>(nTeamsWaiting, 0); sideID < c_cSidesMax; sideID++)
+    {
+        def.rgShipIDLeaders[sideID] = NA;
+        def.rgcPlayers[sideID] = 0;
+        def.rgfReady[sideID] = false;
+        def.rgfForceReady[sideID] = false;
+    }
+
+    m_nNumPlayers = missionWaiting.m_nNumPlayers;
+    m_nNumNoatPlayers = missionWaiting.m_nNumNoatPlayers;
+    m_strGameDetailsFiles = missionWaiting.m_strGameDetailsFiles;
+    memcpy(squadIDs, missionWaiting.squadIDs, sizeof(squadIDs));
+    Update(&def);
+
+    for (SideID sideID = SIDE_TEAMLOBBY; sideID < NumSides(); sideID++)
+    {
+        if (sideID == NA)
+            continue;
+
+        ShipList& listHere = GetSideInfo(sideID)->GetMembers();
+        listHere.SetEmpty();
+
+        if (sideID == SIDE_TEAMLOBBY || sideID < nTeamsWaiting)
+        {
+            ShipList& listThere = missionWaiting.GetSideInfo(sideID)->GetMembers();
+            for (ShipList::Iterator iter(listThere); !iter.End(); iter.Next())
+                listHere.PushEnd(iter.Value());
+        }
+    }
+
+    m_mapSideInfo.GetSink()();
+}
 
 void MissionInfo::Update(FMD_LS_LOBBYMISSIONINFO* pfmLobbyMissionInfo)
 {
@@ -717,6 +910,7 @@ void MissionInfo::Update(FMD_LS_LOBBYMISSIONINFO* pfmLobbyMissionInfo)
 	m_pfmMissionDef->misparms.timeStart = Time(pfmLobbyMissionInfo->dwStartTime);
 	m_fGuaranteedSlotsAvailable = pfmLobbyMissionInfo->fGuaranteedSlotsAvailable;
 	m_fAnySlotsAvailable = pfmLobbyMissionInfo->fAnySlotsAvailable;
+	m_fHasPassword = pfmLobbyMissionInfo->fHasPassword;
 	m_nNumPlayers = pfmLobbyMissionInfo->nNumPlayers;
 	m_nNumNoatPlayers = pfmLobbyMissionInfo->nNumNoatPlayers; //Imago #169
 	SetInProgress(pfmLobbyMissionInfo->fInProgress);
@@ -730,7 +924,9 @@ void MissionInfo::Update(FMD_LS_LOBBYMISSIONINFO* pfmLobbyMissionInfo)
 	// KGJV #114 - fill in server name & ip
 	Strncpy(m_pfmMissionDef->szServerName, FM_VAR_REF(pfmLobbyMissionInfo, szServerName), c_cbName);
 	Strncpy(m_pfmMissionDef->szServerAddr, FM_VAR_REF(pfmLobbyMissionInfo, szServerAddr), 16);
-	UTL::SetPrivilegedUsers(((FM_VAR_REF(pfmLobbyMissionInfo, szPrivilegedUsers) != NULL) ? FM_VAR_REF(pfmLobbyMissionInfo, szPrivilegedUsers) : ""), m_pfmMissionDef->dwCookie); //Imago 6/10 #2
+	EndText(m_pfmMissionDef->misparms.szIGCStaticFile);
+	EndText(m_pfmMissionDef->szServerName);
+	EndText(m_pfmMissionDef->szServerAddr);
 	UTL::SetServerVersion(FM_VAR_REF(pfmLobbyMissionInfo, szServerVersion), m_pfmMissionDef->dwCookie); //Imago 7/10 #62
 	m_pfmMissionDef->misparms.nTotalMaxPlayersPerGame = pfmLobbyMissionInfo->nMaxPlayersPerGame;
 	m_pfmMissionDef->misparms.bSquadGame = pfmLobbyMissionInfo->fSquadGame;
@@ -800,7 +996,8 @@ void MissionInfo::Update(FMD_LS_LOBBYMISSIONINFO* pfmLobbyMissionInfo)
 		SquadID* vSquadIDs = (SquadID*)FM_VAR_REF(pfmLobbyMissionInfo, rgSquadIDs);
 		int numSquads = pfmLobbyMissionInfo->cbrgSquadIDs / sizeof(SquadID);
 
-		assert(numSquads < c_cSidesMax);
+		if (numSquads > c_cSidesMax)
+			numSquads = c_cSidesMax;
 		for (sideID = 0; sideID < numSquads; sideID++)
 			squadIDs[sideID] = vSquadIDs[sideID];
 		for (; sideID < c_cSidesMax; sideID++)
@@ -866,8 +1063,10 @@ bool MissionInfo::HasSquad(SquadID squadID)
 
 void MissionInfo::SetSideLeader(PlayerInfo* pPlayerInfo)
 { 
+    if (!IsTeamNumber(pPlayerInfo->SideID()) || pPlayerInfo->SideID() >= NumSides())
+        return;
     m_pfmMissionDef->rgShipIDLeaders[pPlayerInfo->SideID()] = pPlayerInfo->ShipID();
-    if (pPlayerInfo->IsMissionOwner()) 
+    if (pPlayerInfo->IsMissionOwner() && !IsOwnedByPlayer())
         m_pfmMissionDef->iSideMissionOwner = pPlayerInfo->SideID();
     GetSideInfo(pPlayerInfo->SideID())->GetMembers().GetSink()();
 }
@@ -889,7 +1088,7 @@ void MissionInfo::AddPlayer(PlayerInfo* pPlayerInfo)
     SideInfo* psideInfo = GetSideInfo(sideID);
     if (!psideInfo->FindPlayer(shipID))
     {
-        if ((sideID >= 0) && pPlayerInfo->IsHuman())
+        if (IsTeamNumber(sideID) && pPlayerInfo->IsHuman())
             m_pfmMissionDef->rgcPlayers[sideID]++;
         psideInfo->RemoveRequest(shipID);
         psideInfo->AddPlayer(shipID);
@@ -904,7 +1103,7 @@ void MissionInfo::RemovePlayer(PlayerInfo* pPlayerInfo)
     ZAssert(sideID != NA);
     ZAssert(shipID >= 0);
 
-    if (sideID != SIDE_TEAMLOBBY)
+    if (IsTeamNumber(sideID))
     {
         // update the team owner info if the team owner is quiting
         if (m_pfmMissionDef->rgShipIDLeaders[sideID] == pPlayerInfo->ShipID())
@@ -924,7 +1123,7 @@ void MissionInfo::RemovePlayer(PlayerInfo* pPlayerInfo)
     SideInfo* psideInfo = GetSideInfo(sideID);
     if (psideInfo->FindPlayer(shipID))
     {
-        if ((sideID >= 0) && pPlayerInfo->IsHuman())
+        if (IsTeamNumber(sideID) && pPlayerInfo->IsHuman())
             m_pfmMissionDef->rgcPlayers[sideID]--;
         psideInfo->RemovePlayer(shipID);
         m_mapSideInfo.GetSink()();
@@ -969,10 +1168,10 @@ SideInfo* MissionInfo::GetSideInfo(SideID sideID)
     ZAssert(sideID != NA);
     SideInfo* pSideInfo = NULL;
     
-    if (sideID >= m_pfmMissionDef->misparms.nTeams)
+    if (sideID >= m_pfmMissionDef->misparms.nTeams || sideID < SIDE_TEAMLOBBY)
     {
         assert(false);
-        return NULL;
+        return &m_sideLobby; // a team that isn't there. Callers use this without a check
     }
     else if (!m_mapSideInfo.Find(sideID, pSideInfo) && sideID != SIDE_TEAMLOBBY)
     {
@@ -1116,6 +1315,7 @@ BaseClient::BaseClient(void)
     m_fLoggedOnToClub(false),
     m_fm(this),
     m_fmLobby(this),
+    m_bLobbyBusy(false),
     m_fmClub(this),
     m_ship(NULL),
     m_pshipLastSender(NULL),
@@ -1129,6 +1329,7 @@ BaseClient::BaseClient(void)
     m_dwCookieToJoin(NA),    
     m_bInGame(false),
     m_bWaitingForGameRestart(false),
+    m_bRestartLeftWaitingRoom(false),
     m_cRankInfo(0),
     m_vRankInfo(NULL),
     m_cStaticMapInfo(0),
@@ -1321,6 +1522,49 @@ HRESULT BaseClient::ConnectToServer(ConnectInfo & ci, DWORD dwCookie, Time now, 
         }
     }
 
+    LogOnToServer(ci, dwCookie, szPassword);
+    return hr;
+}
+
+HRESULT BaseClient::BeginConnectToServer(ConnectInfo & ci, DWORD dwCookie, Time now, const char* szPassword, bool bStandalonePrivate)
+{
+    assert(IFF(ci.cbZoneTicket > 0, ci.pZoneTicket));
+
+    Reinitialize(now); // this ends an earlier attempt too
+
+    assert (!m_fm.IsConnected() && !m_fm.IsJoining() && !m_fLoggedOn);
+
+    m_ciConnecting = ci;
+    m_dwCookieConnecting = dwCookie;
+    m_strPasswordConnecting = szPassword;
+
+    if (ci.guidSession != GUID_NULL)
+    {
+        assert(ci.strServer.IsEmpty());
+        return m_fm.BeginJoinInstance(ci.guidSession, ci.szName);
+    }
+    return bStandalonePrivate
+           ? m_fm.BeginJoin(FEDSRV_STANDALONE_PRIVATE_GUID, ci.strServer, ci.szName)
+           : m_fm.BeginJoin(FEDSRV_GUID, ci.strServer, ci.szName, ci.dwPort);
+}
+
+void BaseClient::CancelJoin()
+{
+    debugf("Join cancelled: %s\n", m_fm.IsConnected() ? "connected to the server" : m_fm.IsJoining() ? "the server hadn't answered" : "the lobby hadn't answered");
+    m_joinRequests.CancelAll();
+
+    if (m_fm.IsConnected() || m_fm.IsJoining())
+    {
+        m_fm.CloseNow();
+        Disconnect();
+    }
+    // the game we were in the middle of joining, or the lobby would tell us later that we left it
+    if (m_pMissionInfo || m_pPlayerInfo)
+        Reinitialize(Time::Now());
+}
+
+void BaseClient::LogOnToServer(ConnectInfo & ci, DWORD dwCookie, const char* szPassword)
+{
     // TODO: Remove this when we are ready to enforce CD Keys
     if (m_strCDKey.IsEmpty())
         m_strCDKey = ZString(ci.szName).ToUpper();
@@ -1329,11 +1573,10 @@ HRESULT BaseClient::ConnectToServer(ConnectInfo & ci, DWORD dwCookie, Time now, 
 	strcpy(szCdKey, (PCC)m_strCDKey);
 
 	// BT - STEAM
-	char szDrmHash[256];
+	char szDrmHash[256] = "";
 
     if (m_fm.IsConnected())
     {
-        ZSucceeded(hr);
         // Let's formally announce ourselves to the server
         SetMessageType(c_mtGuaranteed);
         BEGIN_PFM_CREATE(m_fm, pfmLogon, C, LOGONREQ)
@@ -1358,7 +1601,6 @@ HRESULT BaseClient::ConnectToServer(ConnectInfo & ci, DWORD dwCookie, Time now, 
     retailf("$$MSRGuard:Set:UserName=%s\n", ci.szName);
     m_cUnansweredPings = 0;
     m_serverOffsetValidF = false;
-    return hr;
 }
 
 
@@ -1459,7 +1701,7 @@ void BaseClient::UpdateLobbyLoginRequestWithSteamAuthTokenInformation(FMD_C_LOGO
 	{
 		CancelSteamAuthSessionToLobby();
 
-		m_hAuthTicketLobby = SteamUser()->GetAuthSessionTicket(pfmLogon->steamAuthTicket, sizeof(pfmLogon->steamAuthTicket), &pfmLogon->steamAuthTicketLength);
+		m_hAuthTicketLobby = GetSteamTicket(SteamUser(), pfmLogon->steamAuthTicket, sizeof(pfmLogon->steamAuthTicket), &pfmLogon->steamAuthTicketLength, 0);
 
 		pfmLogon->steamID = SteamUser()->GetSteamID().ConvertToUint64();
 	}
@@ -1479,7 +1721,7 @@ void BaseClient::UpdateServerLoginRequestWithSteamAuthTokenInformation(FMD_C_LOG
 	{
 		CancelSteamAuthSessionToGameServer();
 
-		m_hAuthTicketServer = SteamUser()->GetAuthSessionTicket(pfmLogon->steamAuthTicket, sizeof(pfmLogon->steamAuthTicket), &pfmLogon->steamAuthTicketLength);
+		m_hAuthTicketServer = GetSteamTicket(SteamUser(), pfmLogon->steamAuthTicket, sizeof(pfmLogon->steamAuthTicket), &pfmLogon->steamAuthTicketLength, 0);
 
 		pfmLogon->steamID = SteamUser()->GetSteamID().ConvertToUint64();
 
@@ -1489,6 +1731,13 @@ void BaseClient::UpdateServerLoginRequestWithSteamAuthTokenInformation(FMD_C_LOG
 		drmChecker.GetDrmWrapChecksum(authTicketCRC, pfmLogon->drmHash, sizeof(pfmLogon->drmHash)); // Note, this is always empty, unless it's an official retail steam build!
 
 
+	}
+	else
+	{
+		memset(pfmLogon->steamAuthTicket, 0, sizeof(pfmLogon->steamAuthTicket));
+		pfmLogon->steamAuthTicketLength = 0;
+		pfmLogon->steamID = 0;
+		pfmLogon->drmHash[0] = '\0';
 	}
 }
 
@@ -1592,9 +1841,92 @@ void BaseClient::SetAutoPilot(bool autoPilot)
     m_ship->SetAutopilot(autoPilot);
 }
 
+void BaseClient::TellRipcordDenied()
+{
+    //The server looks in the sector asked for first. A ship of ours there that takes others in, and still no ripcord: that ship lacks the
+    //energy. A ship further away may just be out of reach, so it says nothing about that one.
+    bool            bShipThere = false;
+    IclusterIGC*    pcluster = m_pCoreIGC->GetCluster(m_sidRipcordAsked);
+    IsideIGC*       pside = m_ship->GetSide();
+    IhullTypeIGC*   pht = m_ship->GetBaseHullType();
+    if (pcluster && pside && pht)
+    {
+        HullAbilityBitMask  habm = pht->HasCapability(c_habmCanLtRipcord)
+                                   ? (c_habmIsRipcordTarget | c_habmIsLtRipcordTarget)
+                                   : c_habmIsRipcordTarget;
+        for (ShipLinkIGC*  psl = pside->GetShips()->first(); (psl != NULL) && !bShipThere; psl = psl->next())
+        {
+            IshipIGC*   pship = psl->data();
+            bShipThere = (pship != m_ship) && pship->GetPrivateData() && (GetRipcordCluster(pship, habm) == pcluster);
+        }
+    }
+
+    m_bRipcordStartUntold = false;
+    PostPlainText(true, GetRipcordDeniedText(bShipThere));
+}
+
+void BaseClient::TellRipcordToUnknown()
+{
+    if (m_bRipcordStartUntold)
+    {
+        m_bRipcordStartUntold = false;
+        PostPlainText(true, "Ripcording");
+    }
+}
+
+//Whether the ship that we fly or ride in ends its ripcord by going to this sector. Flying through an aleph does, and the server sends no word about
+//it. A ripcord that lands brings the ship to its target's sector.
+bool BaseClient::LeavesRipcordBehind(IclusterIGC* pclusterNew) const
+{
+    IshipIGC*   pship = m_ship->GetSourceShip();
+    ImodelIGC*  pmodelTarget = pship->GetRipcordModel();
+    if (!m_bRipcordEndUntold || !pmodelTarget || (pmodelTarget == pship) || (pship->GetCluster() == NULL) || (pship->GetCluster() == pclusterNew))
+        return false;
+
+    IclusterIGC*    pclusterTarget = pmodelTarget->GetCluster();
+    if (pmodelTarget->GetObjectType() == OT_ship)
+    {
+        PlayerInfo* ppi = (PlayerInfo*)(((IshipIGC*)pmodelTarget)->GetPrivateData());
+        pclusterTarget = ppi && ppi->StatusIsCurrent() ? m_pCoreIGC->GetCluster(ppi->LastSeenSector()) : NULL;
+    }
+    return (pclusterTarget != NULL) && (pclusterTarget != pclusterNew);
+}
+
+void BaseClient::TellRipcordEnd(ImodelIGC* pmodelTarget, bool bLeftSector)
+{
+    if (!m_bRipcordEndUntold)
+        return;
+    m_bRipcordEndUntold = false;
+
+    RipcordEndFacts facts;
+    facts.bAboard = m_ship->GetParentShip() != NULL;
+    facts.bCalledOff = m_bRipcordCalledOff;
+    facts.bLeftSector = bLeftSector;
+    facts.bCarries = m_ship->GetFlag() != NA;
+
+    //our own ship stands in for a target we don't know
+    if (pmodelTarget && (pmodelTarget != m_ship) && m_ship->GetSide() && pmodelTarget->GetSide())
+    {
+        facts.bTargetKnown = true;
+        facts.bTargetIsShip = pmodelTarget->GetObjectType() == OT_ship;
+        facts.bTargetChangedSides = (pmodelTarget->GetSide() != m_ship->GetSide()) &&
+            !(m_pCoreIGC->GetMissionParams()->bAllowAlliedRip && IsideIGC::AlliedSides(m_ship->GetSide(), pmodelTarget->GetSide()));
+        if (facts.bTargetIsShip)
+        {
+            PlayerInfo* ppi = (PlayerInfo*)(((IshipIGC*)pmodelTarget)->GetPrivateData());
+            facts.bTargetGone = !ppi || !ppi->StatusIsCurrent() || (ppi->LastSeenState() != c_ssFlying);
+        }
+        else
+            facts.bTargetGone = pmodelTarget->GetCluster() == NULL;
+    }
+    m_bRipcordCalledOff = false;
+    PostPlainText(true, GetRipcordEndText(facts));
+}
+
 void BaseClient::DisconnectLobby()
 {
     m_fLoggedOnToLobby = false;
+    m_joinRequests.Clear();
 
     if (m_fmLobby.IsConnected())
         m_fmLobby.Shutdown();
@@ -1628,7 +1960,7 @@ void BaseClient::Disconnect(void)
         Sleep(500);
     }
 
-    if (m_fm.IsConnected())
+    if (m_fm.IsConnected() || m_fm.IsJoining())
     {
         m_fm.Shutdown();
         m_fLoggedOn = false;
@@ -1704,6 +2036,27 @@ void    BaseClient::ResetShip(void)
     }
 }*/
 
+int     BaseClient::GetLaunchDoor(IstationIGC* pstation)
+{
+    if (!pstation || !IsFeatureOn(m_pCoreIGC->GetMissionParams()->featuresChanged, Feature::LaunchDoor))
+        return c_nextDoor;
+    const auto it = m_launchDoors.find(pstation->GetObjectID());
+    return it != m_launchDoors.end() && HasDoor(it->second, pstation->GetStationType()->GetLaunchSlots()) ? it->second : c_nextDoor;
+}
+
+void    BaseClient::SetLaunchDoor(IstationIGC* pstation, int door)
+{
+    if (pstation)
+        m_launchDoors[pstation->GetObjectID()] = door;
+}
+
+float   BaseClient::GetSecondsToLaunch()
+{
+    const bool bCounts = c_bHangarCount && MyMission() && MyMission()->GetStage() == STAGE_STARTED && !MyMission()->IsWaitingRoom()
+        && IsFeatureOn(m_pCoreIGC->GetMissionParams()->featuresChanged, Feature::HangarCount);
+    return ::GetSecondsToLaunch(bCounts, Time::Now() - m_pCoreIGC->GetMissionParams()->timeStart);
+}
+
 void    BaseClient::BuyLoadout(IshipIGC*    pshipLoadout, bool bLaunch)
 {
     assert(pshipLoadout);
@@ -1720,6 +2073,7 @@ void    BaseClient::BuyLoadout(IshipIGC*    pshipLoadout, bool bLaunch)
         pshipLoadout->ExportShipLoadout((ShipLoadout*)(FM_VAR_REF(pfmBuyLoadout, loadout)));
 
         pfmBuyLoadout->fLaunch = bLaunch;
+        pfmBuyLoadout->door = (signed char)GetLaunchDoor(m_ship->GetStation());
 
         if (bLaunch)
             StartLockDown("Preparing ship for launch....", lockdownLoadout);
@@ -2002,6 +2356,7 @@ void BaseClient::JoinMission(MissionInfo * pMission, const char* szMissionPasswo
 	{
 		SendLobbyMessages();
 		m_dwCookieToJoin = pMission->GetCookie();
+		m_joinRequests.AskToJoin(m_dwCookieToJoin);
 		assert(strlen(szMissionPassword) < c_cbGamePassword);
 		strncpy(m_strPasswordToJoin, szMissionPassword, c_cbGamePassword);
 		m_strPasswordToJoin[c_cbGamePassword - 1] = '\0';
@@ -2012,9 +2367,11 @@ void BaseClient::JoinMission(MissionInfo * pMission, const char* szMissionPasswo
 
 void BaseClient::CreateMissionReq()
 {
+    m_strPasswordToJoin[0] = '\0';
     //No need to set message type for non m_fm messages
     BEGIN_PFM_CREATE(m_fmLobby, pfmCreateMission, C, CREATE_MISSION_REQ)
     END_PFM_CREATE
+    m_joinRequests.AskToCreate();
     SendLobbyMessages();
     // now we wait for FM_L_CREATE_MISSION_ACK
 }
@@ -2027,8 +2384,12 @@ void BaseClient::ServerListReq()
     SendLobbyMessages();
     // now we wait for FM_L_SERVERS_LIST
 }
-void BaseClient::CreateMissionReq(const char *szServer, const char *szAddr, const char *szIGCStaticFile, const char *szGameName)
+void BaseClient::CreateMissionReq(const char *szServer, const char *szAddr, const char *szIGCStaticFile, const char *szGameName, const char *szPassword)
 {
+    // The lobby makes us join the new game, and the server takes its password from that join (CFSMission::SetCreatorPassword).
+    strncpy(m_strPasswordToJoin, szPassword, c_cbGamePassword - 1);
+    m_strPasswordToJoin[c_cbGamePassword - 1] = '\0';
+
     //No need to set message type for non m_fm messages
     BEGIN_PFM_CREATE(m_fmLobby, pfmCreateMission, C, CREATE_MISSION_REQ)
 		FM_VAR_PARM(szServer,        CB_ZTS)
@@ -2036,6 +2397,8 @@ void BaseClient::CreateMissionReq(const char *szServer, const char *szAddr, cons
 		FM_VAR_PARM(szIGCStaticFile, CB_ZTS)
 		FM_VAR_PARM(szGameName,      CB_ZTS)
     END_PFM_CREATE
+    m_dwCookieToJoin = NA; // not an earlier game's
+    m_joinRequests.AskToCreate();
     SendLobbyMessages();
     // now we wait for FM_L_CREATE_MISSION_ACK
 }
@@ -2093,12 +2456,18 @@ HRESULT BaseClient::ReceiveMessages(void)
 {
     HRESULT hr;
 
+    if (m_fm.IsJoining() && m_fm.StepJoin() != S_FALSE)
+    {
+        LogOnToServer(m_ciConnecting, m_dwCookieConnecting, m_strPasswordConnecting);
+        OnConnectedToServer();
+    }
+
     if (m_fm.IsConnected())
         hr = m_fm.ReceiveMessages();
     else 
         hr = S_OK;
 
-    if (m_fmLobby.IsConnected())
+    if (!m_bLobbyBusy && m_fmLobby.IsConnected())
     {
         if (FAILED(hr)) // preserve fail sign
             m_fmLobby.ReceiveMessages();
@@ -2121,7 +2490,8 @@ HRESULT BaseClient::OnSessionLost(const char * szReason, FedMessaging * pthis)
 {
     debugf("OnSessionLost. %s. lastUpdate=%d now=%d Time::Now()=%d\n", 
            szReason, m_lastUpdate.clock(), m_now.clock(), Time::Now().clock());
-    m_fLoggedOn = false; // we don't want to try and log off, cause the link is dead
+    if (pthis != &m_fmLobby) // losing the lobby says nothing about the link to the game server
+        m_fLoggedOn = false; // we don't want to try and log off, cause the link is dead
 
     if (pthis == &m_fm)
         Disconnect();
@@ -2131,6 +2501,9 @@ HRESULT BaseClient::OnSessionLost(const char * szReason, FedMessaging * pthis)
         DisconnectLobby();
     else
         assert(false);
+
+    if (pthis != &m_fmClub)
+        m_pClientEventSource->OnLostConnection(szReason);
 
     return(S_OK);
 }
@@ -2680,7 +3053,7 @@ ZString BaseClient::LookupRankName(RankID rank, CivID civ)
     else
     {
 		// BT - 7/15 CSS Integration - TODO STEAM: Modify to work with steam ranks.
-		if (rank >= 0)
+		if (rank >= 0 && m_cRankInfo > 0)
 		{
 			if (rank < m_cRankInfo)
 			{
@@ -2713,7 +3086,7 @@ ZString BaseClient::LookupRankName(RankID rank, CivID civ)
     }
 
     char cbTemp[c_cbName + 8];
-    wsprintf(cbTemp, szRankNameTemplate, rank - nClosestRank + 1);
+    FormatRankName(cbTemp, szRankNameTemplate, rank - nClosestRank + 1);
 	RemoveTrailingSpaces(cbTemp);
 
     return cbTemp;
@@ -3768,6 +4141,7 @@ void BaseClient::OnQuitSide()
     }
 
     // nuke all clusters
+    ForgetSectorLooks();
     SetViewCluster(NULL);
     m_pCoreIGC->ResetMission();
 
@@ -3846,10 +4220,16 @@ void BaseClient::OnQuitMission(QuitSideReason reason, const char* szMessageParam
 
     delete m_pMissionInfo;
     m_pMissionInfo = NULL;
+    m_bRestartLeftWaitingRoom = false; // it was about that match, and the next game can be of any kind
 };
 
 void BaseClient::OnEnterGame()
 {
+    // whatever was aboard in the last game is lost
+    for (int i = 0; i < c_cCashSlots; i++)
+        m_ship->SetCash(i, 0);
+    m_broughtHome = BroughtHome();
+
     m_pCoreIGC->EnterGame();
     m_bInGame = true;
 
@@ -3895,6 +4275,8 @@ void BaseClient::RemovePlayerFromSide(PlayerInfo* pPlayerInfo, QuitSideReason re
     }
 
     ZAssert(pPlayerInfo->SideID() != SIDE_TEAMLOBBY && pPlayerInfo->SideID() != NA);  
+
+    ForgetPodCalls(pPlayerInfo->ShipID());  // whoever comes back to their pod can call again
 
     SideID sideOld = pPlayerInfo->SideID();
 
@@ -3975,6 +4357,11 @@ void BaseClient::RemovePlayerFromSide(PlayerInfo* pPlayerInfo, QuitSideReason re
                     ReceiveChat(NULL, CHAT_TEAM, NA, salChangeSidesSound, msg, c_cidNone, NA, NA);
                     break;
 
+                case QSR_NotReady:
+                    msg = pPlayerInfo->CharacterName() + ZString(" wasn't ready, so the match starts without them.");
+                    ReceiveChat(NULL, CHAT_TEAM, NA, salQuitSound, msg, c_cidNone, NA, NA);
+                    break;
+
                 case QSR_DuplicateLocalLogon:
                 case QSR_DuplicateCDKey:
 				case QSR_BannedBySteam:  // BT - STEAM
@@ -3984,6 +4371,7 @@ void BaseClient::RemovePlayerFromSide(PlayerInfo* pPlayerInfo, QuitSideReason re
                     break;
 
                 case QSR_RandomizeSides:
+                case QSR_NextWaitingRoom:
                     break;
 
                 case QSR_DuplicateRemoteLogon:
@@ -4028,9 +4416,28 @@ void BaseClient::RemovePlayerFromSide(PlayerInfo* pPlayerInfo, QuitSideReason re
     }
     m_pMissionInfo->AddPlayer(pPlayerInfo);
 
+    UpdateOwner(); // they keep a waiting-room game without a team
+
     // if this is the lobby side, we need to manually send the OnAddPlayer message
     if (m_pPlayerInfo->SideID() == SIDE_TEAMLOBBY)
         m_pClientEventSource->OnAddPlayer(m_pMissionInfo, pPlayerInfo->SideID(), pPlayerInfo);
+}
+
+
+void BaseClient::UpdateOwner()
+{
+    if (!m_pMissionInfo || !m_pMissionInfo->IsOwnedByPlayer())
+        return;
+    for (PlayerLink* ppl = GetPlayerList()->first(); ppl; ppl = ppl->next())
+    {
+        PlayerInfo& player = ppl->data();
+        const bool bOwner = player.ShipID() == m_pMissionInfo->GetOwnerShipID();
+        if (player.IsMissionOwner() == bOwner)
+            continue;
+        player.SetMissionOwner(bOwner);
+        if (player.SideID() != NA)
+            m_pClientEventSource->OnPlayerStatusChange(m_pMissionInfo, player.SideID(), &player);
+    }
 }
 
 
@@ -4072,6 +4479,7 @@ void BaseClient::RemovePlayerFromMission(PlayerInfo* pPlayerInfo, QuitSideReason
     else
     {
         // we are quitting the mission...
+        m_pMissionInfo->ClearRoles();
         OnQuitMission(reason, szMessageParam);
     }
 }
@@ -4102,6 +4510,10 @@ void BaseClient::AddPlayerToSide(PlayerInfo* pPlayerInfo, SideID sideID)
 {
     assert(pPlayerInfo);
     assert(pPlayerInfo->SideID() == SIDE_TEAMLOBBY);
+
+    // the number can come from a message
+    if (!m_pMissionInfo || (sideID != SIDE_TEAMLOBBY && !m_pMissionInfo->HasTeam(sideID)) || !m_pCoreIGC->GetSide(sideID))
+        return;
 
     SideID sideOld = pPlayerInfo->SideID();
 
@@ -4147,8 +4559,9 @@ void BaseClient::AddPlayerToSide(PlayerInfo* pPlayerInfo, SideID sideID)
         if ( (m_pPlayerInfo != pPlayerInfo) && (((m_pPlayerInfo->SideID() == pPlayerInfo->SideID()) || otherside->AlliedSides(otherside,GetSide())) )) //#ALLY -imago 7/3/09
         {
 			if (otherside != GetSide() && otherside->AlliedSides(otherside,GetSide())) {
-                Color AllianceColors[3] = { Color::Green(), Color::Orange(), Color::Red() };
-            	ZString msg = pPlayerInfo->CharacterName() + ZString(" has joined ") + pside->GetName() + ZString(" \x81 ") + ConvertColorToString(AllianceColors[pside->GetAllies()]*0.75) + "(allied)" + END_COLOR_STRING + ".";
+                Color AllianceColors[c_cAlliancesMax] = { Color::Green(), Color::Orange(), Color::Red() };
+                const char allies = GetUsableAlliance(pside->GetAllies());
+            	ZString msg = pPlayerInfo->CharacterName() + ZString(" has joined ") + pside->GetName() + ZString(" \x81 ") + ConvertColorToString(AllianceColors[allies == NA ? 0 : allies]*0.75) + "(allied)" + END_COLOR_STRING + ".";
                 ReceiveChat(NULL, CHAT_TEAM, NA, 0, msg, c_cidNone, NA, NA);
 			} else {
             	ZString msg = pPlayerInfo->CharacterName() + ZString(" has joined your team.");
@@ -4195,6 +4608,7 @@ bool BaseClient::ResetStaticData(const char * szIGCStaticFile, ImissionIGC** ppS
     assert(ppStaticIGC);
     if (&m_pCoreIGC == ppStaticIGC)
     {
+        LoadTimer timer(&g_loadTimes.secondsFlush);
         FlushGameState();
         *ppStaticIGC = CreateMission();
         Initialize(tNow);
@@ -4341,16 +4755,10 @@ void CfgInfo::Load(const char * szConfig)
     _strupr(szStr);
     crcFileList = UTL::hextoi(szStr);
 
-    if (crcFileList == 0)
-        debugf("FilelistCRC is missing or invalid from %s.\n", szConfig);
-
     GetPrivateProfileString(c_szCfgApp, "FilelistSize", "0", 
                                    szStr, sizeof(szStr), szConfig);
 
     nFilelistSize = atoi(szStr);
-
-    if (nFilelistSize == 0)
-        debugf("FilelistSize is missing or invalid from %s.\n", szConfig);
 
     GetPrivateProfileString(c_szCfgApp, "FilelistSite", "", 
                                    szStr, sizeof(szStr), szConfig);
@@ -4359,6 +4767,15 @@ void CfgInfo::Load(const char * szConfig)
     GetPrivateProfileString(c_szCfgApp, "FilelistDirectory", "", 
                                    szStr, sizeof(szStr), szConfig);
     strFilelistDirectory = szStr;
+
+    // Without a download site there is no auto-update, so nothing is missing.
+    if (!strFilelistSite.IsEmpty())
+    {
+        if (crcFileList == 0)
+            debugf("FilelistCRC is missing or invalid from %s.\n", szConfig);
+        if (nFilelistSize == 0)
+            debugf("FilelistSize is missing or invalid from %s.\n", szConfig);
+    }
 
     GetPrivateProfileString(c_szCfgApp, "ClubMessageCRC", "0", 
                                     szStr, sizeof(szStr), szConfig);

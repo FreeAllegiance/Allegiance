@@ -1589,6 +1589,9 @@ void CPig::DestroyDummyShip()
 
 HRESULT CPig::OnAppMessage(FedMessaging* pthis, CFMConnection & cnxnFrom, FEDMESSAGE* pfm)
 {
+  if (pthis != &m_fmLobby && IsFromLobbyOnly(pfm->fmid))
+    return S_FALSE;
+
   // Process the message
   return ProcessAppMessage(pfm);
 }
@@ -2827,6 +2830,10 @@ STDMETHODIMP CPig::Launch()
     assert(!"m_serverOffsetValidF never got set!");
     return E_UNEXPECTED;
   }
+
+  // The server keeps everyone in while the count in the hangar runs
+  while (BaseClient::GetSecondsToLaunch() > 0.0f)
+    WaitInTimerLoop(NULL, 100);
 
   // Create and queue the message to the server
   BaseClient::SetMessageType(c_mtGuaranteed);

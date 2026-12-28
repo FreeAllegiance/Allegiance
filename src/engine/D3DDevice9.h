@@ -9,7 +9,7 @@
 class CD3DDevice9
 {
 	friend class CVRAMManager;
-	friend class CVBIBManager;
+	friend class BackendDX9;
 
 private:
 	static CD3DDevice9 mSingleInstance;						// CD3DDevice9 singleton.
@@ -274,6 +274,7 @@ private:
 		D3DPRESENT_PARAMETERS	d3dPresParams;
 		LPDIRECT3D9				pD3D9;
 		LPDIRECT3DDEVICE9		pD3DDevice;
+		LPDIRECT3DDEVICE9		pRealDevice;	// The same, unless -d3dlog put a stand-in in its place. Not a reference of its own.
 		D3DADAPTER_IDENTIFIER9	d3dAdapterID;
 		D3DCAPS9				sD3DDevCaps;
 		SD3DDeviceMode *		pCurrentMode;
@@ -316,15 +317,15 @@ public:
 	HRESULT	CreateD3D9( class CLogFile * pLogFile );
 	HRESULT	CreateDevice( HWND hParentWindow, class CLogFile * pLogFile );
 
-	// BT - 10/17 - Building a last chance device creation. We're gonna create SOMETHING dammit.
-	D3DFORMAT GetValidBackBufferFormat(class CLogFile * pLogFile);
-	D3DFORMAT GetValidDepthStencilFormat(D3DFORMAT backbufferFormat, class CLogFile * pLogFile);
-	HRESULT LastChanceCreateDevice(HWND hParentWindow, class CLogFile * pLogFile);
-	
-	
 	HRESULT	ResetDevice( bool bWindowed, DWORD dwWidth = 0, DWORD dwHeight = 0, int iRate = 60 ); //imago added refresh rate 7/1/09
 	HRESULT	ClearScreen( );
 	HRESULT	RenderFinished( );
+
+	// The launch options -d3dlog, -d3dpictures and -d3devery, before the device is made. See LoggingDevice9.h.
+	static bool LogCallsTo( const char * szFile, unsigned int every );		// False if the file can't be written.
+	static IDirect3DDevice9 * AddLog( IDirect3DDevice9 * pDevice, const D3DPRESENT_PARAMETERS & params );
+	static void SavePicturesTo( const char * szStart, unsigned int every );
+	bool		SavePicture( const char * szFile, struct FrameCaptureResult & result );
 	WinPoint	GetCurrentResolution( );
 	bool		IsDeviceValid( );
 	bool		IsInScene( );
@@ -342,6 +343,7 @@ public:
 	// Antialias related access functions.
 	inline bool IsAntiAliased( )							{ return m_sDevSetupParams.bAntiAliased;	}
 	inline LPDIRECT3DSURFACE9 GetBackBufferDepthStencil( )	{ return m_sD3DDev9.pBackBufferDepthStencilSurface; }
+	inline HRESULT GetBackBuffer( LPDIRECT3DSURFACE9 * ppSurface )	{ return Device()->GetBackBuffer( 0, 0, D3DBACKBUFFER_TYPE_MONO, ppSurface ); }	// the caller releases it
 	inline LPDIRECT3DSURFACE9 GetRTDepthStencil( )			{ return m_sD3DDev9.pRTDepthStencilSurface; }
 	HRESULT SetRTDepthStencil( );
 	HRESULT SetBackBufferDepthStencil( );
@@ -383,6 +385,7 @@ public:
 	HRESULT	GetTexture( DWORD Sampler, LPDIRECT3DBASETEXTURE9 * ppTexture );
 	HRESULT	SetViewport( CONST D3DVIEWPORT9 * pViewport );
 	HRESULT	GetViewport( D3DVIEWPORT9 * pViewport );
+	HRESULT	SetScissorRect( CONST RECT * pRect );
 	HRESULT	SetIndices( LPDIRECT3DINDEXBUFFER9  pIndexData );
 	HRESULT	GetIndices( LPDIRECT3DINDEXBUFFER9 * ppIndexData );
 	HRESULT	SetStreamSource( UINT StreamNumber, LPDIRECT3DVERTEXBUFFER9 pStreamData, UINT OffsetInBytes, UINT Stride );
@@ -443,6 +446,7 @@ private:
 	void		InitialiseMaterialCache( SD3D9MaterialCache * pCache );
 	void		InitialiseLightCache( SD3D9LightCache * pCache );
 	void		CreateAADepthStencilBuffer( );
+	void		SaveFramePicture( );
 };
 
 

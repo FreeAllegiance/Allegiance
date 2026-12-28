@@ -89,6 +89,8 @@ public:
         }
     }
 
+    bool CanKeepDrawing() override { return true; }
+
     ~EventToMappedImage() {
         for (auto kv = m_mapOptions.begin(); kv != m_mapOptions.end(); ++kv)
         {
@@ -214,6 +216,37 @@ public:
     }
 };
 
+// What list:Get("append entry") and list:Get("remove entry") return to a script.
+struct ListEntrySink {
+    TRef<UiList<sol::object>> m_pList;
+    bool m_bAppend;
+
+    // The transformer returns the entry to append, or the position to remove.
+    static auto CreateOnEventPropagatorFunction() {
+        return [](const ListEntrySink& sink, const TRef<IEventSource>& pEventSource, sol::function transformer) {
+            TRef<UiList<sol::object>> pList = sink.m_pList;
+            sol::object result = transformer();
+
+            if (sink.m_bAppend) {
+                pEventSource->AddSink(new CallbackSink([pList, result]() {
+                    pList->InsertAtEnd(result);
+                    return true;
+                }));
+                return;
+            }
+
+            TRef<Number> pPosition = wrapValue<float>(result);
+            pEventSource->AddSink(new CallbackSink([pList, pPosition]() {
+                int position = (int)pPosition->GetValue();
+                if (position >= 0 && position < (int)pList->GetList().size()) {
+                    pList->Remove(position);
+                }
+                return true;
+            }));
+        };
+    }
+};
+
 class EventNamespace {
 public:
     static void AddNamespace(sol::state* m_pLua) {
@@ -243,7 +276,8 @@ public:
             EventVoidToOne<float>::CreateOnEventPropagatorFunction(),
             EventVoidToOne<Point>::CreateOnEventPropagatorFunction(),
             EventVoidToOne<ZString>::CreateOnEventPropagatorFunction(),
-            EventVoidToMultiple<ZString, ZString, ZString>::CreateOnEventPropagatorFunction()
+            EventVoidToMultiple<ZString, ZString, ZString>::CreateOnEventPropagatorFunction(),
+            ListEntrySink::CreateOnEventPropagatorFunction()
         );
 
         table["Get"] = [](const TRef<Image>& image, std::string string) {

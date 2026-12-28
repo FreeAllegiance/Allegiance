@@ -215,7 +215,17 @@ STDMETHODIMP CAdminGame::StartGame()
 {
     assert(GetIGC());
     assert(GetHostIGC());
-    if (GetIGC()->GetMissionStage() == STAGE_NOTSTARTED || GetIGC()->GetMissionStage() == STAGE_STARTING)
+    // the same rules as for the owner's Start (readycheck.cpp)
+    if (GetIGC()->GetMissionStage() == STAGE_NOTSTARTED)
+    {
+        const ZString strBlockers = GetHostIGC()->PressStart(0.0f);
+        if (!strBlockers.IsEmpty())
+        {
+            GetHostIGC()->RefuseStart(NULL, strBlockers);
+            return Error((PCC)strBlockers);
+        }
+    }
+    if (GetIGC()->GetMissionStage() == STAGE_STARTING)
     {
         GetHostIGC()->StartGame();
     }
@@ -283,7 +293,17 @@ STDMETHODIMP CAdminGame::get_Description(BSTR * pbstrDescription)
 STDMETHODIMP CAdminGame::StartCountdown()
 {
     assert(GetHostIGC());
-    GetHostIGC()->StartCountdown(c_fMissionBriefingCountdown);
+    if (GetHostIGC()->GetStage() == STAGE_NOTSTARTED)
+    {
+        const ZString strBlockers = GetHostIGC()->PressStart(c_fMissionBriefingCountdown);
+        if (!strBlockers.IsEmpty())
+        {
+            GetHostIGC()->RefuseStart(NULL, strBlockers);
+            return Error((PCC)strBlockers);
+        }
+    }
+    else
+        GetHostIGC()->StartCountdown(c_fMissionBriefingCountdown);
     return S_OK;
 }
 

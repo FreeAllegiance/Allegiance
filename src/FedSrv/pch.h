@@ -104,6 +104,7 @@
 #include "AdminUtil.h" 
 #include "fsside.h"
 #include "fscluster.h"
+#include "sectorlooks.h"
 #include "fsmission.h"
 #include "fedsrvsql.h" //KG removed - Imago unremoved 6/10
 
@@ -114,6 +115,7 @@
 
 #include "fedsrv.h"
 extern Global g;
+#include "pilotupgrades.h"
 #include "fsship.h"
 
 #include "AdminGame.h"

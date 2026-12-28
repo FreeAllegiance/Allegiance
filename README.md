@@ -5,7 +5,7 @@
 
 Download and install the latest "Visual Studio Community Edition" : https://www.visualstudio.com/downloads/
 
-Download and install the latest Microsoft DirectX SDK (jun 2010): https://www.microsoft.com/en-us/download/details.aspx?id=6812 (if you don't want to install it, just extract the DirectX `include` and `lib` folders somewhere and set the environment variable `DXSDK_DIR` to their parent directory)
+DirectX needs no separate install: it comes with the Windows SDK, and Microsoft's DirectXTex package (and D3DX, for the tests only) is fetched from nuget.org when the solution is restored (`VS2022/packages.config`).
 
 Launch Visual Studio and open the main solution `src\VS2022\Allegiance.sln`
 

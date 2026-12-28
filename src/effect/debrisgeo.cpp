@@ -95,7 +95,7 @@ public:
 			distancePerParticle = m_userDistancePerParticle->GetValue();
 		}
 
-        if (length > 100 || distancePerParticle == 0) {
+        if (length > 100 || distancePerParticle <= 0) {     // less than 0 when it's off: see above
             //
             // we jumped clear everything
             //

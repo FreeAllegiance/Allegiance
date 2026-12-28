@@ -12,6 +12,7 @@
 #include    "pch.h"
 #include    "mapmakerigc.h"
 #include    "mappvmaker.h"
+#include    <modernmaps.h>
 
 CwarpPV::CwarpPV(ImissionPV *pmission,DataWarpIGC *ds,int dataSize)
   : m_destination(NULL),
@@ -249,12 +250,54 @@ const char* ImapPVMaker::IsValid(const MissionParams* pmp)
     return "Invalid map type";
 }
 
+// A Modern map has no file. The picture shows the drawing that each match starts from.
+static const char* CreateModernPreview(int kind, ImissionPV* pmission)
+{
+    const ModernMap map = MakeModernMap(kind, 0);
+    if (map.sectors.empty())
+        return "no preview available";
+
+    const int last = (int)map.sectors.size() - 1;
+    for (int i = 0; i <= last; ++i)
+    {
+        DataClusterIGC dc;
+        ZeroMemory(&dc, sizeof(dc));
+        dc.clusterID = (SectorID)i;
+        dc.activeF = true;
+        dc.bHomeSector = i == 0 || i == last;
+        dc.screenX = map.sectors[i].x / 180.0f;
+        dc.screenY = map.sectors[i].y / 180.0f;
+        CMapPVCluster* pcluster = pmission->CreatePVCluster(&dc, sizeof(dc));
+        if (dc.bHomeSector)
+            pcluster->GetStationsPerSide()[i == 0 ? 0 : 1] = 1;
+    }
+
+    WarpID idNext = 0;
+    for (const ModernLink& link : map.links)
+    {
+        const WarpID idFirst = idNext++, idSecond = idNext++;
+        for (bool bFirst : { true, false })
+        {
+            DataWarpIGC dw;
+            ZeroMemory(&dw, sizeof(dw));
+            dw.clusterID = (SectorID)(bFirst ? link.a : link.b);
+            dw.warpDef.warpID = bFirst ? idFirst : idSecond;
+            dw.warpDef.destinationID = bFirst ? idSecond : idFirst;
+            pmission->CreatePVWrap(&dw, sizeof(dw), pmission->GetCluster(dw.clusterID));
+        }
+    }
+    return NULL;
+}
+
 const char *  ImapPVMaker::Create(const MissionParams*   pmp,
 							 ImissionPV*           pmission)
 {
     assert (pmp->nTeams >= 2);
     assert (pmp->nTeams <= c_cSidesMax);
 
+    const int kind = ModernKind(pmp->szCustomMapFile);
+    if (c_bModernMaps && kind >= 0)
+        return CreateModernPreview(kind, pmission);
 	if (pmp->szCustomMapFile[0] != '\0')
 	{
 		CmapPVMakerFromIGCFile mm;
@@ -2351,10 +2394,15 @@ const char * CmapPVMakerFromIGCFile::GenerateMission(const char * igcfile,	Imiss
 
 	int             iDatasize;
 	int             iReadCount = zf->Read(&iDatasize, sizeof(iDatasize));
-	if (iReadCount != sizeof(iDatasize)) return "bad custom map file";
+	if (iReadCount != sizeof(iDatasize) || !IsIGCDataSize(iDatasize, (int64_t)zf->GetLength() - sizeof(iDatasize)))
+		return "bad custom map file";
 	char*           pData = new char[iDatasize+4];      //leave a little extra space for the encryption (which takes dword chunks)
 	iReadCount = zf->Read(pData, sizeof(char) * iDatasize);
-	if (iReadCount != sizeof(char) * iDatasize) return "bad custom map file";
+	if (iReadCount != sizeof(char) * iDatasize)
+	{
+		delete [] pData;
+		return "bad custom map file";
+	}
 
 	//debugf("CmapPVMakerFromIGCFile: %s , size %d\n",igcfile,iDatasize);
 	int datasize = iDatasize;
@@ -2364,10 +2412,25 @@ const char * CmapPVMakerFromIGCFile::GenerateMission(const char * igcfile,	Imiss
 	int nbwarps = 0;
 	int nbclusters = 0;
 	int nbstations = 0;
+    const int cbHeader = sizeof(int) + sizeof(ObjectType);
+    static_assert(sizeof(DataStationIGC) == 88 && sizeof(DataWarpIGC) == 108 && sizeof(DataClusterIGC) == 92, "as in the map files");
     while (datasize > 0)
     {
+        if (datasize < cbHeader)
+        {
+            sError = "bad custom map file";
+            break;
+        }
         ObjectType  type = *((ObjectType*)pdata);
         int size = *((int*)(pdata + sizeof(ObjectType)));
+        // what is read below has to be there
+        if (!IsIGCDataSize(size, datasize - cbHeader)
+            || size < (int)(type == OT_warp ? sizeof(DataWarpIGC) : type == OT_cluster ? sizeof(DataClusterIGC)
+                : type == OT_station ? sizeof(DataStationIGC) : 0))
+        {
+            sError = "bad custom map file";
+            break;
+        }
 
         if (__int64(-1) & (__int64(1) << __int64(type)))
         {
@@ -2402,7 +2465,7 @@ const char * CmapPVMakerFromIGCFile::GenerateMission(const char * igcfile,	Imiss
 				DataStationIGC*  p = (DataStationIGC*)(pdata + sizeof(int) + sizeof(ObjectType));
 				// assume all clusters are in file BEFORE stations
 				CMapPVCluster *pcluster = pmission->GetCluster(p->clusterID);
-				if (pcluster)
+				if (pcluster && p->sideID >= 0 && p->sideID < c_cSidesMax)
 				{
 					SideID side = p->sideID;
 					assert(side>=0 && side<c_cSidesMax);

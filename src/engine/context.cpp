@@ -1,12 +1,17 @@
+#include <emmintrin.h>
 #include "context.h"
 
+#include "BackendDX9.h"
 #include "camera.h"
 #include "enginep.h"
 #include "D3DDevice9.h"
+#include "DrawBatch.h"
 #include "material.h"
 #include "UIVertexDefn.h"
 #include "VertexGenerator.h"
 
+#include <algorithm>
+#include <vector>
 #include <mask.h>
 #include <matrix.h>
 
@@ -33,6 +38,37 @@ float Plane::Intersect(const HVector& v0, const HVector& v1) const
     float alpha = -a / b;
 
     return bound(alpha, 0.0f, 1.0f);
+}
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// Context
+//
+//////////////////////////////////////////////////////////////////////////////
+
+void Context::DrawShape(const ShapeCorner* pfrom, int count, const Point& point)
+{
+    if (count == 0) {
+        return;
+    }
+    std::vector<VertexL> vertices;
+    std::vector<MeshIndex> indices;
+    vertices.reserve(count);
+    indices.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        const D3DCOLOR color = pfrom[i].color;
+        vertices.push_back(VertexL(Vector(point.X() + pfrom[i].x, point.Y() + pfrom[i].y, 0.0f), Color(
+            ((color >> 16) & 0xff) / 255.0f, ((color >> 8) & 0xff) / 255.0f, (color & 0xff) / 255.0f, (color >> 24) / 255.0f)));
+        indices.push_back((MeshIndex)i);
+    }
+
+    PushState();
+    SetTexture(NULL);
+    SetShadeMode(ShadeModeGouraud);
+    SetBlendMode(BlendModeSourceAlpha);
+    SetCullMode(CullModeNone);
+    DrawTriangles(vertices.data(), count, indices.data(), count);
+    PopState();
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -293,6 +329,36 @@ private:
     #endif
 
      bool m_bYAxisInversion;
+     IDrawListener* m_pdrawListener;
+
+    //
+    // 2D drawing that waits in the DrawBatch. The device stays behind, because drawing it at once would have changed settings. CatchUp()
+    // makes them what they would have been.
+    //
+
+    enum { FilterAsIs, FilterNearest, FilterSmooth, FilterLetters };
+
+    bool        m_bBehind = false;              // any of these
+    StateChange m_maskBehind;                   // what UpdateState() would have set
+    LeftBehind  m_behind;                       // its filter is one of the above
+    bool        m_bCutOffBehind = false;
+    bool        m_bInversionBehind = false;
+
+    bool        m_bBatchStateGood = false;      // m_batchState is what m_pstateDevice and the cut-off are
+    BatchState  m_batchState;                   // without a picture
+    RECT        m_area = {};                    // where Direct3D draws
+
+    //
+    // A drawing that is being kept: see Image::RenderKept
+    //
+
+    TRef<KeptDrawing>   m_pkeeping;             // null if there is none
+    LeftBehind          m_behindBefore;         // when it started
+    uint32_t            m_cDrawsBefore = 0;
+    uint32_t            m_cPartsBefore = 0;
+    uint32_t            m_cCornersBefore = 0;
+    bool        m_bBatchEmpty = false;          // all of it is cut off
+
 public:
     //////////////////////////////////////////////////////////////////////////////
     //
@@ -314,7 +380,8 @@ public:
         m_bIn3DLayer(false),
         m_bInScene(false),
         m_bRenderingCallbacks(false),
-        m_bYAxisInversion(true)
+        m_bYAxisInversion(true),
+        m_pdrawListener(NULL)
     {
 
 		// Create a rasterizer and a 3D device
@@ -369,8 +436,16 @@ public:
     }
 
     void SetYAxisInversion(bool bValue) {
+        if (m_bYAxisInversion == bValue) {
+            return;
+        }
+        if (m_maskBehind.Test(StateChangeClipRect())) {
+            CatchUp();      // the drawing area is the one from before
+        }
         m_bYAxisInversion = bValue;
-        m_pdevice3D->SetYAxisInversion(bValue);
+        m_bInversionBehind = true;
+        m_bBehind = true;
+        m_bBatchStateGood = false;
     }
 
     bool GetYAxisInversion() {
@@ -432,7 +507,9 @@ public:
         if (m_bIn3DLayer) {
             End3DLayer();
         }
+        CatchUp();
         EndScene();
+        DrawBatch::Finish();
 
         m_bRendering = false;
     }
@@ -620,9 +697,702 @@ public:
 
     //////////////////////////////////////////////////////////////////////////////
     //
+    // 2D drawing that waits in the DrawBatch
+    //
+    //////////////////////////////////////////////////////////////////////////////
+
+    bool CanBatch()
+    {
+        return DrawBatch::IsOn()
+            && !m_bIn3DLayer
+            && (m_pstateDevice->m_shadeMode == ShadeModeGouraud || m_pstateDevice->m_shadeMode == ShadeModeFlat)
+            && m_pstateDevice->m_countClipPlanes == 0;
+    }
+
+    // Whether a point only moves, grows and turns on its way to the screen
+    bool IsFlat()
+    {
+        const Matrix& mat = m_pstateDevice->m_matPerspective;
+        return mat[3][0] == 0 && mat[3][1] == 0 && mat[3][3] == 1
+            && m_pdevice3D->GetClipping()
+            && m_pstateDevice->m_mat.GetType() == TransformIdentity
+            && m_pstateDevice->m_matWorldTM.GetType() == TransformIdentity
+            && m_pstateDevice->m_matView.GetType() == TransformIdentity;
+    }
+
+    // The drawing area as the rasterizer gives it to Direct3D. Only when the clip area changes: turning the picture over doesn't move it.
+    void UpdateArea()
+    {
+        const Rect& clip = m_pstateDevice->m_rectClip;
+        const float height = (float)m_psurface->GetSize().Y();
+        const float yTop = m_bYAxisInversion ? height - clip.YMax() : clip.YMin();
+        const float yBottom = m_bYAxisInversion ? height - clip.YMin() : clip.YMax();
+        m_area.left = (int)clip.XMin();
+        m_area.top = (int)yTop;
+        m_area.right = m_area.left + (int)(clip.XMax() - clip.XMin());
+        m_area.bottom = m_area.top + (int)(yBottom - yTop);
+    }
+
+    void UpdateBatchState()
+    {
+        if (m_bBatchStateGood && m_pstateDevice->m_maskChanges == StateChange()) {
+            return;
+        }
+        if (m_pstateDevice->m_maskChanges.Test(StateChangeClipRect())) {
+            UpdateArea();
+        }
+
+        const State& from = *m_pstateDevice;
+        BatchState& state = m_batchState;
+        memset(&state, 0, sizeof(state));
+        state.texture = c_noTexture;
+        state.blend = from.m_blendMode;
+        state.wrap = WrapModeNone;
+        state.filter = BatchFilter::Nearest;
+        state.bDepthTest = from.m_bZTest ? 1 : 0;
+        state.bDepthWrite = from.m_bZWrite ? 1 : 0;
+
+        state.x = m_area.left;
+        state.y = m_area.top;
+        state.width = m_area.right - m_area.left;
+        state.height = m_area.bottom - m_area.top;
+
+        m_bBatchEmpty = state.width == 0 || state.height == 0;      // Direct3D doesn't cut at one that is inside out
+        if (!m_scissors.empty()) {
+            const RECT& cutOff = m_scissors.back();
+            state.bCutOff = 1;
+            state.left = cutOff.left;
+            state.top = cutOff.top;
+            state.right = cutOff.right;
+            state.bottom = cutOff.bottom;
+            m_bBatchEmpty = m_bBatchEmpty || cutOff.left >= cutOff.right || cutOff.top >= cutOff.bottom;
+        }
+        m_bBatchStateGood = true;
+    }
+
+    // What drawing at once would do with the settings of the device, for later. False if nothing of it would show.
+    bool StartBatched()
+    {
+        UpdateBatchState();
+        if (m_pstateDevice->m_maskChanges != StateChange()) {
+            m_maskBehind.Set(m_pstateDevice->m_maskChanges);
+            m_pstateDevice->m_maskChanges.Clear(StateChangeAll());
+        }
+        m_bBehind = true;
+        if (m_bBatchEmpty) {
+            return false;
+        }
+        DWORD bSmoothEdges = TRUE;
+        CD3DDevice9::Get()->GetRenderState(D3DRS_MULTISAMPLEANTIALIAS, &bSmoothEdges);
+        m_batchState.bSmoothEdges = (int32_t)bSmoothEdges;
+        return true;
+    }
+
+    void CloseBatched(const BatchState& state, Surface* psurface, uint32_t count, const BatchBounds& bounds)
+    {
+        if (state.bCutOff && (bounds.xMax < state.left - 1 || bounds.xMin > state.right + 1
+                           || bounds.yMax < state.top - 1 || bounds.yMin > state.bottom + 1)) {
+            return;
+        }
+        DrawBatch::Get().Close(state, psurface, count, bounds);
+    }
+
+    void BatchQuad(const BatchState& state, Surface* psurface, const Color& color,
+        float xmin, float xmax, float ymin, float ymax, float xtmin, float xtmax, float ytmin, float ytmax)
+    {
+        BatchCorner quad[4];
+        SetQuad(quad, color, xmin, xmax, ymin, ymax, xtmin, xtmax, ytmin, ytmax);
+
+        BatchBounds bounds = { quad[0].x, quad[0].y, quad[0].x, quad[0].y };
+        for (int i = 1; i < 4; ++i) {
+            const BatchBounds corner = { quad[i].x, quad[i].y, quad[i].x, quad[i].y };
+            bounds.Add(corner);
+        }
+
+        // The same two triangles as in a strip
+        BatchCorner* const pcorners = DrawBatch::Get().Open(6);
+        pcorners[0] = quad[0];
+        pcorners[1] = quad[1];
+        pcorners[2] = quad[2];
+        pcorners[3] = quad[1];
+        pcorners[4] = quad[3];
+        pcorners[5] = quad[2];
+        CloseBatched(state, psurface, 6, bounds);
+    }
+
+    void BatchString(IEngineFont* pfont, const Color& color, const Point& point, const ZString& str)
+    {
+        BatchState state = m_batchState;
+        Surface* const psurface = pfont->GetSurface();
+        state.texture = psurface->GetTexHandle();
+        state.wrap = m_pstateDevice->m_wrapMode;
+        state.filter = BatchFilter::Letters;
+        state.bSmoothEdges = FALSE;
+
+        // Direct3D moved these corners to the screen by the drawing area, which is in whole pixels.
+        const Matrix& mat = m_pstateDevice->m_matPerspective;
+        const Rect& clip = m_pstateDevice->m_rectClip;
+        if (clip.XSize() <= 0 || clip.YSize() <= 0) {
+            return;
+        }
+        const float xScale = (float)state.width / clip.XSize();
+        const float yScale = (float)state.height / clip.YSize();
+        const float xOffset = (float)state.x - clip.XMin() * xScale;
+        float toScreen[6] = {
+            mat[0][0] * xScale, mat[0][1] * xScale, mat[0][3] * xScale + xOffset,
+            mat[1][0] * yScale, mat[1][1] * yScale, mat[1][3] * yScale
+        };
+        if (m_bYAxisInversion) {
+            toScreen[3] = -toScreen[3];
+            toScreen[4] = -toScreen[4];
+            toScreen[5] = (float)state.y + clip.YMax() * yScale - toScreen[5];
+        } else {
+            toScreen[5] += (float)state.y - clip.YMin() * yScale;
+        }
+
+        BatchCorner* const pcorners = DrawBatch::Get().Open(6 * str.GetLength());
+        const int count = pfont->GetCorners(point, str, color, m_bYAxisInversion, toScreen, pcorners);
+        if (count == 0) {
+            return;
+        }
+
+        // From the first letter to the last, which are in a row
+        BatchBounds bounds = { pcorners[0].x, pcorners[0].y, pcorners[0].x, pcorners[0].y };
+        for (int i = 0; i < 12; ++i) {
+            const BatchCorner& each = pcorners[i < 6 ? i : count - 12 + i];
+            const BatchBounds corner = { each.x, each.y, each.x, each.y };
+            bounds.Add(corner);
+        }
+        CloseBatched(state, psurface, count, bounds);
+    }
+
+    // The part of a shape that is in the clip area, into m_cutShape. A triangle that is cut goes through the same steps in the same order as
+    // in ClipTriangles() of the 3D device, or the edges between two of them would come out another way.
+    std::vector<BatchCorner> m_cutShape;            // at least as many as are in use
+
+    struct CutCorner {
+        float x, y;             // -1 to 1 across the clip area
+        float color[4];
+    };
+
+    // How far inside one of the edges: 0 left, 1 right, 2 bottom, 3 top
+    static float GetInside(const CutCorner& corner, int edge)
+    {
+        const float at = edge < 2 ? corner.x : corner.y;
+        return edge % 2 ? 1 - at : 1 + at;
+    }
+
+    static CutCorner CutEdge(const CutCorner& from, const CutCorner& to, int edge)
+    {
+        const float way = edge < 2 ? to.x - from.x : to.y - from.y;
+        const float part = bound(-GetInside(from, edge) / (edge % 2 ? -way : way), 0.0f, 1.0f);
+        const float rest = 1 - part;
+        CutCorner result;
+        result.x = part * to.x + rest * from.x;
+        result.y = part * to.y + rest * from.y;
+        for (int i = 0; i < 4; ++i) {
+            result.color[i] = part * to.color[i] + rest * from.color[i];
+        }
+        return result;
+    }
+
+    // Where a shape goes. First to -1 to 1 across the clip area with move, then to the screen
+    struct ShapePlace {
+        float xPoint, yPoint;
+        float move[6];
+        float xScale, yScale, xOffset, yOffset;
+        float xMin, yMin, xMax, yMax;       // the clip area on the screen
+    };
+
+    static BatchCorner* AddCut(BatchCorner* pto, const CutCorner& from, const ShapePlace& place)
+    {
+        pto->x = bound(place.xScale * from.x + place.xOffset, place.xMin, place.xMax);
+        pto->y = bound(place.yScale * from.y + place.yOffset, place.yMin, place.yMax);
+        pto->z = 0.0f;
+        pto->rhw = 1.0f;
+        pto->color = MakeD3DCOLOR(Color(from.color[2], from.color[1], from.color[0], from.color[3]));
+        pto->fU = 0.0f;
+        pto->fV = 0.0f;
+        return pto + 1;
+    }
+
+    static BatchCorner* AddCut(BatchCorner* pto, const CutCorner& a, const CutCorner& b, const CutCorner& c, const ShapePlace& place)
+    {
+        return AddCut(AddCut(AddCut(pto, a, place), b, place), c, place);
+    }
+
+    static const int c_cutCorners = 15;     // at most so many of a triangle: four cuts leave seven corners, which are five triangles
+
+    // outside: of which edges each corner is, a bit for each. Returns the next free place
+    static BatchCorner* CutTriangle(const ShapeCorner* pfrom, const float (&at)[3][2], const int (&outside)[3], const ShapePlace& place, BatchCorner* pto)
+    {
+        CutCorner corners[2][8];
+        for (int j = 0; j < 3; ++j) {
+            corners[0][j].x = at[j][0];
+            corners[0][j].y = at[j][1];
+            for (int k = 0; k < 4; ++k) {
+                corners[0][j].color[k] = ((pfrom[j].color >> (8 * k)) & 0xff) / 255.0f;
+            }
+        }
+        const CutCorner& a = corners[0][0];
+        const CutCorner& b = corners[0][1];
+        const CutCorner& c = corners[0][2];
+        const int any = outside[0] | outside[1] | outside[2];
+
+        if ((any & (any - 1)) == 0) {
+            // Over one edge
+            const int edge = any == 1 ? 0 : any == 2 ? 1 : any == 4 ? 2 : 3;
+            if (outside[0]) {
+                if (outside[1]) {
+                    return AddCut(pto, CutEdge(c, a, edge), CutEdge(b, c, edge), c, place);
+                }
+                if (outside[2]) {
+                    return AddCut(pto, CutEdge(a, b, edge), b, CutEdge(c, b, edge), place);
+                }
+                const CutCorner first = CutEdge(a, b, edge);
+                pto = AddCut(pto, first, b, c, place);
+                return AddCut(pto, first, c, CutEdge(a, c, edge), place);
+            }
+            if (outside[1]) {
+                if (outside[2]) {
+                    return AddCut(pto, a, CutEdge(a, b, edge), CutEdge(c, a, edge), place);
+                }
+                const CutCorner last = CutEdge(b, c, edge);
+                pto = AddCut(pto, a, CutEdge(a, b, edge), last, place);
+                return AddCut(pto, a, last, c, place);
+            }
+            const CutCorner last = CutEdge(b, c, edge);
+            pto = AddCut(pto, a, b, last, place);
+            return AddCut(pto, a, last, CutEdge(c, a, edge), place);
+        }
+
+        int cCorners = 3;
+        int iNow = 0;
+        for (int edge = 0; edge < 4 && cCorners > 0; ++edge) {
+            if ((any & 1 << edge) == 0) {
+                continue;
+            }
+            const CutCorner* const pin = corners[iNow];
+            CutCorner* const pout = corners[1 - iNow];
+            int cOut = 0;
+            const CutCorner* pbefore = &pin[cCorners - 1];
+            for (int j = 0; j < cCorners; ++j) {
+                const bool bInside = GetInside(pin[j], edge) >= 0;
+                if (bInside != (GetInside(*pbefore, edge) >= 0)) {
+                    pout[cOut++] = CutEdge(*pbefore, pin[j], edge);
+                }
+                if (bInside) {
+                    pout[cOut++] = pin[j];
+                }
+                pbefore = &pin[j];
+            }
+            cCorners = cOut;
+            iNow = 1 - iNow;
+        }
+        for (int j = 1; j + 1 < cCorners; ++j) {
+            pto = AddCut(pto, corners[iNow][0], corners[iNow][j], corners[iNow][j + 1], place);
+        }
+        return pto;
+    }
+
+    // pready: the corners as they are without the cut. Many marks are at the edge of the screen, and most of their triangles aren't cut,
+    // so those only get copied. Returns how many corners there are in m_cutShape.
+    uint32_t CutShape(const ShapeCorner* pfrom, const BatchCorner* pready, int count, const ShapePlace& place)
+    {
+        const size_t cRoom = (size_t)(count / 3) * c_cutCorners;
+        if (m_cutShape.size() < cRoom) {
+            m_cutShape.resize(cRoom);
+        }
+        BatchCorner* const pfirst = m_cutShape.data();
+        BatchCorner* pto = pfirst;
+        for (int i = 0; i + 2 < count; i += 3) {
+            float at[3][2];
+            int outside[3];
+            for (int j = 0; j < 3; ++j) {
+                const float xFrom = place.xPoint + pfrom[i + j].x;
+                const float yFrom = place.yPoint + pfrom[i + j].y;
+                const float x = place.move[0] * xFrom + place.move[1] * yFrom + place.move[2];
+                const float y = place.move[3] * xFrom + place.move[4] * yFrom + place.move[5];
+                at[j][0] = x;
+                at[j][1] = y;
+                outside[j] = (x < -1 ? 1 : 0) | (x > 1 ? 2 : 0) | (y < -1 ? 4 : 0) | (y > 1 ? 8 : 0);
+            }
+            if ((outside[0] | outside[1] | outside[2]) == 0) {
+                memcpy(pto, pready + i, 3 * sizeof(BatchCorner));
+                pto += 3;
+            } else if ((outside[0] & outside[1] & outside[2]) == 0) {
+                pto = CutTriangle(pfrom + i, at, outside, place, pto);
+            }
+        }
+        return (uint32_t)(pto - pfirst);
+    }
+
+    // The way of a shape through the 3D device, without that
+    void DrawShape(const ShapeCorner* pfrom, int count, const Point& point)
+    {
+        if (count == 0) {
+            return;
+        }
+
+        // The 3D device draws upside down when the picture isn't turned over, and then has the edges of the clip area in the wrong places.
+        const bool bBatch = CanBatch() && m_pstateDevice->m_rectClip.XSize() > 0 && m_pstateDevice->m_rectClip.YSize() > 0 && [this]() {
+            UpdateBatchState();
+            return m_area.top == (int)((float)m_psurface->GetSize().Y() - m_pstateDevice->m_rectClip.YMax());
+        }();
+        if (!bBatch || !IsFlat() || m_pstateDevice->m_pdeform != NULL
+            || m_pstateDevice->m_maskOverride.Test(StateChangeTexture() | StateChangeShadeMode() | StateChangeBlendMode() | StateChangeCullMode())) {
+            Context::DrawShape(pfrom, count, point);
+            return;
+        }
+
+        BeginScene();
+
+        if (StartBatched()) {
+            BatchState state = m_batchState;
+            state.blend = BlendModeSourceAlpha;
+
+            // The same steps as in GetFullMatrix() and ConvertVertex() of the 3D device, so that every corner ends in the same place to the
+            // last bit: first to -1 to 1 across the clip area, then to the screen.
+            const Matrix& mat = m_pstateDevice->m_matPerspective;
+            const Rect& clip = m_pstateDevice->m_rectClip;
+            const Point center = clip.Center();
+            const float yScreen = (float)m_psurface->GetSize().Y();
+            ShapePlace place;
+            place.xPoint = point.X();
+            place.yPoint = point.Y();
+            place.xScale = 0.5f * clip.XSize();
+            place.yScale = -0.5f * clip.YSize();
+            place.xOffset = center.X();
+            place.yOffset = yScreen - center.Y();
+            place.xMin = clip.XMin();
+            place.yMin = yScreen - clip.YMax();
+            place.xMax = clip.XMax();
+            place.yMax = yScreen - clip.YMin();
+            const float xIn = 1 / place.xScale;
+            const float yIn = 1 / -place.yScale;
+            place.move[0] = mat[0][0] * xIn;
+            place.move[1] = mat[0][1] * xIn;
+            place.move[2] = (mat[0][3] - center.X()) * xIn;
+            place.move[3] = mat[1][0] * yIn;
+            place.move[4] = mat[1][1] * yIn;
+            place.move[5] = (mat[1][3] - center.Y()) * yIn;
+
+            // Two at a time, x and y, because the marks have thousands of corners in each frame. As ConvertVertex: x and y are
+            // move[0] * x + move[1] * y + move[2] and move[3] * x + move[4] * y + move[5], and then scale * x + offset, with 0 and 1 behind them.
+            static_assert(sizeof(ShapeCorner) == 12 && sizeof(BatchCorner) == 28 && offsetof(BatchCorner, color) == 16, "x and y come first, then the color");
+            const __m128 pointAll = _mm_setr_ps(place.xPoint, place.yPoint, 0, 0);
+            const __m128 move = _mm_setr_ps(place.move[0], place.move[3], place.move[1], place.move[4]);
+            const __m128 moveBy = _mm_setr_ps(place.move[2], place.move[5], 0, 0);
+            const __m128 scale = _mm_setr_ps(place.xScale, place.yScale, 0, 0);
+            const __m128 offset = _mm_setr_ps(place.xOffset, place.yOffset, 0, 1);
+            __m128 least = _mm_set1_ps(FLT_MAX), most = _mm_set1_ps(-FLT_MAX);
+
+            BatchCorner* const pcorners = DrawBatch::Get().Open(count);
+            BatchCorner* pto = pcorners;
+            for (const ShapeCorner *p = pfrom, *pend = pfrom + count; p != pend; ++p, ++pto) {
+                const __m128 from = _mm_add_ps(pointAll, _mm_castpd_ps(_mm_load_sd((const double*)&p->x)));
+                const __m128 parts = _mm_mul_ps(_mm_unpacklo_ps(from, from), move);
+                const __m128 at = _mm_add_ps(_mm_add_ps(parts, _mm_movehl_ps(parts, parts)), moveBy);
+                _mm_storeu_ps(&pto->x, _mm_add_ps(_mm_mul_ps(at, scale), offset));
+                pto->color = p->color;
+                pto->fU = 0.0f;
+                pto->fV = 0.0f;
+                least = _mm_min_ps(at, least);
+                most = _mm_max_ps(at, most);
+            }
+            BatchBounds inside;
+            _mm_storel_pi((__m64*)&inside.xMin, least);
+            _mm_storel_pi((__m64*)&inside.xMax, most);
+
+            if (inside.xMax >= -1 && inside.yMax >= -1 && inside.xMin <= 1 && inside.yMin <= 1) {
+                uint32_t cReady = count;
+                // Nothing can be drawn outside the whole surface, so there is nothing to cut off there. Many marks are at the screen's edge.
+                const bool bWhole = clip.XMin() <= 0 && clip.YMin() <= 0 && clip.XMax() >= (float)m_psurface->GetSize().X() && clip.YMax() >= yScreen;
+                if (!bWhole && (inside.xMin < -1 || inside.yMin < -1 || inside.xMax > 1 || inside.yMax > 1)) {
+                    cReady = CutShape(pfrom, pcorners, count, place);
+                    if (cReady > 0) {
+                        memcpy(DrawBatch::Get().Open(cReady), m_cutShape.data(), cReady * sizeof(BatchCorner));
+                    }
+                    inside.xMin = (std::max)(inside.xMin, -1.0f);
+                    inside.yMin = (std::max)(inside.yMin, -1.0f);
+                    inside.xMax = (std::min)(inside.xMax, 1.0f);
+                    inside.yMax = (std::min)(inside.yMax, 1.0f);
+                }
+                if (cReady > 0) {
+                    const BatchBounds bounds = {
+                        place.xScale * inside.xMin + place.xOffset, place.yScale * inside.yMax + place.yOffset,
+                        place.xScale * inside.xMax + place.xOffset, place.yScale * inside.yMin + place.yOffset
+                    };
+                    CloseBatched(state, nullptr, cReady, bounds);
+                }
+            }
+        }
+
+        // PushState() to PopState() leave these to be set again.
+        StateChange& maskChanges = m_pstateDevice->m_maskChanges;
+        if (m_pstateDevice->m_psurfaceTexture != NULL) {
+            maskChanges.Set(StateChangeTexture());
+        }
+        if (m_pstateDevice->m_shadeMode != ShadeModeGouraud) {
+            maskChanges.Set(StateChangeShadeMode());
+        }
+        if (m_pstateDevice->m_blendMode != BlendModeSourceAlpha) {
+            maskChanges.Set(StateChangeBlendMode());
+        }
+        if (m_pstateDevice->m_cullMode != CullModeNone) {
+            maskChanges.Set(StateChangeCullMode());
+        }
+    }
+
+    //////////////////////////////////////////////////////////////////////////////
+    //
+    // Drawings that are kept
+    //
+    //////////////////////////////////////////////////////////////////////////////
+
+    // All that what is drawn depends on, for pictures, areas, letters and shapes. False if they could come out in a way that isn't kept
+    bool GetKeptState(KeptState& state)
+    {
+        if (!CanBatch() || !IsFlat() || !m_bInScene || m_pstateDevice->m_pdeform != NULL) {
+            return false;
+        }
+        const State& from = *m_pstateDevice;
+        const Rect& clip = from.m_rectClip;
+        if (clip.XSize() < 1 || clip.YSize() < 1) {
+            return false;
+        }
+
+        memset(&state, 0, sizeof(state));
+        const Matrix& mat = from.m_matPerspective;
+        state.matrix[0] = mat[0][0];
+        state.matrix[1] = mat[0][1];
+        state.matrix[2] = mat[0][3];
+        state.matrix[3] = mat[1][0];
+        state.matrix[4] = mat[1][1];
+        state.matrix[5] = mat[1][3];
+        state.clip[0] = clip.XMin();
+        state.clip[1] = clip.YMin();
+        state.clip[2] = clip.XMax();
+        state.clip[3] = clip.YMax();
+        const WinPoint& size = m_psurface->GetSize();
+        state.width = size.X();
+        state.height = size.Y();
+        state.blend = from.m_blendMode;
+        state.shade = from.m_shadeMode;
+        state.wrap = from.m_wrapMode;
+        state.bLinearFilter = from.m_bLinearFilter ? 1 : 0;
+        state.bDepthTest = from.m_bZTest ? 1 : 0;
+        state.bDepthWrite = from.m_bZWrite ? 1 : 0;
+        state.bYAxisInversion = m_bYAxisInversion ? 1 : 0;
+        static_assert(sizeof(state.locked) == sizeof(from.m_maskOverride), "a mask is one word");
+        memcpy(&state.locked, &from.m_maskOverride, sizeof(state.locked));
+        DWORD bSmoothEdges = TRUE;
+        CD3DDevice9::Get()->GetRenderState(D3DRS_MULTISAMPLEANTIALIAS, &bSmoothEdges);
+        state.bSmoothEdges = (int32_t)bSmoothEdges;
+        if (!m_scissors.empty()) {
+            const RECT& cutOff = m_scissors.back();
+            state.bCutOff = 1;
+            state.left = cutOff.left;
+            state.top = cutOff.top;
+            state.right = cutOff.right;
+            state.bottom = cutOff.bottom;
+        }
+        return true;
+    }
+
+    // What is drawn from here on, after what was behind before
+    void AddBehind(const LeftBehind& behind)
+    {
+        m_behind.bCull |= behind.bCull;
+        if (behind.filter != FilterAsIs) {
+            m_behind.filter = behind.filter;
+        }
+        m_behind.bLetterColors |= behind.bLetterColors;
+        m_bBehind = true;
+    }
+
+    // Puts back what StartKeeping() set aside
+    void StopKeeping()
+    {
+        m_pkeeping = NULL;
+        const LeftBehind behind = m_behind;
+        m_behind = m_behindBefore;
+        AddBehind(behind);
+    }
+
+    void CannotKeep()
+    {
+        if (m_pkeeping != NULL) {
+            StopKeeping();
+        }
+    }
+
+    bool DrawKept(IObject* pdrawing)
+    {
+        const KeptDrawing& kept = *(KeptDrawing*)pdrawing;
+        KeptState state;
+        if (!GetKeptState(state) || memcmp(&state, &kept.state, sizeof(state)) != 0
+            || (m_pdrawListener != NULL && !kept.bListened) || !kept.IsGood()) {
+            return false;
+        }
+
+        if (m_pdrawListener != NULL) {
+            for (const KeptDrawing::Event& each : kept.events) {
+                if (each.kind == KeptDrawing::Event::String) {
+                    m_pdrawListener->OnDrawString(each.rect, each.rectVisible, each.color, each.str);
+                } else if (each.kind == KeptDrawing::Event::Image) {
+                    m_pdrawListener->OnDrawImage(each.rect, each.rectVisible);
+                } else {
+                    m_pdrawListener->OnFillRect(each.rect, each.rectVisible, each.color);
+                }
+            }
+            if (m_pkeeping != NULL) {
+                m_pkeeping->events.insert(m_pkeeping->events.end(), kept.events.begin(), kept.events.end());
+            }
+        }
+
+        kept.Draw(DrawBatch::Get());
+        AddBehind(kept.behind);
+        CD3DDevice9::Get()->SetRenderState(D3DRS_MULTISAMPLEANTIALIAS, kept.bSmoothEdgesAfter);
+        return true;
+    }
+
+    bool StartKeeping()
+    {
+        if (m_pkeeping != NULL) {
+            return false;
+        }
+        TRef<KeptDrawing> pdrawing = new KeptDrawing();
+        if (!GetKeptState(pdrawing->state)) {
+            return false;
+        }
+        pdrawing->bListened = m_pdrawListener != NULL;
+        m_pkeeping = pdrawing;
+        m_behindBefore = m_behind;
+        m_behind = LeftBehind();
+        const DrawBatch& batch = DrawBatch::Get();
+        m_cDrawsBefore = batch.GetDrawCount();
+        m_cPartsBefore = batch.GetPartCount();
+        m_cCornersBefore = batch.GetCornerCount();
+        return true;
+    }
+
+    bool FinishKeeping(TRef<IObject>& pdrawing)
+    {
+        pdrawing = NULL;
+        const DrawBatch& batch = DrawBatch::Get();
+        if (m_pkeeping == NULL || batch.GetDrawCount() != m_cDrawsBefore) {
+            CannotKeep();       // something else used the device, or this was stopped
+            return false;
+        }
+        TRef<KeptDrawing> pkept = m_pkeeping;
+        pkept->Fill(batch, m_cPartsBefore, m_cCornersBefore);
+        pkept->behind = m_behind;
+        DWORD bSmoothEdges = TRUE;
+        CD3DDevice9::Get()->GetRenderState(D3DRS_MULTISAMPLEANTIALIAS, &bSmoothEdges);
+        pkept->bSmoothEdgesAfter = (int32_t)bSmoothEdges;
+        StopKeeping();
+        pdrawing = (IObject*)(KeptDrawing*)pkept;
+        return true;
+    }
+
+    void Note(KeptDrawing::Event::Kind kind, const Rect& rect, const Rect& rectVisible, const Color& color, const ZString& str)
+    {
+        if (m_pkeeping != NULL) {
+            m_pkeeping->events.push_back({ kind, rect, rectVisible, color, str });
+        }
+    }
+
+    // Before anything uses the device or changes a setting of it, but for the ones that DrawBatch::Needs() knows of
+    void CatchUp()
+    {
+        CannotKeep();
+        if (!m_bBehind) {
+            return;
+        }
+        m_bBehind = false;
+
+        if (m_bInversionBehind) {
+            m_bInversionBehind = false;
+            m_pdevice3D->SetYAxisInversion(m_bYAxisInversion);
+        }
+        if (m_bCutOffBehind) {
+            m_bCutOffBehind = false;
+            ApplyScissor();
+        }
+        if (m_maskBehind != StateChange()) {
+            const StateChange maskBehind = m_maskBehind;
+            m_maskBehind.Clear(StateChangeAll());
+            SetDeviceStates(maskBehind);
+        }
+
+        CD3DDevice9* const pDev = CD3DDevice9::Get();
+        if (m_behind.bCull) {
+            m_behind.bCull = false;
+            pDev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+        }
+        if (m_behind.filter == FilterLetters) {
+            pDev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+            pDev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+        } else if (m_behind.filter != FilterAsIs) {
+            const DWORD filter = m_behind.filter == FilterSmooth ? D3DTEXF_LINEAR : D3DTEXF_POINT;
+            pDev->SetSamplerState(0, D3DSAMP_MAGFILTER, filter);
+            pDev->SetSamplerState(0, D3DSAMP_MINFILTER, filter);
+            pDev->SetSamplerState(0, D3DSAMP_MIPFILTER, filter);
+        }
+        m_behind.filter = FilterAsIs;
+        if (m_behind.bLetterColors) {
+            m_behind.bLetterColors = false;
+            pDev->SetRenderState(D3DRS_COLORVERTEX, TRUE);
+            pDev->SetRenderState(D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1);
+        }
+    }
+
+    //////////////////////////////////////////////////////////////////////////////
+    //
     // 3D Image Rendering
     //
     //////////////////////////////////////////////////////////////////////////////
+
+    void SetDrawListener(IDrawListener* plistener)
+    {
+        CannotKeep();
+        m_pdrawListener = plistener;
+    }
+
+    // Where GetQuadHandle() puts a rectangle on the surface
+    Rect GetSurfaceRect(const Rect& rect)
+    {
+        const Matrix& mat = m_pstateDevice->m_matPerspective;
+        Rect result;
+        for (int i = 0; i < 4; ++i) {
+            float x = (i & 1) ? rect.XMax() : rect.XMin();
+            float y = (i & 2) ? rect.YMax() : rect.YMin();
+            Point point(
+                x * mat[0][0] + y * mat[0][1] + mat[0][3],
+                x * mat[1][0] + y * mat[1][1] + mat[1][3]
+            );
+            if (m_bYAxisInversion) {
+                point.SetY((float)m_psurface->GetSize().Y() - point.Y());
+            }
+            if (i == 0) {
+                result = Rect(point, point);
+            } else {
+                result.Accumulate(Rect(point, point));
+            }
+        }
+        return result;
+    }
+
+    Rect GetVisibleRect(const Rect& rectSurface)
+    {
+        Rect result = rectSurface;
+        result.Intersect(Rect(Point(0, 0), Point::Cast(m_psurface->GetSize())));
+        if (!m_scissors.empty()) {
+            result.Intersect(Rect(m_scissors.back()));
+        }
+        return result;
+    }
 
     void DrawImage3D(
               Surface* psurface,
@@ -661,6 +1431,28 @@ public:
 
         static MeshIndex indices[6] = { 0, 2, 1, 0, 3, 2 };
 
+        if (m_pdrawListener) {
+            Rect rectSurface = GetSurfaceRect(Rect(xmin, ymin, xmax, ymax));
+            const Rect rectVisible = GetVisibleRect(rectSurface);
+            m_pdrawListener->OnDrawImage(rectSurface, rectVisible);
+            Note(KeptDrawing::Event::Image, rectSurface, rectVisible, color, ZString());
+        }
+
+        if (CanBatch()) {
+            if (StartBatched()) {
+                const bool bSmooth = GetLinearFilter();
+                BatchState state = m_batchState;
+                state.texture = psurface->GetTexHandle();
+                state.wrap = m_pstateDevice->m_wrapMode;
+                state.filter = bSmooth ? BatchFilter::Smooth : BatchFilter::Nearest;
+                BatchQuad(state, psurface, color, xmin, xmax, ymin, ymax, xtmin, xtmax, ytmin, ytmax);
+            }
+            m_maskBehind.Set(StateChangeTexture());
+            m_behind.bCull = true;
+            m_behind.filter = GetLinearFilter() ? FilterSmooth : FilterNearest;
+            return;
+        }
+
         UpdateState();
 
 		CD3DDevice9 * pDev = CD3DDevice9::Get();
@@ -686,6 +1478,9 @@ public:
             case ShadeModeGouraud:
                 {
                     CVBIBManager::SVBIBHandle * phVB = GetQuadHandle(color, xmin, xmax, ymin, ymax, xtmin, xtmax, ytmin, ytmax);
+                    if (phVB == nullptr) {
+                        break;
+                    }
 
 					pDev->SetSamplerState(0, D3DSAMP_MAGFILTER, GetLinearFilter() ? D3DTEXF_LINEAR : D3DTEXF_POINT);
 					pDev->SetSamplerState(0, D3DSAMP_MINFILTER, GetLinearFilter() ? D3DTEXF_LINEAR : D3DTEXF_POINT);
@@ -745,6 +1540,25 @@ public:
             m_countDrawStringChars += str.GetLength();
         #endif
 
+        if (m_pdrawListener) {
+            Rect rectSurface = GetSurfaceRect(Rect(point, point + Point::Cast(pfont->GetTextExtent(str))));
+            const Rect rectVisible = GetVisibleRect(rectSurface);
+            m_pdrawListener->OnDrawString(rectSurface, rectVisible, color, str);
+            Note(KeptDrawing::Event::String, rectSurface, rectVisible, color, str);
+        }
+
+        // Letters that are turned go one text at a time: the card moves their corners, and is too exact about it to do the same here.
+        const Matrix& mat = m_pstateDevice->m_matPerspective;
+        if (CanBatch() && !m_pstateDevice->m_bZTest && !m_pstateDevice->m_bZWrite && IsFlat() && mat[0][1] == 0 && mat[1][0] == 0) {
+            if (StartBatched()) {
+                BatchString(pfont, color, point, str);
+            }
+            m_behind.filter = FilterLetters;
+            m_behind.bLetterColors = true;
+            CD3DDevice9::Get()->SetRenderState(D3DRS_MULTISAMPLEANTIALIAS, TRUE);
+            return;
+        }
+
         UpdateState();
 
         pfont->DrawString(point, str, color, m_bYAxisInversion);
@@ -775,24 +1589,12 @@ public:
         m_pdevice3D->DrawLines(vertices, 4, indices, 8);
     }
 
-    CVBIBManager::SVBIBHandle * GetQuadHandle(const Color& color, float xmin, float xmax, float ymin, float ymax, float xtmin, float xtmax, float ytmin, float ytmax) {
-        UIFONTVERTEX * pVertexData;
-
-        CVBIBManager::SVBIBHandle* phVB;
-
-        // New dynamic VB path.
-        phVB = CVertexGenerator::Get()->GetPredefinedDynamicBuffer(CVertexGenerator::ePDBT_UIFontVB);
-
-        if (CVBIBManager::Get()->LockDynamicVertexBuffer(phVB, 4, (void**)&pVertexData) == false)
-        {
-            // Failed to lock the vertex buffer.
-            ZAssert(false);
-            return nullptr;
-        }
-
+    void SetQuad(UIFONTVERTEX* pVertexData, const Color& color, float xmin, float xmax, float ymin, float ymax, float xtmin, float xtmax, float ytmin, float ytmax)
+    {
         Matrix & matRef = m_pstateDevice->m_matPerspective;
         float yOffset = m_bYAxisInversion ? ((float)m_psurface->GetSize().Y()) : 0;
         float yMultiplier = m_bYAxisInversion ? -1 : 1;
+        const uint32_t packed = D3DRGBA(color.R(), color.G(), color.B(), color.A());
 
         // Transform the vertex positions by the values in m_pstateDevice->m_matPerspective.
         // The y-value is inverted relative to the target surface.
@@ -802,7 +1604,7 @@ public:
             matRef[1][3]);
         pVertexData[0].z = 0.0f;
         pVertexData[0].rhw = 1.0f;
-        pVertexData[0].color = D3DRGBA(color.R(), color.G(), color.B(), color.A());
+        pVertexData[0].color = packed;
         pVertexData[0].fU = xtmin;
         pVertexData[0].fV = m_bYAxisInversion ? ytmax : ytmin;
 
@@ -812,7 +1614,7 @@ public:
             matRef[1][3]);
         pVertexData[1].z = 0.0f;
         pVertexData[1].rhw = 1.0f;
-        pVertexData[1].color = D3DRGBA(color.R(), color.G(), color.B(), color.A());
+        pVertexData[1].color = packed;
         pVertexData[1].fU = xtmax;
         pVertexData[1].fV = m_bYAxisInversion ? ytmax : ytmin;
 
@@ -822,7 +1624,7 @@ public:
             matRef[1][3]);
         pVertexData[2].z = 0.0f;
         pVertexData[2].rhw = 1.0f;
-        pVertexData[2].color = D3DRGBA(color.R(), color.G(), color.B(), color.A());
+        pVertexData[2].color = packed;
         pVertexData[2].fU = xtmin;
         pVertexData[2].fV = m_bYAxisInversion ? ytmin : ytmax;
 
@@ -832,7 +1634,7 @@ public:
             matRef[1][3]);
         pVertexData[3].z = 0.0f;
         pVertexData[3].rhw = 1.0f;
-        pVertexData[3].color = D3DRGBA(color.R(), color.G(), color.B(), color.A());
+        pVertexData[3].color = packed;
         pVertexData[3].fU = xtmax;
         pVertexData[3].fV = m_bYAxisInversion ? ytmin : ytmax;
 
@@ -845,6 +1647,27 @@ public:
         pVertexData[2].y -= 0.5f;
         pVertexData[3].x -= 0.5f;
         pVertexData[3].y -= 0.5f;
+    }
+
+    CVBIBManager::SVBIBHandle * GetQuadHandle(const Color& color, float xmin, float xmax, float ymin, float ymax, float xtmin, float xtmax, float ytmin, float ytmax) {
+        // SetQuad reads what it wrote, and the buffer is only good for writing.
+        UIFONTVERTEX quad[4];
+        SetQuad(quad, color, xmin, xmax, ymin, ymax, xtmin, xtmax, ytmin, ytmax);
+
+        void* pVertexData;
+        CVBIBManager::SVBIBHandle* phVB;
+
+        // New dynamic VB path.
+        phVB = CVertexGenerator::Get()->GetPredefinedDynamicBuffer(CVertexGenerator::ePDBT_UIFontVB);
+
+        if (CVBIBManager::Get()->LockDynamicVertexBuffer(phVB, 4, &pVertexData) == false)
+        {
+            // Failed to lock the vertex buffer.
+            ZAssert(false);
+            return nullptr;
+        }
+
+        memcpy(pVertexData, quad, sizeof(quad));
 
         // Finished, unlock the buffer, set the stream.
         CVBIBManager::Get()->UnlockDynamicVertexBuffer(phVB);
@@ -869,6 +1692,22 @@ public:
         float ymax = rect.YMax();
 
         static MeshIndex indices[6] = { 0, 2, 1, 0, 3, 2 };
+
+        if (m_pdrawListener) {
+            Rect rectSurface = GetSurfaceRect(rect);
+            const Rect rectVisible = GetVisibleRect(rectSurface);
+            m_pdrawListener->OnFillRect(rectSurface, rectVisible, color);
+            Note(KeptDrawing::Event::Fill, rectSurface, rectVisible, color, ZString());
+        }
+
+        if (CanBatch()) {
+            if (StartBatched()) {
+                BatchQuad(m_batchState, nullptr, color, xmin, xmax, ymin, ymax, 0, 0, 1, 1);
+            }
+            m_maskBehind.Set(StateChangeTexture());
+            m_behind.bCull = true;
+            return;
+        }
 
         UpdateState();
 
@@ -924,6 +1763,7 @@ public:
         // Push the state so we can undo all the state changes
         //
 
+        CatchUp();
         PushState();
 
 		// Configure texture settings.
@@ -998,6 +1838,11 @@ public:
         m_near    = pcamera->GetNear();
         m_far     = pcamera->GetFar();
         m_aspect  = float(point.Y()) / float(point.X());
+        // a picture that is taller than the window shows more above and below, such as one that takes half of its width
+        const Rect& clip = m_pstateDevice->m_rectClip;
+        if (clip.XSize() > 0.0f && clip.YSize() > 0.0f) {
+            m_aspect = std::max(m_aspect, clip.YSize() / clip.XSize());
+        }
         m_yscale  = m_focus / m_aspect;
         m_rxscale = sqrt(m_focus * m_focus + 1.0f);
         m_ryscale = sqrt(m_yscale * m_yscale + 1.0f);
@@ -1107,6 +1952,7 @@ public:
     void BeginScene()
     {
         if (!m_bInScene) {
+            CatchUp();
             m_pdevice3D->BeginScene();
             m_bInScene = true;
         }
@@ -1115,6 +1961,7 @@ public:
     void EndScene()
     {
         if (m_bInScene) {
+            CatchUp();
             m_pdevice3D->EndScene();
             m_bInScene = false;
         }
@@ -1368,6 +2215,9 @@ public:
 
     void ForceState()
     {
+        CatchUp();
+        m_bBatchStateGood = false;
+        UpdateArea();
         m_pdevice3D->SetYAxisInversion(m_bYAxisInversion);
 
         m_pdevice3D->SetMatrix(m_pstateDevice->m_mat, m_pstateDevice->m_matWorldTM);
@@ -1395,8 +2245,20 @@ public:
 
     void UpdateState()
     {
-        const StateChange& maskChanges = m_pstateDevice->m_maskChanges;
+        CatchUp();
+        const StateChange maskChanges = m_pstateDevice->m_maskChanges;
+        m_pstateDevice->m_maskChanges.Clear(StateChangeAll());
+        if (maskChanges != StateChange()) {
+            m_bBatchStateGood = false;
+            if (maskChanges.Test(StateChangeClipRect())) {
+                UpdateArea();
+            }
+            SetDeviceStates(maskChanges);
+        }
+    }
 
+    void SetDeviceStates(const StateChange& maskChanges)
+    {
         if (maskChanges.Test(stCommon)) {
             if (maskChanges.Test(StateChangeMatrix())) {
 				m_pdevice3D->SetMatrix(m_pstateDevice->m_mat, m_pstateDevice->m_matWorldTM);
@@ -1476,8 +2338,6 @@ public:
                 m_pdevice3D->SetLineWidth(m_pstateDevice->m_lineWidth);
             }
         }
-
-        m_pstateDevice->m_maskChanges.Clear(StateChangeAll());
     }
 
     //////////////////////////////////////////////////////////////////////////////
@@ -1621,6 +2481,68 @@ public:
         );
 
         m_pstateDevice->m_maskChanges.Set(StateChangeClipRect());
+    }
+
+    //////////////////////////////////////////////////////////////////////////////
+    //
+    // Scissor
+    //
+    //////////////////////////////////////////////////////////////////////////////
+
+    std::vector<RECT> m_scissors; // in surface pixels, the innermost last
+
+    void ApplyScissor()
+    {
+        if (m_scissors.empty()) {
+            BackendDX9::Get()->SetCutOff(nullptr);
+        } else {
+            const RECT& rect = m_scissors.back();
+            const PixelRect area = { rect.left, rect.top, rect.right, rect.bottom };
+            BackendDX9::Get()->SetCutOff(&area);
+        }
+    }
+
+    void ScissorChanged()
+    {
+        m_bCutOffBehind = true;
+        m_bBehind = true;
+        m_bBatchStateGood = false;
+    }
+
+    void BeginScissor(const Rect& rect)
+    {
+        ZAssert(!m_bIn3DLayer);
+
+        WinPoint pointMin = TransformImageToSurface(Transform2D(rect.Min()));
+        WinPoint pointMax = TransformImageToSurface(Transform2D(rect.Max()));
+        const WinPoint& size = m_psurface->GetSize();
+
+        RECT area;
+        area.left = (std::max)(0, (std::min)(pointMin.X(), pointMax.X()));
+        area.top = (std::max)(0, (std::min)(pointMin.Y(), pointMax.Y()));
+        area.right = (std::min)(size.X(), (std::max)(pointMin.X(), pointMax.X()));
+        area.bottom = (std::min)(size.Y(), (std::max)(pointMin.Y(), pointMax.Y()));
+        if (!m_scissors.empty()) {
+            const RECT& outer = m_scissors.back();
+            area.left = (std::max)(area.left, outer.left);
+            area.top = (std::max)(area.top, outer.top);
+            area.right = (std::min)(area.right, outer.right);
+            area.bottom = (std::min)(area.bottom, outer.bottom);
+        }
+        area.right = (std::max)(area.right, area.left);
+        area.bottom = (std::max)(area.bottom, area.top);
+
+        m_scissors.push_back(area);
+        ScissorChanged();
+    }
+
+    void EndScissor()
+    {
+        ZAssert(!m_scissors.empty());
+        if (!m_scissors.empty()) {
+            m_scissors.pop_back();
+        }
+        ScissorChanged();
     }
 
     //////////////////////////////////////////////////////////////////////////////

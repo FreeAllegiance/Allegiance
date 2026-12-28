@@ -46,6 +46,7 @@ namespace Training
                     void                    Terminate (void);
                     void                    AddWaitCondition (Condition* pWaitCondition);
             virtual bool                    RecordKeyPress (TrekKey key);
+                    bool                    RecordSpaceBar (void);
                     void                    AddKeyCondition (Condition* pKeyCondition);
                     void                    AddRespawn(CreateDroneAction* pCreateDroneAction, float downtime, char spawnGroup, bool waitForFirstSpawn);
                     void                    RemoveRespawn(ShipID shipID);

@@ -10,10 +10,18 @@
 
 
 #include "pch.h"
+#include "looktest.h"
+#include "modernmaps.h"
+#include "podcalls.h"
+#include "serverrules.h"
+#include <sddl.h>
 #include <..\TCLib\CoInit.h>
 #include <..\TCLib\AutoHandle.h>
 #include <agc.h>
 #include <zreg.h>
+#include "serverrules.h"
+#include "steamkit.h"
+#include <serverversion.h>
 
  // BT - STEAM
 #include <inttypes.h>
@@ -186,6 +194,22 @@ void UnloadStaticCoreInfo()
 // End of KGJV #114
 
 
+bool ReadMapLine(const char* szLine, StaticMapInfo& map)
+{
+  char szName[256], szFile[256];
+  int nTeams;
+  if (strlen(szLine) >= sizeof(szName) || sscanf(szLine, "%d,%[^,],%[^,\r\n]", &nTeams, szName, szFile) != 3)
+    return false;
+  if (nTeams < 2 || nTeams > c_cSidesMax || strlen(szName) >= sizeof(map.cbFriendlyName) || strlen(szFile) >= sizeof(map.cbIGCFile))
+    return false;
+
+  memset(&map, 0, sizeof(map)); // it is sent to players as it is
+  map.nNumTeams = nTeams;
+  strcpy(map.cbFriendlyName, szName);
+  strcpy(map.cbIGCFile, szFile);
+  return true;
+}
+
 void LoadStaticMapInfo()
 {
 #if !defined(ALLSRV_STANDALONE)
@@ -214,15 +238,21 @@ void LoadStaticMapInfo()
     FILE*       file = fopen(mapfilename, "rt"); // open in text mode
     if (file)
     {
-		int nbmaps;
-		fscanf(file,"%d\n",&nbmaps);
-		g.cStaticMapInfo = nbmaps;
-		g.vStaticMapInfo = new StaticMapInfo[g.cStaticMapInfo];
-		for (int i=0;i<nbmaps;i++)
+		// the number of maps, then a map on each line; a line that can't be right is left out
+		char szLine[256];
+		int nbmaps = 0;
+		if (!fgets(szLine, sizeof(szLine), file) || sscanf(szLine, "%d", &nbmaps) != 1 || nbmaps < 0)
+			nbmaps = 0;
+		nbmaps = std::min(nbmaps, 200);
+		g.cStaticMapInfo = 0;
+		g.vStaticMapInfo = new StaticMapInfo[nbmaps];
+		for (int i = 0; i < nbmaps && fgets(szLine, sizeof(szLine), file); i++)
 		{
-			int nbteams;
-			fscanf(file,"%d,%[^,],%[^,\n]\n",&nbteams,g.vStaticMapInfo[i].cbFriendlyName,g.vStaticMapInfo[i].cbIGCFile);
-			g.vStaticMapInfo[i].nNumTeams = nbteams;
+			if (ReadMapLine(szLine, g.vStaticMapInfo[g.cStaticMapInfo]) &&
+				OfferMap(g.vStaticMapInfo[g.cStaticMapInfo].cbIGCFile, g.vStaticMapInfo[g.cStaticMapInfo].nNumTeams))
+				g.cStaticMapInfo++;
+			else
+				debugf("maps.txt: line %d was left out\n", i + 2);
 		}
 		fclose(file);
 	}
@@ -231,12 +261,16 @@ void LoadStaticMapInfo()
 #endif
 }
 
-bool VerifyUserMap(const char* szMapFile, int nTeams)
+bool HostMayPickMap(const MissionParams& mpAsked, const MissionParams& mpNow, const StaticMapInfo* rgMaps, int cMaps)
 {
-  for (int i = 0; i < g.cStaticMapInfo; i++)
+  if (mpAsked.szCustomMapFile[0] == '\0')
+    return true;
+  if (mpAsked.nTeams == mpNow.nTeams && 0 == strcmp(mpAsked.szCustomMapFile, mpNow.szCustomMapFile))
+    return true;
+
+  for (int i = 0; i < cMaps; i++)
   {
-    if (nTeams == g.vStaticMapInfo[i].nNumTeams
-        && 0 == strcmp(szMapFile, g.vStaticMapInfo[i].cbIGCFile))
+    if (mpAsked.nTeams == rgMaps[i].nNumTeams && 0 == strcmp(mpAsked.szCustomMapFile, rgMaps[i].cbIGCFile))
       return true;
   }
 
@@ -481,6 +515,9 @@ void JoinMission(CFSPlayer * pfsPlayer, DWORD dwCookie, const char * szPW)
 	//}
 	//ach.SaveStats();
 
+  if (strcmp(szPW, c_szNoPassword) == 0)
+    szPW = ""; // else a new game would get it as its password
+
   // Get the mission in question
   CFSMission * pfsMission;
   if (NA == (int)dwCookie && CFSMission::GetMissions()->n() > 0)
@@ -546,7 +583,7 @@ void JoinMission(CFSPlayer * pfsPlayer, DWORD dwCookie, const char * szPW)
   }
 
 
-  if(UTL::PrivilegedUser(pfsPlayer->GetName(),-1)){ //Avalanche: Let admins bypass most checks. //Imago 6/10 #2
+  if(IsAdministrator(pfsPlayer)){ //Avalanche: Let admins bypass most checks.
   // check to see if the mission is running and whether joiners are allowed
   
   OldPlayerLink*    popi = pfsMission->GetOldPlayerLink(pfsPlayer->GetName());
@@ -631,10 +668,12 @@ if (pfsMission->RequiresInvitation())
   }
 
   const MissionParams*    pmp = pMission->GetMissionParams();
+  const MissionParams&    mpChosen = pfsMission->GetChosenParams(); // who may join a waiting room is who may play the match
 
-  // if this mission has a player limit, check that.
-  if (pmp->nTotalMaxPlayersPerGame != 0x7fff
-      && pfsMission->GetCountOfPlayers(NULL, true) >= pmp->nTotalMaxPlayersPerGame)
+  // if this mission has a player limit, check that. A waiting room takes as many as the teams of its match have room for.
+  const int cPlayers = pfsMission->GetCountOfPlayers(NULL, true);
+  if ((pmp->nTotalMaxPlayersPerGame != 0x7fff && cPlayers >= pmp->nTotalMaxPlayersPerGame)
+      || (pfsMission->IsWaitingRoom() && cPlayers >= pfsMission->GetWaitingPlaces()))
   {
     BEGIN_PFM_CREATE(g.fm, pfmDelPosReq, CS, DELPOSITIONREQ)
     END_PFM_CREATE
@@ -646,7 +685,8 @@ if (pfsMission->RequiresInvitation())
   }
 
   // make sure this client is invited to the game
-  const char* szPassword = pmp->strGamePassword;
+  pfsMission->SetCreatorPassword(szPW); // if they are the one who creates it
+  const char* szPassword = mpChosen.strGamePassword;
   if (szPassword[0] != '\0'
       && Strcmp(szPassword, szPW) != 0)
   {
@@ -661,12 +701,11 @@ if (pfsMission->RequiresInvitation())
 
   // mmf added check here for special users so they can join any game
 
-  if (!pfsPlayer->CanCheat() && !UTL::PrivilegedUser(pfsPlayer->GetName(),-1)) //Imago 6/10 #2
+  if (!pfsPlayer->CanCheat() && !IsAdministrator(pfsPlayer))
   {
     // make sure the player meets the rank requirements for this mission
     RankID rank = pfsPlayer->GetPersistPlayerScore(NA)->GetRank();
-    if (pfsMission->GetMissionDef()->misparms.iMinRank > rank
-        || pfsMission->GetMissionDef()->misparms.iMaxRank < rank)
+    if (mpChosen.iMinRank > rank || mpChosen.iMaxRank < rank)
     {
       BEGIN_PFM_CREATE(g.fm, pfmDelPosReq, CS, DELPOSITIONREQ)
       END_PFM_CREATE
@@ -871,10 +910,20 @@ void GotLogonDetails(CQLogonStats * pquery)
   CQLogonStatsData * pqd = pquery->GetData();
   CFMConnection * pcnxn = g.fm.GetConnectionFromId(pqd->dwConnectionID);
   bool fJoinNow = true; // only false if it's a squad game
+  const uint64_t steamIDSession = pqd->fSteamSession ? pqd->steamID : 0;
   if (!pcnxn)
+  {
+    EndSteamSession(steamIDSession);
     return; // nothing we do for someone who's gone
+  }
 
+  pcnxn->SetLogonPending(false);
   CFSPlayer * pfsPlayer = CFSPlayer::GetPlayerFromConnection(*pcnxn);
+  if (pfsPlayer)
+  {
+    EndSteamSession(steamIDSession);
+    return; // they asked twice, and the first answer has already logged them on
+  }
   bool fValid = pqd->fValid;
   bool fRetry = pqd->fRetry;
 
@@ -891,7 +940,7 @@ void GotLogonDetails(CQLogonStats * pquery)
     lstrcpy(pqd->szReason, pqd->szCharacterName);
 
 	// BT - STEAM
-	pcnxn->SetSteamID(pqd->steamID);
+	pcnxn->SetSteamID(steamIDSession); // only an ID that Steam has confirmed. The session ends with the connection
 
     if (NULL != g.pServerCounters)
     {
@@ -969,6 +1018,7 @@ void GotLogonDetails(CQLogonStats * pquery)
 	}
 
   } else { //no soup for you!
+	EndSteamSession(steamIDSession);
 	if (NULL != g.pServerCounters) {
 		g.pServerCounters->cLoginsFailed++;
 	}
@@ -2113,7 +2163,8 @@ void SendPlayerInfo(CFSPlayer * pfsPlayer, CFSShip * pfsShip, CFSMission* pfsMis
   pfmPlayerInfo->fReady     = pfsShip->IsPlayer() ? pfsShip->GetPlayer()->GetReady() : true; // drones always ready
   pfmPlayerInfo->money      = 0; //pfsShip->GetMoney() //Do not tell them how much money the player has ...  //ALLYTD imago VISIBILITY
 
-  if (pfsShip->IsPlayer() && pfsMission && pside && pfmPlayerInfo->iSide != SIDE_TEAMLOBBY)
+  // the owner of a waiting-room game can be in the team lobby, which has no leader
+  if (pfsShip->IsPlayer() && pfsMission && pside && (pfmPlayerInfo->iSide != SIDE_TEAMLOBBY || pfsMission->IsOwnedByPlayer()))
   {
       CFSPlayer* pfsPlayerNew = pfsShip->GetPlayer();
 
@@ -2425,13 +2476,10 @@ bool    BoardShip(CFSShip* pfsShip, IshipIGC*  pshipBoard)
 
                     {
                         //The player is about to lose some expensive hardware ... credit them for it
-                        Money   refund = pship->GetValue();
-                        assert(refund >= 0);
+                        Money   refund = pfsShip->GetPlayer()->RefundShip("boarded another ship");
 
                         if (refund > 0)
                         {
-                            pfsShip->SetMoney(pfsShip->GetMoney() + refund);
-
                             BEGIN_PFM_CREATE(g.fm, pfmMoney, S, MONEY_CHANGE)
                             END_PFM_CREATE
 
@@ -2749,15 +2797,23 @@ void CheatJPD(CFSShip * pfsShip)
 void LogTrapHack(AGCEventID idEvent, CFSPlayer* pfsPlayer,
   CFMConnection* pcnxnFrom, const char* pExpr, UINT nLine)
 {
-  // Determine the event parameters
+  // Determine the event parameters. These are copies, because closing the connection below also deletes the player
   LPCSTR      pszContext = NULL;
   const char* pszSubject = NULL;
+  ZString     strContext;
+  ZString     strSubject;
   AGCUniqueID idSource   = -1;
   if (pfsPlayer)
   {
-    pszContext = pfsPlayer->GetIGCShip() ?
+    LPCSTR pszName = pfsPlayer->GetIGCShip() ?
       pfsPlayer->GetIGCShip()->GetMission()->GetContextName() : NULL;
-    pszSubject = pfsPlayer->GetName();
+    if (pszName)
+    {
+      strContext = pszName;
+      pszContext = strContext;
+    }
+    strSubject = pfsPlayer->GetName();
+    pszSubject = strSubject;
     idSource =
       static_cast<USHORT>(CAdminUser::DetermineID(pfsPlayer))
         | static_cast<DWORD>(AGC_AdminUser << 16);
@@ -3141,7 +3197,7 @@ void HandleCOMChatEvents(const char *szMessage, const char *szDest, ShipID shipi
 	"ALLIES",                // CHAT_ALLIES              in igc.h Imago 7/4/09 ALLY
     "TEAM",                  // CHAT_TEAM                in igc.h
     "INDIVIDUAL",            // CHAT_INDIVIDUAL          in igc.h
-    "INDIVIDUAL_NOFILTER"    // CHAT_INDIVIDUAL_NOFILTER in igc.h
+    "INDIVIDUAL_NOFILTER",   // CHAT_INDIVIDUAL_NOFILTER in igc.h
     "WING",                  // CHAT_WING                in igc.h
     "INDIVIDUAL_ECHO",       // CHAT_INDIVIDUAL_ECHO     in igc.h
     "ALL_SECTOR",            // CHAT_ALL_SECTOR          in igc.h
@@ -3154,7 +3210,7 @@ void HandleCOMChatEvents(const char *szMessage, const char *szDest, ShipID shipi
   // Ensure that addition/deletions to igc's enum ChatTarget are reflected here
   assert(sizeofArray(s_szChatTypes) == CHAT_MAX);
   assert(iType >= 0 && iType < sizeofArray(s_szChatTypes));
-  LPCSTR pszType = s_szChatTypes[iType];
+  LPCSTR pszType = IsChatTarget(iType) ? s_szChatTypes[iType] : "UNKNOWN";
 
   LPCSTR pszContext = pfsMission->GetIGCMission() ?
     pfsMission->GetIGCMission()->GetContextName() : NULL;
@@ -3200,15 +3256,25 @@ bool CommandToDrone(CFSMission*         pfsMission,
             {
                 if (pshipTo->GetPilotType() == c_ptMiner && pdb->type == c_buoyCluster)
                     pminerCluster = pfsMission->GetIGCMission()->GetCluster(pdb->clusterID);
-                //Create a buoy for this chat message
+                //Create a buoy for this chat message. A buoy the mission already holds is
+                //not built a second time (CbuoyIGC::Initialize returns E_ABORT and this
+                //comes back NULL) - that existing buoy is the one the order names.
                 *ppmodelTarget = (ImodelIGC*)(pfsMission->GetIGCMission()->CreateObject(g.timeNow, OT_buoy, pdb, sizeof(*pdb)));
-                assert(*ppmodelTarget);
+                if (!*ppmodelTarget && (pdb->buoyID != NA))
+                {
+                    *ppmodelTarget = (ImodelIGC*)(pfsMission->GetIGCMission()->GetBuoy(pdb->buoyID));
+                    if (*ppmodelTarget)
+                        (*ppmodelTarget)->AddRef();     //Match the reference CreateObject would have returned
+                }
 
-                ((IbuoyIGC*)*ppmodelTarget)->AddConsumer();
+                if (*ppmodelTarget)
+                    ((IbuoyIGC*)*ppmodelTarget)->AddConsumer();
             }
             else
             {
                 *ppmodelTarget = pfsMission->GetIGCMission()->GetModel(otTarget, oidTarget);
+                if (*ppmodelTarget && !MayOrderTo(pfsSender->GetIGCShip(), *ppmodelTarget))
+                    *ppmodelTarget = NULL;
 				
 				//Imago 7/10 keep drones from giving away info
 				if (pshipTo->GetPilotType() == c_ptBuilder && otTarget == OT_asteroid && *ppmodelTarget == NULL) {
@@ -3310,9 +3376,13 @@ bool CommandToDrone(CFSMission*         pfsMission,
                 CommandID cid = c_cidGoto;
                 if (pminerCluster)
                     cid = c_cidJoin;
+
+                //CreateObject returns NULL if it declined to build the buoy. The command
+                //is still worth remembering without one, but there is nothing to release.
                 pshipTo->SetCommand(c_cmdQueued, buoy, cid);
 
-                buoy->Release(); //SetCommand added the consumer needed
+                if (buoy)
+                    buoy->Release(); //SetCommand added the consumer needed
             }
             else {
                 // Remember that we just got a player command -> c_cidGoto instead of None
@@ -3517,8 +3587,9 @@ void ForwardChatMessage(CFSMission*         pfsMission,
 
         case CHAT_TEAM:
         {
-            pszDest = pfsMission->GetMissionDef()->rgszName[pcd->oidRecipient];
             IsideIGC*   pside = pfsMission->GetIGCMission()->GetSide(pcd->oidRecipient);
+            pszDest = IsTeamNumber(pcd->oidRecipient) ? pfsMission->GetMissionDef()->rgszName[pcd->oidRecipient]
+                                                      : (pside ? pside->GetName() : "unknown team");
             if (pside && ((pcd->commandID == c_cidNone) || (pfsSender == NULL) || (pside == pfsSender->GetSide())))
             {
                 g.fm.ForwardMessage(CFSSide::FromIGC(pside)->GetGroup(),
@@ -3708,7 +3779,8 @@ void SendShipUpdates(CFSMission * pfsMission)
 						if ((pship->GetAchievementMask() & c_achmNewRepair) > 0)
 							pso->SetRepair(pship->GetRepair());
 
-						pSteamAchievements->AwardIGCAchievements(pship->GetAchievementMask());
+						if (!pfsMission->IsWaitingRoom())
+							pSteamAchievements->AwardIGCAchievements(pship->GetAchievementMask());
 						pship->ClearAchievementMask();
 
 					}
@@ -4245,6 +4317,7 @@ DWORD MoveShips(CFSMission * pfsMission, Time timeNow, Time timeLastUpdate)
       static CTempTimer timerSendShipUpdates("in SendShipUpdates", .1f);
       timerSendShipUpdates.Start();
       SendShipUpdates(pfsMission);
+      pfsMission->GetLooks().Update(pfsMission, timeNow);
       timerSendShipUpdates.Stop();
   }
 
@@ -4392,7 +4465,385 @@ ItreasureIGC*  CreateTreasure(Time now, IshipIGC* pship, IpartIGC* p, IpartTypeI
             amount = 0;
     }
 
-    return CreateTreasure(now, pship, amount, ppt, position, dv, lifespan);
+    ItreasureIGC* ptreasure = CreateTreasure(now, pship, amount, ppt, position, dv, lifespan);
+    ptreasure->SetBonusPaid(p->GetBonusPaid());     // whoever picks it up and sells it gets that back as bonus cash
+    return ptreasure;
+}
+
+ItreasureIGC* CreateCash(Time now, IshipIGC* pship, short amount, CashSource source, const Vector& position, float dv)
+{
+    DataTreasureIGC dt;
+    dt.treasureCode = c_tcCash;
+    dt.treasureID = amount;     // for cash this is the amount (CtreasureIGC::Initialize)
+    dt.amount = amount;
+    dt.lifespan = (float)g.cSecondsCashLasts;
+    dt.createNow = false;
+    ItreasureIGC* ptreasure = CreateTreasure(now, pship, &dt, position, dv);
+    ptreasure->SetCashSource(source);
+    return ptreasure;
+}
+
+// What one box from a miner is worth: the server setting, but never so much that all of a miner's boxes are worth more than the
+// cheapest miner there is. Otherwise a team could make money by destroying its own miners and buying new ones.
+static short GetMinerBoxValue(ImissionIGC* pmission)
+{
+    Money moneyCheapest = 0;
+    for (DroneTypeLinkIGC* pdl = pmission->GetDroneTypes()->first(); pdl; pdl = pdl->next())
+    {
+        const Money price = pdl->data()->GetPrice();
+        if (pdl->data()->GetPilotType() == c_ptMiner && price > 0 && (moneyCheapest == 0 || price < moneyCheapest))
+            moneyCheapest = price;
+    }
+    if (moneyCheapest > 0 && g.cMinerBoxes * g.moneyMinerBox > moneyCheapest)
+    {
+        debugf("Miner boxes: the setting of $%d a box is lowered to $%d, as the cheapest miner costs $%d\n", g.moneyMinerBox,
+            moneyCheapest / g.cMinerBoxes, moneyCheapest);
+        return (short)(moneyCheapest / g.cMinerBoxes);
+    }
+    return (short)g.moneyMinerBox;
+}
+
+// What every destroyed miner drops, however much He3 it carried.
+static void DropMinerBoxes(Time now, IshipIGC* pship, const Vector& position)
+{
+    const short amount = GetMinerBoxValue(pship->GetMission());
+    ((CFSMission*)(pship->GetMission()->GetPrivateData()))->CountPlaytestCash(pship->GetSide(), CFSMission::c_pcDropped,
+        g.cMinerBoxes * amount);
+    debugf("Miner boxes: %s was destroyed with %.0f He3 aboard and drops %d boxes, mission=%x\n", pship->GetName(), pship->GetOre(),
+        g.cMinerBoxes, ((CFSMission*)(pship->GetMission()->GetPrivateData()))->GetCookie());
+    for (int i = 0; i < g.cMinerBoxes; ++i)
+    {
+        ItreasureIGC* ptreasure = CreateCash(now, pship, amount, c_csMiner, position, 100.0f);
+        debugf("Miner boxes: box %d of %d is worth $%d and lasts %d s, treasure=%d\n", i + 1, g.cMinerBoxes,
+            ptreasure->GetAmount(), g.cSecondsCashLasts, ptreasure->GetObjectID());
+    }
+}
+
+// A player who loses a ship drops their share of the timed payday, and it is held back from their next ones
+// (CFSMission::DoPayday). Nobody's money changes yet. A gunner has no place of their own, so theirs comes from the ship around them.
+// Returns what was dropped.
+static Money DropPodCash(Time now, CFSPlayer* pfsPlayer, const Vector& position)
+{
+    CFSMission* pfsMission = pfsPlayer->GetMission();
+    IshipIGC* pship = pfsPlayer->GetIGCShip();
+    const Money share = pfsMission->GetTimedShare(pship->GetSide());
+    const Money amount = std::min(share * g.cPodDropShares, (Money)SHRT_MAX);   // the most one treasure can hold
+    if (amount <= 0)
+        return 0;
+
+    ItreasureIGC* ptreasure = CreateCash(now, pship->GetSourceShip(), (short)amount, c_csPilot, position, 100.0f);
+
+    pfsPlayer->SetMoneyOwed(pfsPlayer->GetMoneyOwed() + amount);
+    debugf("Pod drops: %s lost a ship and dropped $%d, as the timed $%d makes $%d for each of %d players, and now owes $%d, treasure=%d, mission=%x\n",
+        pship->GetName(), ptreasure->GetAmount(), pfsMission->GetTimedIncome(pship->GetSide()), share,
+        pfsMission->GetCountOfPlayers(pship->GetSide(), true), pfsPlayer->GetMoneyOwed(), ptreasure->GetObjectID(), pfsMission->GetCookie());
+    return amount;
+}
+
+// Bonus cash can't go to another player, research or a constructor. A donation that would need some of it is refused as a
+// whole. Returns whether it was. One for more than they have at all is left to the caller.
+static bool RefuseBonusCash(CFSPlayer* pfsPlayer, Money amount, const char* szFor)
+{
+    if (amount <= pfsPlayer->GetMoney() || amount > pfsPlayer->GetMoney() + pfsPlayer->GetBonusMoney())
+        return false;
+
+    debugf("Bonus cash: refused $%d from %s for %s, as they have $%d and the other $%d is bonus cash, mission=%x\n", amount,
+        pfsPlayer->GetName(), szFor, pfsPlayer->GetMoney(), pfsPlayer->GetBonusMoney(), pfsPlayer->GetMission()->GetCookie());
+    pfsPlayer->GetMission()->GetSite()->SendChat(NULL, CHAT_INDIVIDUAL_NOFILTER, pfsPlayer->GetShipID(), NA,
+        "Bonus cash only buys your own ships and parts.");
+
+    // the game has already taken it out of their money
+    BEGIN_PFM_CREATE(g.fm, pfmMoney, S, SET_MONEY)
+    END_PFM_CREATE
+    pfmMoney->shipID = pfsPlayer->GetShipID();
+    pfmMoney->money = pfsPlayer->GetMoney();
+    g.fm.SendMessages(pfsPlayer->GetConnection(), FM_GUARANTEED, FM_FLUSH);
+    return true;
+}
+
+// The same as DoLocalTestCommand, for -localtestkillbonus.
+static bool DoLocalTestKillBonusCommand(CFSPlayer* pfsPlayer, const char* szMessage)
+{
+    int kills = 0, amount = 0;
+    const bool bKills = sscanf_s(szMessage, "local test: have a kill count of %d", &kills) == 1;
+    const bool bPickUpNew = sscanf_s(szMessage, "local test: pick up $%d that a player dropped", &amount) == 1;
+    if (!bKills && !bPickUpNew && strcmp(szMessage, "local test: pick up all cash") != 0)
+        return false;
+
+    CFSMission* pfsMission = pfsPlayer->GetMission();
+    IshipIGC* pship = pfsPlayer->GetIGCShip();
+    if (!pfsMission || pfsMission->GetStage() != STAGE_STARTED || !pship->GetCluster())
+        return true;
+
+    if (bKills)
+    {
+        if (kills >= 0)
+            pship->SetExperience((float)kills);
+        return true;
+    }
+
+    // as if they flew into it
+    auto pickUp = [=](ItreasureIGC* ptreasure)
+    {
+        if (pfsMission->GetSite()->HitTreasureEvent(g.timeNow, pship, ptreasure))
+            pfsMission->GetSite()->KillTreasureEvent(ptreasure);
+    };
+    if (bPickUpNew)
+    {
+        if (amount > 0 && amount <= SHRT_MAX)
+            pickUp(CreateCash(g.timeNow, pship, (short)amount, c_csPilot, pship->GetPosition(), 25.0f));
+        return true;
+    }
+    for (TreasureLinkIGC* ptl = pship->GetCluster()->GetTreasures()->first(); ptl; )
+    {
+        ItreasureIGC* ptreasure = ptl->data();
+        ptl = ptl->next();      // picking it up removes it
+        if (ptreasure->GetTreasureCode() == c_tcCash)
+            pickUp(ptreasure);
+    }
+    return true;
+}
+
+// The same as DoLocalTestCommand, for -localtestbonus.
+static bool DoLocalTestBonusCommand(CFSPlayer* pfsPlayer, const char* szMessage)
+{
+    CFSMission* pfsMission = pfsPlayer->GetMission();
+    IshipIGC* pship = pfsPlayer->GetIGCShip();
+    if (!pfsMission)
+        return false;
+
+    if (strcmp(szMessage, "local test: keep the bases of team 2") == 0)
+    {
+        pfsMission->KeepClosedTeamsBases();
+        return true;
+    }
+
+    const bool bStarted = pfsMission->GetStage() == STAGE_STARTED && pship->GetSide()->GetObjectID() >= 0;
+    Money normal, bonus;
+    if (sscanf_s(szMessage, "local test: have $%d and $%d in bonus cash", &normal, &bonus) == 2)
+    {
+        if (!bStarted || normal < 0 || bonus < 0)
+            return true;
+        // and everything on offer, as a new match has few ships that cost anything
+        TechTreeBitMask ttbm;
+        ttbm.SetAll();
+        pship->GetSide()->SetDevelopmentTechs(ttbm);
+
+        const PlayerCash before = pfsPlayer->GetCash();
+        pfsPlayer->SetMoney(normal);
+        pfsPlayer->SetBonusMoney(bonus);
+        pfsPlayer->LogBonusCash("was given cash for the test", before, pfsPlayer->GetCash());
+        BEGIN_PFM_CREATE(g.fm, pfmMoney, S, SET_MONEY)
+        END_PFM_CREATE
+        pfmMoney->shipID = pfsPlayer->GetShipID();
+        pfmMoney->money = normal;
+        g.fm.SendMessages(CFSSide::FromIGC(pship->GetSide())->GetGroup(), FM_GUARANTEED, FM_FLUSH);
+        return true;
+    }
+    if (strcmp(szMessage, "local test: dock") == 0)
+    {
+        IstationIGC* pstation = bStarted ? pfsMission->GetBase(pship->GetSide()) : NULL;
+        if (pstation && pship->GetCluster())
+            pfsMission->GetSite()->DockWithStationEvent(pship, pstation);
+        return true;
+    }
+    if (strcmp(szMessage, "local test: pick up the part") == 0)
+    {
+        // as if they flew into it
+        for (TreasureLinkIGC* ptl = bStarted && pship->GetCluster() ? pship->GetCluster()->GetTreasures()->first() : NULL; ptl; ptl = ptl->next())
+        {
+            ItreasureIGC* ptreasure = ptl->data();
+            if (ptreasure->GetTreasureCode() != c_tcPart || ptreasure->GetBonusPaid() == 0)
+                continue;
+            if (pfsMission->GetSite()->HitTreasureEvent(g.timeNow, pship, ptreasure))
+                pfsMission->GetSite()->KillTreasureEvent(ptreasure);
+            break;
+        }
+        return true;
+    }
+    if (strcmp(szMessage, "local test: lock the technology again") == 0)
+    {
+        // Whoever joins then would be offered things to invest in that no match offers, and that have no picture.
+        if (bStarted)
+            pship->GetSide()->SetDevelopmentTechs(pship->GetSide()->GetInitialTechs());
+        return true;
+    }
+    if (strcmp(szMessage, "local test: use up the part") == 0)
+    {
+        // as if they had fired all of it
+        const PlayerCash before = pfsPlayer->GetCash();
+        for (PartLinkIGC* ppl = bStarted ? pship->GetParts()->first() : NULL; ppl; ppl = ppl->next())
+        {
+            if (IlauncherIGC::IsLauncher(ppl->data()->GetObjectType()) && ppl->data()->GetBonusPaid() > 0)
+                ppl->data()->SetAmount(0);
+        }
+        pfsPlayer->LogBonusCash("used up a part", before, pfsPlayer->GetCash());
+        return true;
+    }
+    if (strcmp(szMessage, "local test: give the part to the commander") == 0)
+    {
+        // as if the commander flew into it
+        CFSPlayer* pfsLeader = bStarted ? pfsMission->GetLeader(pship->GetSide()->GetObjectID()) : NULL;
+        for (TreasureLinkIGC* ptl = pfsLeader && pship->GetCluster() ? pship->GetCluster()->GetTreasures()->first() : NULL; ptl; ptl = ptl->next())
+        {
+            ItreasureIGC* ptreasure = ptl->data();
+            if (ptreasure->GetTreasureCode() != c_tcPart || ptreasure->GetBonusPaid() == 0)
+                continue;
+            if (pfsMission->GetSite()->HitTreasureEvent(g.timeNow, pfsLeader->GetIGCShip(), ptreasure))
+                pfsMission->GetSite()->KillTreasureEvent(ptreasure);
+            break;
+        }
+        return true;
+    }
+    if (strcmp(szMessage, "local test: open team 2") == 0)
+    {
+        IsideIGC* pside = bStarted ? pfsMission->GetIGCMission()->GetSide(1) : NULL;
+        if (pside && !pside->GetActiveF() && pfsMission->GetBase(pside))
+        {
+            pside->SetActiveF(true);
+            pfsMission->SetSideActive(1, true);
+            BEGIN_PFM_CREATE(g.fm, pfmSideInactive, CS, SIDE_INACTIVE)
+            END_PFM_CREATE
+            pfmSideInactive->sideID = 1;
+            pfmSideInactive->bActive = true;
+            pfmSideInactive->bChangeAET = false;
+            g.fm.SendMessages(pfsMission->GetGroupMission(), FM_GUARANTEED, FM_FLUSH);
+        }
+        return true;
+    }
+    return false;
+}
+
+// The same as DoLocalTestCommand, for pilot upgrades. There is no screen to buy them yet, so this is the only way.
+static bool DoLocalTestUpgradeCommand(CFSPlayer* pfsPlayer, const char* szMessage)
+{
+    const char* const c_szBuy = "local test: buy upgrade ";
+    int amount = 0, distance = 0;
+    CFSMission* pfsMission = pfsPlayer->GetMission();
+
+    if (!pfsMission)
+        return false;
+    if (strncmp(szMessage, c_szBuy, strlen(c_szBuy)) == 0)
+        pfsPlayer->BuyPilotUpgrade(szMessage + strlen(c_szBuy));
+    else if (strcmp(szMessage, "local test: my upgrades") == 0)
+    {
+        const PilotUpgrades& upgrades = pfsPlayer->GetPilotUpgrades();
+        debugf("Pilot upgrades: %s has %d: %s, with $%d bonus cash and $%d kept loot in $%d of normal money, mission=%x\n", pfsPlayer->GetName(),
+            upgrades.GetCount(), (PCC)upgrades.GetNames(), (int)pfsPlayer->GetBonusMoney(), (int)pfsPlayer->GetKeptLoot(),
+            (int)pfsPlayer->GetMoney(), pfsMission->GetCookie());
+        pfsMission->GetSite()->SendChatf(NULL, CHAT_INDIVIDUAL_NOFILTER, pfsPlayer->GetShipID(), NA,
+            "Your upgrades: %s. You have $%d of bonus cash and $%d of kept loot.", (PCC)upgrades.GetNames(),
+            (int)pfsPlayer->GetBonusMoney(), (int)pfsPlayer->GetKeptLoot());
+    }
+    else if (sscanf_s(szMessage, "local test: drop $%d of cash %d ahead", &amount, &distance) == 2)
+    {
+        IshipIGC* pship = pfsPlayer->GetIGCShip();
+        if (pfsMission->GetStage() == STAGE_STARTED && pship->GetCluster() && amount > 0 && amount <= SHRT_MAX)
+        {
+            ItreasureIGC* ptreasure = CreateCash(g.timeNow, pship, (short)amount, c_csMap,
+                pship->GetPosition() + pship->GetOrientation().GetForward() * (float)distance, 2.0f);
+            debugf("Local test: dropped $%d %.0f away from %s, treasure=%d\n", amount,
+                (ptreasure->GetPosition() - pship->GetPosition()).Length(), pship->GetName(), ptreasure->GetObjectID());
+        }
+    }
+    else if (strcmp(szMessage, "local test: restart the match") == 0)
+        debugf("Local test: the match %s\n", pfsMission->RequestRestart() ? "restarts" : "can't restart");
+    else if (strcmp(szMessage, "local test: end the match") == 0)
+    {
+        if (pfsMission->GetStage() == STAGE_STARTED && pfsPlayer->GetSide()->GetObjectID() >= 0)
+            pfsMission->GameOver(pfsPlayer->GetSide(), "The test ended the match");
+    }
+    else
+        return false;
+    return true;
+}
+
+// What the scripted test game asks for in the chat (src/WinTrek/localtest.cpp). Only a private test server listens to it.
+// Returns whether it was one of those.
+static bool DoLocalTestCommand(CFSPlayer* pfsPlayer, const char* szMessage)
+{
+    if (DoLocalTestBonusCommand(pfsPlayer, szMessage) || DoLocalTestKillBonusCommand(pfsPlayer, szMessage)
+        || DoLocalTestUpgradeCommand(pfsPlayer, szMessage) || LookTest::DoCommand(pfsPlayer, szMessage))
+        return true;
+
+    const bool bCreateCarrier = strcmp(szMessage, "local test: create a carrier") == 0;
+    const bool bCreate = bCreateCarrier || strcmp(szMessage, "local test: create a miner") == 0;
+    const bool bListSlots = strcmp(szMessage, "local test: list cash-only slots") == 0;
+    const bool bBringOther = strcmp(szMessage, "local test: bring the other player") == 0;
+    if (!bCreate && !bListSlots && !bBringOther && strcmp(szMessage, "local test: destroy the miner") != 0)
+        return false;
+
+    CFSMission* pfsMission = pfsPlayer->GetMission();
+    IshipIGC* pship = pfsPlayer->GetIGCShip();
+    IclusterIGC* pcluster = pship->GetCluster();
+    if (!pfsMission || pfsMission->GetStage() != STAGE_STARTED || !pcluster)
+        return true;
+
+    if (bListSlots)
+    {
+        for (HullTypeLinkIGC* phl = pfsMission->GetIGCMission()->GetHullTypes()->first(); phl; phl = phl->next())
+        {
+            IhullTypeIGC* pht = phl->data();
+            if (pht->GetGroupID() >= 0)
+                debugf("Local test: %d cash-only slots in a %s\n", GetCashOnlySlots(pht), pht->GetName());
+        }
+        return true;
+    }
+
+    if (bBringOther)
+    {
+        for (ShipLinkIGC* psl = pfsMission->GetIGCMission()->GetShips()->first(); psl; psl = psl->next())
+        {
+            IshipIGC* pother = psl->data();
+            if (pother == pship || pother->GetPilotType() != c_ptPlayer || !pother->GetCluster())
+                continue;
+            // as through an aleph, which is what makes the client take a new place from the server
+            ((CFSShip*)pother->GetPrivateData())->SetWarpState();
+            pother->SetVelocity(Vector::GetZero());
+            pother->SetPosition(pship->GetPosition() + pship->GetOrientation().GetRight() * 400.0f);
+            pother->SetCluster(pcluster);
+            debugf("Local test: %s is next to %s now\n", pother->GetName(), pship->GetName());
+            break;
+        }
+        return true;
+    }
+
+    if (bCreate)
+    {
+        for (DroneTypeLinkIGC* pdl = pfsMission->GetIGCMission()->GetDroneTypes()->first(); pdl; pdl = pdl->next())
+        {
+            if (pdl->data()->GetPilotType() != (bCreateCarrier ? c_ptCarrier : c_ptMiner))
+                continue;
+            // in front of the player, with nothing aboard
+            CFSDrone* pfsDrone = CreateStockDrone(pdl->data(), pship->GetSide());
+            IshipIGC* pminer = pfsDrone->GetIGCShip();
+            pminer->SetPosition(pship->GetPosition() + pship->GetOrientation().GetForward() * 700.0f);
+            pminer->SetCluster(pcluster);
+            pfsDrone->ShipStatusLaunched();
+            debugf("Local test: created %s, which costs $%d to buy\n", pminer->GetName(), (int)pdl->data()->GetPrice());
+            break;
+        }
+        return true;
+    }
+
+    // the nearest one, with more damage than any ship survives, as if the player had shot it
+    IshipIGC* pminer = NULL;
+    for (ShipLinkIGC* psl = pcluster->GetShips()->first(); psl; psl = psl->next())
+    {
+        IshipIGC* p = psl->data();
+        if (p->GetPilotType() == c_ptMiner && (!pminer || (p->GetPosition() - pship->GetPosition()).LengthSquared()
+            < (pminer->GetPosition() - pship->GetPosition()).LengthSquared()))
+            pminer = p;
+    }
+    if (pminer)
+    {
+        TRef<IshipIGC> pkeep = pminer;      // dying releases it
+        debugf("Local test: destroying %s\n", pminer->GetName());
+        // without friendly fire the player can't shoot their own team's
+        const bool bOurs = pminer->GetSide() == pship->GetSide() && !pfsMission->GetIGCMission()->GetMissionParams()->IsFriendlyFireOn();
+        pminer->ReceiveDamage(c_dmgidCollision, 1000000.0f, g.timeNow, pminer->GetPosition(), pship->GetPosition(), bOurs ? NULL : pship);
+    }
+    return true;
 }
 
 
@@ -4562,6 +5013,8 @@ HRESULT FedSrvSiteBase::OnDestroyConnection(FedMessaging * pthis, CFMConnection 
     }
     delete pfsPlayer;
   }
+  EndSteamSession(cnxn.GetSteamID());
+  cnxn.SetSteamID(0);
   return S_OK;
 }
 
@@ -4592,7 +5045,7 @@ void FedSrvSiteBase::OnBadCRC(FedMessaging * pthis, CFMConnection & cnxn, BYTE *
 {
   char buf[256];
   FEDMESSAGE * pfm = (FEDMESSAGE *) pMsg;
-  wsprintf(buf, "HEY! We got a corrupt message!\nPlayer=%s(%d), "
+  wsprintf(buf, "HEY! We got a corrupt message!\nPlayer=%.32s(%d), "
          "cbmsg=%d, fmid=%d, total packet size=%d.\n"
          "Copy the above line to crashplayers.txt on \\\\zoneagga01. Going to drop player now.\n",
          cnxn.GetName(), cnxn.GetID(),
@@ -4659,11 +5112,83 @@ void FedSrvSiteBase::OnMessageNAK(FedMessaging * pthis, DWORD dwTime, CFMRecipie
 */
 
 
+// Who may use the server's controls, such as AllSrvUI: administrators of this PC, from this PC, and
+// Windows itself, which COM needs. 3 is COM_RIGHTS_EXECUTE and COM_RIGHTS_EXECUTE_LOCAL.
+static HRESULT SetControlsSecurity()
+{
+  PSECURITY_DESCRIPTOR psd = NULL;
+  SECURITY_DESCRIPTOR sd; // CoInitializeSecurity only takes one of this kind, which points at the parts of the first
+  PSID psidOwner, psidGroup;
+  PACL pacl;
+  BOOL bThere, bDefault;
+  HRESULT hr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorA("O:BAG:BAD:(A;;0x3;;;BA)(A;;0x3;;;SY)", SDDL_REVISION_1, &psd, NULL)
+      || !GetSecurityDescriptorOwner(psd, &psidOwner, &bDefault) || !GetSecurityDescriptorGroup(psd, &psidGroup, &bDefault)
+      || !GetSecurityDescriptorDacl(psd, &bThere, &pacl, &bDefault) || !InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION)
+      || !SetSecurityDescriptorOwner(&sd, psidOwner, FALSE) || !SetSecurityDescriptorGroup(&sd, psidGroup, FALSE)
+      || !SetSecurityDescriptorDacl(&sd, TRUE, pacl, FALSE))
+    hr = HRESULT_FROM_WIN32(GetLastError());
+  else
+    hr = CoInitializeSecurity(&sd, -1, NULL, NULL,
+        RPC_C_AUTHN_LEVEL_PKT, RPC_C_IMP_LEVEL_IMPERSONATE, NULL, EOAC_NONE, NULL);
+  if (psd)
+    LocalFree(psd);
+  return hr;
+}
+
+
 #define TrapHackLog(x)          {if (!(x)) { LogTrapHack(EventID_HackLog    , pfsPlayer, &cnxnFrom, #x, __LINE__); break; }}
 #define TrapHackBoot(x)         {if (!(x)) { LogTrapHack(EventID_HackBoot   , pfsPlayer, &cnxnFrom, #x, __LINE__); break; }}
 // REVIEW: can we get any info from the connection, like IP address?
 #define TrapHackBootNoPlayer(x) {if (!(x)) { LogTrapHack(EventID_HackBootNoPlayer, NULL, &cnxnFrom, #x, __LINE__); break; }}
 
+
+// Administrators: the Steam IDs in admins.txt, beside
+// the server's program. Read each time, so that a change counts at once. Without the file, or with an empty one, nobody is one.
+static bool IsAdministratorID(uint64_t steamID)
+{
+  char szFile[MAX_PATH];
+  const DWORD cch = GetModuleFileNameA(NULL, szFile, sizeof(szFile));
+  char* szName = cch > 0 && cch < sizeof(szFile) ? strrchr(szFile, '\\') : NULL;
+  if (steamID == 0 || !szName || szName + sizeof("\\admins.txt") > szFile + sizeof(szFile))
+    return false;
+  strcpy(szName, "\\admins.txt");
+
+  FILE* file = fopen(szFile, "r");
+  if (!file)
+    return false;
+  bool bFound = false;
+  char szLine[256];
+  while (!bFound && fgets(szLine, sizeof(szLine), file))
+    bFound = ReadAdminLine(szLine) == steamID;
+  fclose(file);
+  return bFound;
+}
+
+uint64_t ReadAdminLine(const char* szLine)
+{
+  if (strncmp(szLine, "\xEF\xBB\xBF", 3) == 0)
+    szLine += 3; // Notepad can start a file with this
+  while (*szLine == ' ' || *szLine == '\t')
+    szLine++;
+  const size_t cDigits = strspn(szLine, "0123456789");
+  if (cDigits != 17 || (szLine[17] != '\0' && !strchr(" \t\r\n,;#", szLine[17])))
+    return 0;
+  const uint64_t steamID = strtoull(szLine, NULL, 10);
+  return (steamID >> 32) == 0x01100001 ? steamID : 0; // a person's account, and not a group or a server
+}
+
+// Administrators are known by their Steam ID.
+bool IsAdministrator(CFSPlayer* pfsPlayer)
+{
+  return g.bUseSteamAuthentication && !pfsPlayer->IsBot() && IsAdministratorID(pfsPlayer->GetConnection()->GetSteamID());
+}
+
+// The reasons an administrator's game gives: a boot, or a move to the team lobby
+static bool IsRemovalReason(int reason)
+{
+  return QSRIsBoot(reason) || reason == QSR_SwitchingSides;
+}
 
 static bool DisplaceProbe(ImodelIGC* pmodel, Vector* position, float r)
 {
@@ -4785,6 +5310,166 @@ static DWORD WINAPI LogonThread(LPVOID threadData)
 
 
 
+//Does the route pship is flying pass through pclusterMarked?
+//
+//The first leg is already committed - the ship picked one aleph when the plan was set and
+//flies it to the end (GetWaypointWarp) - and the rest of the trip is whatever the search
+//returns from where that aleph comes out, which is exactly what GotoPlan will ask for when
+//it arrives. So looking at the first hop alone is not enough: a sector three hops along is
+//still a sector this ship is on its way to.
+static bool RouteCrossesCluster(IshipIGC* pship, ImodelIGC* pmodelPlan, IclusterIGC* pclusterMarked)
+{
+    IwarpIGC*    pwarpExit = pship->GetWaypointWarp()->GetDestination();
+    IclusterIGC* pclusterNext = pwarpExit->GetCluster();
+
+    if (pclusterNext == pclusterMarked)
+        return true;
+
+    IclusterIGC* pclusterTarget = pship->GetMission()->GetIgcSite()->GetCluster(pship, pmodelPlan);
+
+    //Where it is going is not somewhere it can be routed around, and once it is there the
+    //rest of the trip takes no more alephs.
+    if ((pclusterTarget == NULL) || (pclusterTarget == pclusterMarked) || (pclusterNext == pclusterTarget))
+        return false;
+
+    PathList* ppath = FindRouteList(pclusterNext,
+                                    pwarpExit->GetPosition(),
+                                    pship->GetSide(),
+                                    pmodelPlan,
+                                    pship->GetPilotType() < c_ptCarrier);
+    if (!ppath)
+        return false;
+
+    bool bCrosses = false;
+    for (PathLink* pl = ppath->first(); (pl != NULL) && !bCrosses; pl = pl->next())
+        bCrosses = (pl->data().pwarp->GetDestination()->GetCluster() == pclusterMarked);
+
+    delete ppath;
+    return bCrosses;
+}
+
+//The first sector along ppath, other than the one it is going to, that pside has marked
+//dangerous - or NULL if it crosses none.
+static IclusterIGC* FirstMarkedCluster(PathList* ppath, IsideIGC* pside, IclusterIGC* pclusterTarget)
+{
+    if (ppath == NULL)
+        return NULL;
+
+    for (PathLink* pl = ppath->first(); (pl != NULL); pl = pl->next())
+    {
+        IclusterIGC*    pcluster = pl->data().pwarp->GetDestination()->GetCluster();
+
+        if ((pcluster != pclusterTarget) && (pcluster->GetHighlight(pside->GetObjectID()) == c_chDanger))
+            return pcluster;
+    }
+
+    return NULL;
+}
+
+//Have a drone say what the side's danger marks are doing to its route, if that is news:
+//that it is going round a marked sector, or - with a voice line, since the chat alone is
+//easy to miss - that there is no way round one and it is about to fly through.
+//
+//Called whenever a drone commits to an aleph, which covers every new order and every leg,
+//and for all of the side's drones when a sector is marked. The route looked at is the one
+//GotoPlan flies (FindRouteList from where the ship is), and "would otherwise have crossed"
+//is the same search with the marks ignored. The sector the drone is going to does not
+//count: being sent somewhere is an instruction to arrive there.
+static void AnnounceDangerRoute(IshipIGC* pship)
+{
+    if (pship->GetPilotType() >= c_ptPlayer)
+        return;
+
+    CFSShip*        pfsShip  = (CFSShip*)(pship->GetPrivateData());
+    IsideIGC*       pside    = pship->GetSide();
+    IclusterIGC*    pcluster = pship->GetCluster();
+    ImodelIGC*      pmodelPlan = pship->GetCommandTarget(c_cmdPlan);
+
+    if ((pfsShip == NULL) || (pside == NULL))
+        return;
+
+    //A rip does not fly the route, so nothing on it matters.
+    IclusterIGC*    pclusterTarget = (pcluster && pmodelPlan && !pship->fRipcordActive())
+                                     ? pship->GetMission()->GetIgcSite()->GetCluster(pship, pmodelPlan)
+                                     : NULL;
+
+    if ((pclusterTarget == NULL) || (pclusterTarget == pcluster))
+    {
+        pfsShip->SetDangerRouteNotice(CFSShip::drnNone, NULL, NULL);
+        return;
+    }
+
+    bool    bCoward = (pship->GetPilotType() < c_ptCarrier);
+    const Vector&   position = pship->GetPosition();
+
+    PathList*       ppath = FindRouteList(pcluster, position, pside, pmodelPlan, bCoward);
+    IclusterIGC*    pclusterForced = FirstMarkedCluster(ppath, pside, pclusterTarget);
+    delete ppath;
+
+    IclusterIGC*    pclusterAvoided = NULL;
+    if (pclusterForced == NULL)
+    {
+        //The route it would take if nothing were marked, by the same steps FindRouteList
+        //takes: friendly space first if it is a coward, then anywhere.
+        PathList*   ppathUnmarked = bCoward
+                                    ? FindPathList(pcluster, position, pside, pmodelPlan, true, false)
+                                    : NULL;
+        if (ppathUnmarked == NULL)
+            ppathUnmarked = FindPathList(pcluster, position, pside, pmodelPlan, false, false);
+
+        pclusterAvoided = FirstMarkedCluster(ppathUnmarked, pside, pclusterTarget);
+        delete ppathUnmarked;
+    }
+
+    char    szMessage[128];
+    if (pclusterForced)
+    {
+        if (!pfsShip->SetDangerRouteNotice(CFSShip::drnForced, pmodelPlan, pclusterForced))
+            return;
+
+        sprintf_s(szMessage, "No way around %s - going through the marked sector.", pclusterForced->GetName());
+        pship->GetMission()->GetIgcSite()->SendChat(pship, CHAT_TEAM, pside->GetObjectID(),
+                                                     droneAintGonnaWorkSound, szMessage);
+    }
+    else if (pclusterAvoided)
+    {
+        if (!pfsShip->SetDangerRouteNotice(CFSShip::drnRerouted, pmodelPlan, pclusterAvoided))
+            return;
+
+        sprintf_s(szMessage, "Rerouting around %s (marked sector).", pclusterAvoided->GetName());
+        pship->GetMission()->GetIgcSite()->SendChat(pship, CHAT_TEAM, pside->GetObjectID(),
+                                                     droneEnemyOnScopeSound, szMessage);
+    }
+    else
+        pfsShip->SetDangerRouteNotice(CFSShip::drnNone, NULL, NULL);
+}
+
+//Tell every drone of pside whose route runs through pclusterMarked to choose a new one.
+//Players route themselves and are left alone. What the drones say about it is
+//AnnounceDangerRoute's, once the mark is in place.
+static void ReplanRoutesThrough(IsideIGC* pside, IclusterIGC* pclusterMarked)
+{
+    for (ShipLinkIGC* psl = pside->GetShips()->first(); (psl != NULL); psl = psl->next())
+    {
+        IshipIGC* pshipDrone = psl->data();
+
+        if (pshipDrone->GetPilotType() >= c_ptPlayer)
+            continue;
+
+        ImodelIGC* pmodelPlan = pshipDrone->GetCommandTarget(c_cmdPlan);
+
+        //No committed aleph means it is not partway along a route between sectors: there
+        //is no decision here for the mark to overturn.
+        if (!pmodelPlan || !pshipDrone->GetWaypointWarp() || !pshipDrone->GetCluster())
+            continue;
+
+        if (!RouteCrossesCluster(pshipDrone, pmodelPlan, pclusterMarked))
+            continue;
+
+        pshipDrone->ReplanRoute();
+    }
+}
+
 /*-------------------------------------------------------------------------
  * OnAppMessage
  *-------------------------------------------------------------------------
@@ -4836,14 +5521,14 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       pMission   = pfsMission->GetIGCMission();
   }
 
-  ttPreHandler.Stop("...for message type %s from %s", g_rgszMsgNames[pfm->fmid],
+  ttPreHandler.Stop("...for message type %s from %s", GetMessageName(pfm->fmid),
                     pfsPlayer ? pfsPlayer->GetName() : "<unknown>");
 
   if (!pfsPlayer && (pfm->fmid != FM_C_LOGONREQ))
   {
     _AGCModule.TriggerEvent(NULL, AllsrvEventID_MsgFromUnknownPlayer, "", -1, -1, -1, 2,
         "DPNID", VT_I4, cnxnFrom.GetID(), // pkk - Returns DPNID (DirectPlay network identifier)
-        "MsgName", VT_LPSTR, g_rgszMsgNames[pfm->fmid]); // pkk - This should return FedSrvMsgID text, but somehow it doesn't
+        "MsgName", VT_LPSTR, GetMessageName(pfm->fmid)); // pkk - This should return FedSrvMsgID text, but somehow it doesn't
   }
   else
   switch(pfm->fmid)
@@ -4918,8 +5603,9 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       if (!pfsMission)
         break;
 
-      TrapHackBoot(pfmChat->cbMessage >= 0);
+      TrapHackBoot(FM_VAR_TEXT_OK(pfmChat, Message));
       TrapHackBoot(pfmChat->ibMessage == sizeof(FMD_CS_CHATMESSAGE));
+      TrapHackBoot(IsChatTarget(pfmChat->cd.chatTarget));
 
 	  // BT - STEAM - Send the message up to the lobby for logging.
 	  ZString targetName;
@@ -4965,7 +5651,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 				  break;
 
 			  case CHAT_WING:
-				  targetName = "Wing: " + pfsPlayer->GetIGCShip()->GetWingID();
+				  targetName = ZString("Wing: ") + ZString((int)pfsPlayer->GetIGCShip()->GetWingID());
 				  break;
 
 			  case CHAT_TEAM:
@@ -4974,7 +5660,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
 			  case CHAT_ALL_SECTOR:
 			  case CHAT_FRIENDLY_SECTOR:
-				  targetName = pfsPlayer->GetCluster()->GetName();
+				  targetName = pfsPlayer->GetCluster() ? pfsPlayer->GetCluster()->GetName() : "No sector";
 				  break;
 
 			  case CHAT_LEADERS:
@@ -5018,6 +5704,9 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
       if (pfmChat->cbMessage > 0)
 	  {
+        if (IsLocalTestServer() && DoLocalTestCommand(pfsPlayer, FM_VAR_REF(pfmChat, Message)))
+          bForward = false;
+        else
 #ifdef _TEST
         //If you are going to cheat ... make it a public cheat
         if (DoCheatCode(pfsPlayer, FM_VAR_REF(pfmChat, Message)))  //Imago 7/8/09 only link this in debug builds
@@ -5161,6 +5850,36 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
             }
           }
 
+          // the main menu has the first three as well, and the player menus have #owner
+          if (pfmChat->cbMessage > 0)
+          {
+            const char* szCommand = FM_VAR_REF(pfmChat, Message);
+            const ShipID shipidSender = pfsPlayer->GetShipID();
+            if (pfsMission->IsWaitingRoom() && (_stricmp(szCommand, "#command") == 0 || _stricmp(szCommand, "#decline") == 0))
+            {
+              pfsMission->SetCommandWish(pfsPlayer, _stricmp(szCommand, "#command") == 0);
+              bForward = false;
+            }
+            else if (pfsMission->IsWaitingRoom() && _stricmp(szCommand, "#ready") == 0)
+            {
+              pfsMission->ConfirmReady(pfsPlayer);
+              bForward = false;
+            }
+            else if (pfsMission->IsWaitingRoom() && pfsMission->DoTeamCommand(pfsPlayer, szCommand))
+              bForward = false;
+            else if (pfsMission->IsOwnedByPlayer() && _strnicmp(szCommand, "#owner ", 7) == 0)
+            {
+              CFSPlayer* pfsNew = pfsMission->FindPlayer(szCommand + 7);
+              if (pfsMission->GetOwner() != pfsPlayer)
+                pfsMission->GetSite()->SendChat(NULL, CHAT_INDIVIDUAL_NOFILTER, shipidSender, NA, "Only the owner can pass the game on.");
+              else if (!pfsNew)
+                pfsMission->GetSite()->SendChatf(NULL, CHAT_INDIVIDUAL_NOFILTER, shipidSender, NA, "Nobody in this game is called %.40s.", szCommand + 7);
+              else
+                pfsMission->PassOwner(pfsPlayer, pfsNew);
+              bForward = false;
+            }
+          }
+
           if ((pfsPlayer->GetSide()->GetObjectID() >= 0) && (pfsMission->GetStage() == STAGE_STARTED))
           {
               if (pfmChat->cbMessage > strlen("#resign") && _strnicmp(FM_VAR_REF(pfmChat, Message), "#resign", strlen("#resign")) == 0)
@@ -5195,7 +5914,8 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
               }
 			   // yp Your_Persona bug98 (toggle auto accept after game launch) aug-3-2006
 			   // mmf changed this from GetOwner to GetLeader
-			  else if(pfsMission->GetLeader(pfsPlayer->GetSide()->GetObjectID()) == pfsPlayer && pfmChat->cbMessage > strlen("#autoaccept") && _strnicmp(FM_VAR_REF(pfmChat, Message), "#autoaccept", strlen("#autoaccept")) == 0)
+			  // in a waiting room, DoTeamCommand did that for the match after it
+			  else if(!pfsMission->IsWaitingRoom() && pfsMission->GetLeader(pfsPlayer->GetSide()->GetObjectID()) == pfsPlayer && pfmChat->cbMessage > strlen("#autoaccept") && _strnicmp(FM_VAR_REF(pfmChat, Message), "#autoaccept", strlen("#autoaccept")) == 0)
               {
 				pfsMission->SetAutoAccept(pfsPlayer->GetSide(),!pfsMission->GetAutoAccept(pfsPlayer->GetSide()));
                 bForward = true;
@@ -5225,7 +5945,8 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 			    // mmf send message to self
 				// KGJV #110 added #mutiny
 				pfsMission->GetSite()->SendChatf(NULL, CHAT_INDIVIDUAL_NOFILTER, pfsPlayer->GetIGCShip()->GetObjectID(),
-					NA, "#draw | #resign | #autoaccept | #autobalance [1|2|a|n] | #ban | #mutiny");
+					NA, "%s#draw | #resign | #autoaccept | #autobalance [1|2|a|n] | #ban | #mutiny", pfsMission->IsWaitingRoom() ? "#ready | #command | #decline | #team [number or name, or any] | #join [player] | #accept [player] | #reject [player] | #owner [player] | "
+						: pfsMission->IsOwnedByPlayer() ? "#owner [player] | " : "");
 				bForward = false;
 			  }
           }
@@ -5239,7 +5960,13 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 			  {
 			    CFSMission * pfsMission = pfsPlayer->GetMission();
 				if (STAGE_NOTSTARTED == pfsMission->GetStage() || STAGE_STARTING == pfsMission->GetStage())
-					pfsMission->StartCountdown(1);
+				{
+					const ZString strBlockers = STAGE_NOTSTARTED == pfsMission->GetStage() ? pfsMission->PressStart(1) : ZString();
+					if (!strBlockers.IsEmpty())
+						pfsMission->RefuseStart(pfsPlayer, strBlockers);
+					else
+						pfsMission->StartCountdown(1);
+				}
 			  }
 #endif
 		  }
@@ -5298,7 +6025,23 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
           break;
 
       CASTPFM(pfmBuoy, CS, CHATBUOY, pfm);
+      TrapHackBoot(FM_VAR_TEXT_OK(pfmBuoy, Message));
+      TrapHackBoot(pMission->GetCluster(pfmBuoy->db.clusterID));
+      TrapHackBoot(IsChatTarget(pfmBuoy->cd.chatTarget));
       pfmBuoy->cd.sidSender = pfsPlayer->GetIGCShip()->GetObjectID();
+
+      //Buoy IDs are the server's to hand out, because an ID has to name the same buoy
+      //here and on every client. A client can name a buoy this mission already holds -
+      //re-issuing an order against a waypoint that is already up - and that one keeps its
+      //ID, since it is that same buoy. Anything else was minted from the sender's own
+      //provisional range (ImissionIGC::GenerateProvisionalBuoyID) and gets a real ID
+      //stamped on it here, before the message is read or passed on, so that the buoy the
+      //server builds, the one echoed to the rest of the side, and the one the following
+      //ORDER_CHANGE names are all the same buoy.
+      //The same goes for one that no ship of the sender's side is using.
+      IbuoyIGC* pbuoyNamed = pfsMission->GetIGCMission()->GetBuoy(pfmBuoy->db.buoyID);
+      if (pbuoyNamed == NULL || !MayOrderTo(pfsPlayer->GetIGCShip(), pbuoyNamed))
+          pfmBuoy->db.buoyID = pfsMission->GetIGCMission()->GenerateNewBuoyID();
 
       ForwardChatMessage(pfsMission, pfsPlayer, pfm,
                          &(pfmBuoy->cd),
@@ -5321,7 +6064,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       CASTPFM(pfmSW, CS, SET_WINGID, pfm);
 
       //TrapHackBoot(pfmSW->wingID >= 0);  //Imago commented 7/10 #91
-      TrapHackBoot(pfmSW->wingID < c_widMax);
+      TrapHackBoot(IsWingNumber(pfmSW->wingID));
 
       CFSShip*  pfsShip = CFSShip::GetShipFromID(pfmSW->shipID);
       if (pfsShip)
@@ -5366,6 +6109,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       CASTPFM(pfmRequest, CS, REQUEST_MONEY, pfm);
 
       TrapHackBoot(pfmRequest->amount > 0);
+      TrapHackBoot(pMission->GetHullType(pfmRequest->hidFor));
 
       if (!pfsPlayer->DecrementChatBudget(true))
       {
@@ -5386,7 +6130,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
               {
                   CFSShip*  pfsship = (CFSShip*)(pship->GetPrivateData());
 
-                  if (pfsship->GetMoney() > moneyMax)
+                  if (pfsship->IsPlayer() && pfsship->GetMoney() > moneyMax) // a drone can't answer
                   {
                       moneyMax = pfsship->GetMoney();
                       pshipAD = pship;
@@ -5420,18 +6164,31 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       ImagazineIGC*   pmagazine = (ImagazineIGC*)(dm.pLauncher->GetMountedPart(ET_Magazine, 0));
       if (pmagazine)
       {
-          TrapHackBoot(pmagazine->GetAmount() > 0);
+          if (pmagazine->GetAmount() <= 0)
+              break; // their game can count one more than there is, so this isn't a hack
 
           //Speed hack ... use the player's cluster if appropriate and the cluster from the missile
           //message if not.
           IclusterIGC*  pcluster = pfsPlayer->GetCluster();
           if ((!pcluster) || (pcluster->GetObjectID() != pfmFireMissile->clusterID))
+          {
+            if (!pfsPlayer->WasJustInSector(pfmFireMissile->clusterID))
+              break; // they fired before they left a sector, but not two sectors ago
             pcluster = pMission->GetCluster(pfmFireMissile->clusterID);
+          }
 
           TrapHackBoot (pcluster);
 
+          //The shot can be a little late, but not from the future
+          if (g.timeNow < pfmFireMissile->timeFired)
+              pfmFireMissile->timeFired = g.timeNow;
+
           Time  timeFudge = pfmFireMissile->timeFired + 0.5f;
           pfmFireMissile->bDud = (timeFudge < pmagazine->GetTimeLoaded());
+
+          const Time  timeEarliest = g.timeNow - 5.0f;
+          if (pfmFireMissile->timeFired < timeEarliest)
+              pfmFireMissile->timeFired = timeEarliest;
 
           {
               if (pfmFireMissile->bDud)
@@ -5444,7 +6201,13 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
           dm.pmissiletype = pmagazine->GetMissileType();
           assert (dm.pmissiletype);
 
-          int                   iNumMissiles = pfmFireMissile->cbmissileLaunchData / sizeof(MissileLaunchData);
+          //A rack can't fire more than it holds. The client's count can be ahead of ours for a moment, so leave the extra missiles out
+          //here and in what the others get, instead of refusing the message.
+          int                   iNumMissiles = GetMissilesToFire(pfmFireMissile->cbmissileLaunchData / sizeof(MissileLaunchData),
+                                                                 pmagazine->GetAmount());
+          if (iNumMissiles == 0)
+              break;
+          pfmFireMissile->cbmissileLaunchData = iNumMissiles * sizeof(MissileLaunchData);
           MissileLaunchData*    pMissileLaunchData = (MissileLaunchData*) (FM_VAR_REF(pfmFireMissile, missileLaunchData));
           pfmFireMissile->missiletypeID = dm.pmissiletype->GetObjectID();
 
@@ -5465,8 +6228,10 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
           }
 
           dm.pCluster = pcluster;
+          pfmFireMissile->lock = GetUsableLock(pfmFireMissile->lock);
           dm.lock = pfmFireMissile->lock;
 
+          //These are turned round so that a value that isn't a number is replaced too
           for (int i = 0; i < iNumMissiles; i++)
           {
               {
@@ -5474,7 +6239,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
                     float   d2 = d * d;
                    // if (d2 > 20.0f)  // mmf 10/07 raised threshold from 10 to 20, we are not doing much with this info atm anyway - Removed debugging - Imago 9/10
                         //debugf("missile position error %f %s\n", d2, pfsPlayer->GetName());
-                    if ((d2 < 0.0f) || (d2 > 200.0f * 200.0f))
+                    if (!(d2 <= 200.0f * 200.0f))
                         pMissileLaunchData[i].vecPosition = position;
               }
               {
@@ -5482,12 +6247,12 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
                     float   d2 = d * d;
                     //if (d2 > 20.0f) // mmf 10/07 raised threshold from 10 to 20, we are not doing much with this info atm anyway - Removed debugging - Imago 9/10
                         //debugf("missile velocity error %f\n", d2);
-                    if ((d2 < 0.0f) || (d2 > 100.0f * 100.0f))
+                    if (!(d2 <= 100.0f * 100.0f))
                         pMissileLaunchData[i].vecVelocity = velocity;
               }
               {
                     float   d2 = pMissileLaunchData[i].vecForward * pMissileLaunchData[i].vecForward;
-                    if ((d2 < 0.95f * 0.95f) || (d2 > 1.05f * 1.05f))
+                    if (!((d2 >= 0.95f * 0.95f) && (d2 <= 1.05f * 1.05f)))
                         pMissileLaunchData[i].vecForward = myOrientation.GetForward();
               }
 
@@ -5503,6 +6268,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
           //Tell everyone else to fire
           g.fm.ForwardMessage(GetGroupSectorFlying(pcluster), pfmFireMissile, FM_GUARANTEED);
+          pfsMission->GetLooks().SendMissiles(dm.pLauncher, dm.pTarget, pfmFireMissile);
 
           pmagazine->SetTimeFired(pfmFireMissile->timeFired);
           pmagazine->SetLock(0.0f);
@@ -5520,7 +6286,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
       CASTPFM(pfmAutoDonate, C, AUTODONATE, pfm);
 
-      TrapHackBoot(pfmAutoDonate >= 0);
+      TrapHackBoot(pfmAutoDonate->amount >= -1); // -1 is the commander's switch, see below
       //TrapHackBoot(pfsPlayer->GetMoney() >= pfmAutoDonate->amount);
 
 	  // Can't donate more than we have.
@@ -5529,6 +6295,8 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
       IsideIGC* pside = pfsPlayer->GetSide();
 	  SideID    sideID = pside->GetObjectID();
+	  if (!IsTeamNumber(sideID) || !pfsMission->GetLeader(sideID))
+		  break; // nobody to donate to
 	  if (pfmAutoDonate->amount==-1 && pfsMission->GetLeader(sideID)!=pfsPlayer)
 		  TrapHackBoot(false); // only leader can toggle someone donation
 
@@ -5623,6 +6391,8 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       assert (pShip);
 
       TrapHackBoot(pShip->GetParentShip() == NULL);
+
+      TrapHackBoot(IsDispenserSlot(pfmFireExpendable->et));
 
       IdispenserIGC*        pdispenser = (IdispenserIGC*)(pShip->GetMountedPart(pfmFireExpendable->et, 0));
       if (pdispenser)
@@ -5796,7 +6566,8 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       g.fm.ForwardMessage(pfsPlayer->GetConnection(), pfm, FM_GUARANTEED);
 
 	  // BT - STEAM
-	  SteamGameServer()->EndAuthSession(CSteamID(pfsPlayer->GetConnection()->GetSteamID()));
+	  EndSteamSession(cnxnFrom.GetSteamID());
+	  cnxnFrom.SetSteamID(0); // they may log on again before this connection is gone, and that session isn't ours to end
 
       delete pfsPlayer; //need to delete here, instead of in OnDestroyConnection, so we can tell when we get there whether it was a dropped connection
     }
@@ -5804,8 +6575,11 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
     case FM_C_LOGONREQ:
     {
-      CQLogonStats * pquery = new CQLogonStats(GotLogonDetails);
-      CQLogonStatsData * pqd = pquery->GetData();
+      if (pfsPlayer)
+        break; // they already are
+      if (g.bUseSteamAuthentication && cnxnFrom.GetLogonPending())
+        break; // one question to Steam at a time
+
       if (NULL != g.pServerCounters)
         g.pServerCounters->cLoginAttempts++;
 
@@ -5814,16 +6588,16 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       bool fRetry = false;
 
       // sanity check the message
-      TrapHackBootNoPlayer(NULL != FM_VAR_REF(pfmLogon, CharacterName)
-          && NULL != memchr(FM_VAR_REF(pfmLogon, CharacterName), 0, c_cbName));
+      TrapHackBootNoPlayer(NULL != FM_VAR_TEXT(pfmLogon, CharacterName, c_cbName));
       TrapHackBootNoPlayer(NULL == FM_VAR_REF(pfmLogon, MissionPassword)
-          || NULL != memchr(FM_VAR_REF(pfmLogon, MissionPassword), 0, c_cbGamePassword));
-      TrapHackBootNoPlayer(NULL != FM_VAR_REF(pfmLogon, CDKey)
-          && NULL != memchr(FM_VAR_REF(pfmLogon, CDKey), 0, c_cbCDKey));
+          || NULL != FM_VAR_TEXT(pfmLogon, MissionPassword, c_cbGamePassword));
+      TrapHackBootNoPlayer(NULL != FM_VAR_TEXT(pfmLogon, CDKey, c_cbCDKey));
 
       if (pfmLogon->fedsrvVer == MSGVER)
       { // ok, they have the right version of the client
         // Now we need to look them up to make sure they logged in
+        CQLogonStats * pquery = new CQLogonStats(GotLogonDetails); // it deletes itself after GotLogonDetails
+        CQLogonStatsData * pqd = pquery->GetData();
 
         bool fValid = false; // whether we have a valid character
         LPBYTE pZoneTicket = (LPBYTE) FM_VAR_REF(pfmLogon, ZoneTicket);
@@ -5903,20 +6677,23 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         lstrcpy(pqd->szCDKey, FM_VAR_REF(pfmLogon, CDKey));
         pqd->fValid = fValid;
         pqd->dwConnectionID = cnxnFrom.GetID();
+        cnxnFrom.SetLogonPending(true); // until GotLogonDetails
 
 		// BT - STEAM
 		if (g.bEnforceSteamDRM == true && strcmp(pqd->szCDKey, g.szBotAuthenticationGuid) != 0)
 		{
-			Strcpy(pqd->szDrmHash, pfmLogon->drmHash);
+			// a missing or damaged hash is empty here, and fails the check below
+			Strcpy(pqd->szDrmHash, GetMessageText(*pfmLogon, pfmLogon->drmHash - reinterpret_cast<const char *>(pfmLogon),
+				sizeof(pfmLogon->drmHash), sizeof(pqd->szDrmHash)));
 			pqd->steamID = pfmLogon->steamID;
 
 			int tokenCRC = 0;
 
-			if(pfmLogon->steamAuthTicketLength < sizeof(pfmLogon->steamAuthTicket))
+			if(pfmLogon->steamAuthTicketLength <= sizeof(pfmLogon->steamAuthTicket))
 				tokenCRC = MemoryCRC(pfmLogon->steamAuthTicket, pfmLogon->steamAuthTicketLength);
 
-			// BT - STEAM - Enable anyone in the Microsoft Allegiance - Developer group to connect to the game server with any client.
-			if (CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pqd->steamID) == false)
+			// An administrator may connect with any client. Steam confirms below that it is them.
+			if (!(g.bUseSteamAuthentication && IsAdministratorID(pqd->steamID)))
 			{
 				DrmVerifier drmVerifier;
 				if (drmVerifier.CheckDrm(tokenCRC, pqd->szDrmHash) == false)
@@ -5946,18 +6723,29 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 			// the steam security.
 			&& strcmp(pqd->szCDKey, g.szBotAuthenticationGuid) != 0)
 		{
-			memcpy(pqd->steamAuthTicket, pfmLogon->steamAuthTicket, pfmLogon->steamAuthTicketLength);
-			pqd->steamAuthTicketLength = pfmLogon->steamAuthTicketLength;
+			static_assert(sizeof(pqd->steamAuthTicket) >= sizeof(pfmLogon->steamAuthTicket), "a ticket has to fit");
+			pqd->steamAuthTicketLength = GetSteamTicketSize(*pfmLogon);
+			memcpy(pqd->steamAuthTicket, pfmLogon->steamAuthTicket, pqd->steamAuthTicketLength);
 			pqd->steamID = pfmLogon->steamID;
 
 			CSteamValidation *steamValidation = new CSteamValidation(g.idReceiveThread, pqd->characterID, pquery, pqd);
 			DWORD threadID;
-			CreateThread(NULL, 0, LogonThread, steamValidation, 0, &threadID);
+			HANDLE hThread = CreateThread(NULL, 0, LogonThread, steamValidation, 0, &threadID);
+			if (hThread)
+				CloseHandle(hThread); // it ends by itself
+			else
+			{
+				delete steamValidation;
+				pqd->fValid = false;
+				pqd->fRetry = true;
+				Strcpy(pqd->szReason, "The server is too busy to check your logon. Please try again.");
+				PostThreadMessage(g.idReceiveThread, wm_sql_querydone, (WPARAM)NULL, (LPARAM)pquery);
+			}
 		}
 		else
 		{
 			if (strlen(pqd->szPassword) == 0)
-				strcpy(pqd->szPassword, "PORKPORKPORK1234");
+				strcpy(pqd->szPassword, c_szNoPassword);
 
 			ZString responseText("Bypassed Login");
 
@@ -6006,6 +6794,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
 				PostThreadMessage(g.idReceiveThread, wm_sql_querydone, (WPARAM)NULL, (LPARAM)logonDetailsQuery);
 			}
+			delete pquery; // another one finishes this logon
 		}
 
 		//DWORD threadID;
@@ -6052,24 +6841,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       {
         if (NULL != g.pServerCounters)
           g.pServerCounters->cLoginsFailed++;
-        char szVerError[350];
-
-        if (pfmLogon->fedsrvVer < MSGVER)
-          wsprintf(szVerError, "The server you are trying to play on has a newer version than you.  "
-            "Please go play online to get the latest auto-update.  If this doesn't work, try deleting "
-            "the file 'filelist.txt' from the install directory and restarting the application.");
-        else /* if (pfmLogon->fedsrvVer > MSGVER) */
-        {
-#if defined(ALLSRV_STANDALONE)
-          wsprintf(szVerError, "The server you are trying to play on is out-of-date.  Find another server "
-            "or contact the server's owner and tell them to auto-update by connecting to the zone match-making "
-            "service.  If that doesn't work, have the server's owner try deleting "
-            "the file 'filelist.txt' from the install directory and restarting the server.");
-#else
-          wsprintf(szVerError, "The server you are trying to play on is out-of-date.  The Zone needs to update their game server(s).  Please try again later.");
-#endif
-        }
-        assert(lstrlen(szVerError) < sizeof(szVerError));
+        const char * szVerError = GetVersionRefusal(pfmLogon->fedsrvVer, MSGVER);
         _AGCModule.TriggerEvent(NULL, AllsrvEventID_BadClientVersion, "", -1, -1, -1, 2,
             "ServerVer", VT_I4, MSGVER,
             "ClientVer", VT_I4, pfmLogon->fedsrvVer);
@@ -6109,7 +6881,9 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
               IpartTypeIGC* ppt = pMission->GetPartType(oid);
               assert(ppt);
               short amount = pfsPlayer->GetTreasureAmount();
+              const Money bonusPaid = pfsPlayer->GetTreasureBonusPaid();
 
+              const PlayerCash before = pfsPlayer->GetCash();
               if (pfmTA->mountID != c_mountNA)
               {
                   TrapHackBoot(pfsPlayer->GetIGCShip()->GetHullType()->CanMount(ppt, pfmTA->mountID));
@@ -6118,10 +6892,13 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
                   if (ppart)
                   {
                       TrapHackBoot(ppart->GetPartType() == ppt);
+                      const Money bonusBefore = ppart->GetBonusPaid();
                       ppart->SetAmount(ppart->GetAmount() + amount);
+                      ppart->SetBonusPaid(bonusBefore + bonusPaid);
                   }
-                  else
-                    pfsPlayer->GetIGCShip()->CreateAndAddPart(ppt, pfmTA->mountID, amount);
+                  else if (IpartIGC* ppartNew = pfsPlayer->GetIGCShip()->CreateAndAddPart(ppt, pfmTA->mountID, amount))
+                      ppartNew->SetBonusPaid(bonusPaid);
+                  pfsPlayer->LogBonusCash("picked up a part", before, pfsPlayer->GetCash());
 
                   IclusterIGC*  pcluster = pfsPlayer->GetIGCShip()->GetCluster();
                   if (pcluster)
@@ -6139,8 +6916,11 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
               else if (pfsPlayer->GetIGCShip()->GetCluster())
               {
                   CreateTreasure(g.timeNow, pfsPlayer->GetIGCShip(), amount, ppt,
-                                 pfsPlayer->GetIGCShip()->GetPosition(), 25.0f, 120.0f);
+                                 pfsPlayer->GetIGCShip()->GetPosition(), 25.0f, 120.0f)->SetBonusPaid(bonusPaid);
               }
+
+              if (pfsPlayer->GetIGCShip()->GetCluster())
+                  pfsPlayer->MakeRoomForPart(pfmTA->mountID);
           }
 
           pfsPlayer->SetTreasureObjectID(NA);
@@ -6180,23 +6960,19 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       TrapHackBoot(pfmBuyLoadout->cbloadout <= c_cbLoadout);
 
 
-      // refund the cost for the player's current ship
-      Money cost = -pfsPlayer->GetIGCShip()->GetValue();
+      const Money moneyBefore = pfsPlayer->GetMoney();
 
       IhullTypeIGC* phtOld = pfsPlayer->GetIGCShip()->GetBaseHullType();
 
-      // buy what we can of the new ship
-      bool bBoughtEverything = pfsPlayer->GetIGCShip()->PurchaseShipLoadout(pfmBuyLoadout->cbloadout,
-                                                                            (const ShipLoadout*)(FM_VAR_REF(pfmBuyLoadout, loadout)));
+      // refund the old ship, and buy what we can of the new one
+      bool bBoughtEverything = false;
+      bool bAfforded = pfsPlayer->BuyShipLoadout(pfmBuyLoadout->cbloadout, (const ShipLoadout*)(FM_VAR_REF(pfmBuyLoadout, loadout)), &bBoughtEverything);
+      TrapHackBoot(bAfforded);
 
-      // add up the cost of the new ship
-      cost += pfsPlayer->GetIGCShip()->GetValue();
-
-      // spend the money, if any
+      // what that cost in normal money
+      Money cost = moneyBefore - pfsPlayer->GetMoney();
       if (cost != 0)
       {
-        TrapHackBoot(pfsPlayer->GetMoney() >= cost);
-        pfsPlayer->SetMoney(pfsPlayer->GetMoney() - cost);
 
         //Debit the player's money to all other player's on the side
         //(the player has already deducted the change and will ignore this)
@@ -6244,7 +7020,8 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
           }
 	  }//end #145
 
-      bool bLaunch = pfmBuyLoadout->fLaunch && bBoughtEverything;        
+      bool bLaunch = pfmBuyLoadout->fLaunch && bBoughtEverything && pfsMission->CanLaunchNow();
+      pfsPlayer->SetLaunchDoor(bLaunch && pfsMission->HasFeature(Feature::LaunchDoor) ? pfmBuyLoadout->door : c_nextDoor);
 
       // tell the client what happened
       BEGIN_PFM_CREATE(g.fm, pfmBuyLoadoutAck, S, BUY_LOADOUT_ACK)
@@ -6315,6 +7092,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
             IpartIGC*       ppart = pfsPlayer->GetIGCShip()->GetMountedPart(pfmDropPart->et, pfmDropPart->mount);
             if (ppart)
             {
+                const PlayerCash before = pfsPlayer->GetCash();
                 pfmDropPart->shipID = pfsPlayer->GetShipID();
                 g.fm.ForwardMessage(GetGroupSectorFlying(pcluster), pfmDropPart, FM_GUARANTEED);
 
@@ -6327,15 +7105,39 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
                 }
 
                 ppart->Terminate();
+                pfsPlayer->LogBonusCash("dropped a part", before, pfsPlayer->GetCash());
             }
         }
     }
     break;
 
+    case FM_C_DROP_CASH:
+    {
+        IshipIGC* pship = pfsPlayer->GetIGCShip();
+        if (!pfsMission || pfsMission->GetStage() != STAGE_STARTED || pship->GetSide()->GetObjectID() < 0
+            || pship->GetParentShip() || !pship->GetCluster())
+            break;
+
+        CASTPFM(pfmDropCash, C, DROP_CASH, pfm);
+        TrapHackBoot(pfmDropCash->slot >= 0 && pfmDropCash->slot < c_cCashSlots);
+
+        // it may have moved or gone since the player asked
+        if (pfmDropCash->amount > 0 && pship->GetCash(pfmDropCash->slot) == pfmDropCash->amount)
+            pfsPlayer->ThrowOutCash(pfmDropCash->slot);
+    }
+    break;
+
+    case FM_C_LOOT_SETTING:
+    {
+        CASTPFM(pfmLoot, C, LOOT_SETTING, pfm);
+        pfsPlayer->SetContributesLoot(pfmLoot->bContribute);
+    }
+    break;
+
     case FM_C_SUICIDE:
     {
-      // Only allow if player can cheat or is a child ship
-      if (!(pfsPlayer->GetIGCShip()->GetParentShip() || pfsPlayer->CanCheat()))
+      // Only allow if player can cheat or is a child ship, or for the scripted test on a private test server
+      if (!(pfsPlayer->GetIGCShip()->GetParentShip() || pfsPlayer->CanCheat() || IsLocalTestServer()))
         break;
 
       // Mission must be started
@@ -6417,44 +7219,39 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
     }
     break;
 
-    case FM_C_VIEW_CLUSTER:
+    case FM_C_LOOK_SECTOR:
     {
-        if (pfsPlayer->GetIGCShip()->GetStation())
-        {
-            CASTPFM(pfmViewCluster, C, VIEW_CLUSTER, pfm);
-
-            IclusterIGC*    pcluster;
-            if (pfmViewCluster->clusterID != NA)
-            {
-                pcluster = pMission->GetCluster(pfmViewCluster->clusterID);
-
-                TrapHackBoot(pcluster);
-
-                BEGIN_PFM_CREATE(g.fm, pfmVC, S, VIEW_CLUSTER)
-                END_PFM_CREATE
-
-                pfmVC->clusterID = pfmViewCluster->clusterID;
-
-                pfmVC->bUsePosition = false;
-                if (pfmViewCluster->otTarget != NA)
-                {
-                    ImodelIGC*  ptarget = pMission->GetModel(pfmViewCluster->otTarget, pfmViewCluster->oidTarget);
-                    if (ptarget && (ptarget->GetCluster() == pcluster) && ptarget->SeenBySide(pfsPlayer->GetSide()))
-                    {
-                        pfmVC->bUsePosition = true;
-                        pfmVC->position = ptarget->GetPosition();
-                    }
-                }
-
-                g.fm.SendMessages(pfsPlayer->GetConnection(), FM_GUARANTEED, FM_FLUSH);
-            }
-            else
-                pcluster = NULL;
-
-            pfsPlayer->SetCluster(pcluster, true);
-        }
+      if (!pfsMission)
+        break;
+      CASTPFM(pfmLook, C, LOOK_SECTOR, pfm);
+      pfsMission->GetLooks().Look(pfsPlayer, pfmLook->sectorID, pfmLook->request);
     }
     break;
+
+    case FM_C_ASK_PROBE:
+    {
+      if (!pfsMission)
+        break;
+      CASTPFM(pfmAskProbe, C, ASK_PROBE, pfm);
+      pfsMission->GetLooks().AskForProbe(pfsPlayer, pfmAskProbe->sectorID);
+    }
+    break;
+
+    case FM_C_LOOK_HERE:
+    {
+      if (!pfsMission)
+        break;
+      CASTPFM(pfmLookHere, C, LOOK_HERE, pfm);
+      pfsMission->GetLooks().LookHere(pfsPlayer, pfmLookHere->sectorID, pfmLookHere->position);
+    }
+    break;
+
+    case FM_C_POD_HELP:
+      CallForPodHelp(pfsPlayer);
+      break;
+
+    case FM_C_VIEW_CLUSTER:
+      break; // the game asks with C_LOOK_SECTOR, wherever the player is
 
     case FM_CS_SWAP_PART:
     {
@@ -6485,7 +7282,18 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
           IpartIGC*   ppart = pfsPlayer->GetIGCShip()->GetMountedPart(pfmSwapPart->etOld, pfmSwapPart->mountOld);
           if (ppart)
           {
-              IpartIGC*   ppartNew = pfsPlayer->GetIGCShip()->GetMountedPart(pfmSwapPart->etOld, pfmSwapPart->mountNew);
+              // in the cargo hold any type matches, so go by the part itself
+              const EquipmentType et = ppart->GetEquipmentType();
+              const IhullTypeIGC* pht = pfsPlayer->GetIGCShip()->GetBaseHullType();
+              IpartIGC*   ppartNew = pfsPlayer->GetIGCShip()->GetMountedPart(et, pfmSwapPart->mountNew);
+              if (!IsPartPlace(et, pfmSwapPart->mountNew) || !pht->CanMount(ppart->GetPartType(), pfmSwapPart->mountNew))
+                  break;
+              if (ppartNew && (ppartNew == ppart || !IsPartPlace(ppartNew->GetEquipmentType(), pfmSwapPart->mountOld)
+                      || (pfmSwapPart->mountOld >= 0 && ppartNew->GetEquipmentType() != et)
+                      || !pht->CanMount(ppartNew->GetPartType(), pfmSwapPart->mountOld)))
+                  break;
+              pfmSwapPart->etOld = et;
+
               if (ppartNew)
               {
                   ppart->SetMountID(c_mountNA);
@@ -6496,6 +7304,8 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
               pfmSwapPart->shipID = pfsPlayer->GetShipID();
               g.fm.ForwardMessage(GetGroupSectorFlying(pcluster), pfmSwapPart, FM_GUARANTEED);
+
+              pfsPlayer->MakeRoomForPart(pfmSwapPart->mountNew);
           }
       }
       break;
@@ -6618,8 +7428,12 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
                   else
                   {
                       short amount = plauncher->GetAmount();
+                      const Money priceCargo = plauncher->GetPrice();
+                      const Money bonusCargo = plauncher->GetBonusPaid();
+                      const Money bonusMounted = plauncherMounted ? plauncherMounted->GetBonusPaid() : 0;
 
                       if ((!plauncherMounted) ||
+                          (plauncherMounted->GetPartType() != plauncher->GetPartType()) || // more of the same only
                           (prlNext->amountTransfered <= 0) ||
                           (prlNext->amountTransfered > amount))
                       {
@@ -6628,12 +7442,18 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
                           break;
                       }
 
+                      // what was paid with bonus cash moves along
+                      const Money bonusMoved = std::min(bonusCargo, priceCargo / amount * prlNext->amountTransfered);
                       if (amount == prlNext->amountTransfered)
                           plauncher->Terminate();
                       else
+                      {
                           plauncher->SetAmount(amount - prlNext->amountTransfered);
+                          plauncher->SetBonusPaid(bonusCargo - bonusMoved);
+                      }
 
                       plauncherMounted->SetAmount(plauncherMounted->GetAmount() + prlNext->amountTransfered);
+                      plauncherMounted->SetBonusPaid(bonusMounted + bonusMoved);
                       plauncherMounted->SetMountedFraction(0.0f);
                       plauncherMounted->ResetTimeLoaded();
                   }
@@ -6685,7 +7505,13 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 	  }
 
       
-	  if (psideReq)
+	  // picked on the team screen after a match, which would open a game without a waiting room
+	  if (psideReq && iSide >= 0 && pfsPlayer->GetSide()->GetObjectID() == SIDE_TEAMLOBBY && pfsMission->IsBetweenWaitingRooms())
+	  {
+		  debugf("Next waiting room: %s picked a team and goes to it, mission=%x\n", pfsPlayer->GetName(), pfsMission->GetCookie());
+		  pfsMission->PlacePlayer(pfsPlayer);
+	  }
+	  else if (psideReq)
 	  {
 		  pfsMission->RequestPosition(pfsPlayer, psideReq, false);
 	  }
@@ -6706,6 +7532,64 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       break;
     }
 
+    case FM_C_PLACEMENT_REQ:
+    {
+      if (pfsMission)
+        pfsMission->PlacePlayer(pfsPlayer);
+      break;
+    }
+
+    case FM_C_COMMAND_WISH:
+    {
+      CASTPFM(pfmCommandWish, C, COMMAND_WISH, pfm);
+      if (pfsMission && pfsMission->IsWaitingRoom()) // or it just ended
+        pfsMission->SetCommandWish(pfsPlayer, pfmCommandWish->bCommand);
+      break;
+    }
+
+    case FM_CS_READY_CONFIRM:
+    {
+      CASTPFM(pfmReadyConfirm, CS, READY_CONFIRM, pfm);
+      if (pfsMission && pfsMission->IsWaitingRoom() && pfmReadyConfirm->shipID == pfsPlayer->GetShipID()) // or it just ended
+        pfsMission->ConfirmReady(pfsPlayer);
+      break;
+    }
+
+    case FM_CS_SETUP_UNSAVED:
+    {
+      CASTPFM(pfmUnsaved, CS, SETUP_UNSAVED, pfm);
+      if (pfsMission && pfsMission->IsWaitingRoom() && pfsMission->GetOwner() == pfsPlayer) // or it just ended, or they just passed it on
+        pfsMission->SetUnsaved(pfsPlayer, pfmUnsaved->bUnsaved);
+      break;
+    }
+
+    case FM_C_TEAM_PICK:
+    {
+      CASTPFM(pfmTeamPick, C, TEAM_PICK, pfm);
+      if (!pfsMission || !pfsMission->IsWaitingRoom()) // or it just ended
+        break;
+      if (pfmTeamPick->shipidFriend == NA)
+        pfsMission->PickTeam(pfsPlayer, pfmTeamPick->sideID);
+      else if (CFSPlayer* pfsFriend = pfsMission->FindPlayer(pfmTeamPick->shipidFriend)) // or they just left
+        pfsMission->JoinFriend(pfsPlayer, pfsFriend);
+      break;
+    }
+
+    case FM_C_HANGAR_REQ:
+    {
+      // flying, and not as a gunner in someone else's ship
+      IshipIGC* pship = pfsPlayer->GetIGCShip();
+      if (!pfsMission || pfsMission->GetStage() != STAGE_STARTED || !pfsMission->IsWaitingRoom()
+          || pship->IsGhost() || pship->GetCluster() == NULL || pship->GetParentShip() != NULL)
+        break;
+
+      if (pship->GetBaseHullType()->HasCapability(c_habmLifepod))
+        pfsMission->GetSite()->RescueShipEvent(pship, NULL);
+      else if (IstationIGC* pstation = pfsMission->GetBase(pfsPlayer->GetSide()))
+        pfsMission->GetSite()->DockWithStationEvent(pship, pstation);
+      break;
+    }
+
     case FM_C_POSITIONACK:
     {
       if (!pfsMission)
@@ -6716,6 +7600,15 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       IsideIGC * pside = pfsPlayer->GetSide(); // leader's side
 
       TrapHackBoot(pfmPositionAck->iSide >= 0 && pfmPositionAck->iSide < c_cSidesMax);
+
+      if (pfsMission->IsWaitingRoom()) // for the match after it
+      {
+        CFSPlayer* pfsPicker = pfsMission->FindPlayer(pfmPositionAck->shipID);
+        if (pfsPicker && pfsMission->GetCommandSide(pfsPlayer) == pfmPositionAck->iSide)
+          pfsMission->AnswerPick(pfsPlayer, pfsPicker, pfmPositionAck->fAccepted);
+        break;
+      }
+
       // better be on the same mission, on the same side, and be the team leader
       // (but we can't trap hack it because they may have been booted or
       // demoted against their will)
@@ -6724,7 +7617,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
           || pfsPlayer != pfsMission->GetLeader(pfmPositionAck->iSide))
         break;
 
-      if (!pfssAck || pfssAck->GetMission() != pfsMission) // player already went away, so do nothing
+      if (!pfssAck || !pfssAck->IsPlayer() || pfssAck->GetMission() != pfsMission) // player already went away, so do nothing
         break;
 
       CFSPlayer * pfspAck = pfssAck->GetPlayer();
@@ -6751,9 +7644,16 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       if (!pfsMission)
         break;
 
-	  // BT - STEAM - Enable moderators to ban players by context menu.
-	  bool isModerator = CSteamUserGroupStatus::IsMemberOfModeratorsGroup(pfsPlayer->GetCDKey()) || CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pfsPlayer->GetCDKey());
+      CASTPFM(pfmQuitMission, CS, QUIT_MISSION, pfm);
 
+      CFSShip * pfssAck = CFSShip::GetShipFromID(pfmQuitMission->shipID);
+
+      if (!pfssAck || !pfssAck->IsPlayer() || pfssAck->GetMission() != pfsMission) // player already went away, so do nothing
+        break;
+	  CFSPlayer * pfspAck = pfssAck->GetPlayer();
+
+	  // BT - STEAM - Enable moderators to ban players by context menu.
+	  bool isModerator = IsRemovalReason(pfmQuitMission->reason) && IsAdministrator(pfsPlayer);
 
       IsideIGC* pside = pfsPlayer->GetSide(); // player's side
       assert (pside);
@@ -6761,20 +7661,10 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       if (sideID < 0 && sideID != SIDE_TEAMLOBBY && isModerator == false)
           break;
 
-      CASTPFM(pfmQuitMission, CS, QUIT_MISSION, pfm);
-
-      CFSShip * pfssAck = CFSShip::GetShipFromID(pfmQuitMission->shipID);
-	  CFSPlayer * pfspAck = pfssAck->GetPlayer();
-
-      if (!pfssAck) // player already went away, so do nothing
-        break;
-	  
 	  // BT - STEAM - Enable moderators to ban players by context menu.
 	  if (isModerator == true && pfspAck->IsPlayer())
 	  {
-		  char szMessageParam[1024];
-		  if (FM_VAR_REF(pfmQuitMission, szMessageParam))
-			  lstrcpy(szMessageParam, FM_VAR_REF(pfmQuitMission, szMessageParam));
+		  const char * szMessageParam = FM_VAR_TEXT(pfmQuitMission, szMessageParam, 1024);
 
 		  try {
 			  pfsMission->RemovePlayerFromMission(pfspAck, pfmQuitMission->reason, szMessageParam);
@@ -6825,10 +7715,17 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       if (!pfsMission)
         break;
 
+      CASTPFM(pfmQuitSide, CS, QUIT_SIDE, pfm);
+
+      CFSShip * pfssAck = CFSShip::GetShipFromID(pfmQuitSide->shipID);
+
+      if (!pfssAck || pfssAck->GetMission() != pfsMission) // player already went away, so do nothing
+        break;
+
 	  // BT - STEAM - Enable moderators to ban players by context menu.
-	  bool isModerator = CSteamUserGroupStatus::IsMemberOfModeratorsGroup(pfsPlayer->GetCDKey()) 
-		  || CSteamUserGroupStatus::IsMemberOfDevelopersGroup(pfsPlayer->GetCDKey()) 
-		  || strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0; // BT - WOPR
+	  bool isModerator = (IsRemovalReason(pfmQuitSide->reason) && IsAdministrator(pfsPlayer))
+		  || ((IsRemovalReason(pfmQuitSide->reason) || pfssAck == pfsPlayer)
+			  && strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0); // BT - WOPR
 
       IsideIGC* pside = pfsPlayer->GetSide(); // player's side
       assert (pside);
@@ -6836,20 +7733,14 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       if (sideID < 0 && isModerator == false)
         break;
 
-      CASTPFM(pfmQuitSide, CS, QUIT_SIDE, pfm);
-
-      CFSShip * pfssAck = CFSShip::GetShipFromID(pfmQuitSide->shipID);
-	  
-      if (!pfssAck) // player already went away, so do nothing
-        break;
-
 	  CFSPlayer * pfspAck = pfssAck->GetPlayer();
 
 	  if (isModerator == true && pfssAck->IsPlayer())
 	  {
-		  char szMessageParam[1024];
-		  if (FM_VAR_REF(pfmQuitSide, szMessageParam))
-			  lstrcpy(szMessageParam, FM_VAR_REF(pfmQuitSide, szMessageParam));
+		  if (!IsTeamNumber(pfssAck->GetSide()->GetObjectID())) // not on a team
+			  break;
+
+		  const char * szMessageParam = FM_VAR_TEXT(pfmQuitSide, szMessageParam, 1024);
 
 		  pfsMission->RemovePlayerFromSide(pfspAck, pfmQuitSide->reason, szMessageParam);
 		  break;
@@ -6868,6 +7759,13 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
         // make sure that they are requesting a reasonable reason.
         TrapHackBoot(pfmQuitSide->reason == (bIsBoot ? QSR_LeaderBooted : QSR_Quit));
+
+        if (bIsBoot && pfsMission->IsWaitingRoom()) // everyone waits on this team, so it's the one in the match that counts
+        {
+          if (pfsMission->GetCommandSide(pfsPlayer) != NA)
+            pfsMission->AnswerPick(pfsPlayer, pfspAck, false);
+          break;
+        }
 
 		// TE: Commented this block since locked sides now handle balancing
 		// mmf MaxBalance is now used instead of lock sides so put this back, not that lock sides is that useful
@@ -6918,6 +7816,13 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         break;
 
       TrapHackBoot(sid >= 0 && sid < c_cSidesMax);
+
+      if (pfsMission->IsWaitingRoom()) // for the match after it
+      {
+        if (pfsMission->GetCommandSide(pfsPlayer) == pfmAutoAccept->iSide && pfmAutoAccept->iSide != NA)
+          pfsMission->SetPickAutoAccept(pfsPlayer, pfmAutoAccept->fAutoAccept);
+        break;
+      }
 
       // can't be sure that they were not booted or something similar
       if (pfsPlayer != pfsMission->GetLeader(sid))
@@ -6970,7 +7875,15 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         break;
 
       // TE: Balance or Flush depending on the LockSides parameter mmf MaxBalance
-	  if (pfsMission->GetMissionDef()->misparms.iMaxImbalance == 0x7ffe)
+	  // unless the player chose one of them by name
+	  CASTPFM(pfmRandomize, C, RANDOMIZE_TEAMS, pfm);
+	  const int imbalance = pfsMission->GetMissionDef()->misparms.iMaxImbalance;
+	  const bool bNamed = pfmRandomize->action == c_raBalance || pfmRandomize->action == c_raToLobby;
+	  const bool bBalance = bNamed ? pfmRandomize->action == c_raBalance : imbalance == 0x7ffe;
+	  debugf("Randomize: %s %s, %s, with max imbalance %d, mission=%x\n", pfsPlayer->GetName(),
+			bBalance ? "balances the teams by rank" : "sends everyone back to the lobby",
+			bNamed ? "as the button says" : "as the balance setting says", imbalance, pfsMission->GetCookie());
+	  if (bBalance)
 	  {
 		// Balance the teams
 		pfsMission->RandomizeSides();
@@ -7049,6 +7962,8 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
                 IstationIGC*    pstation;
                 if ((pfmDocked->stationID == NA) && !pfsPlayer->GetIGCShip()->IsGhost())
                 {
+                    if (!pfsMission->CanLaunchNow())
+                        break;
                     pstation = NULL;
                 }
                 else
@@ -7061,6 +7976,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
 
                     if ((pstation == NULL) ||
+                        (pstation->GetSide() != pside && !pfsMission->CanLaunchNow()) ||    // it launches from an ally's base at once (AlliedRearm)
                         ( (pstation->GetSide() != pside && !pside->AlliedSides(pside,pstation->GetSide()))) || //#ALLY REARM 7/8/09 7/9/09
                         (!pstation->GetStationType()->HasCapability(c_sabmRestart)))
                     {
@@ -7087,8 +8003,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
                         }
 
                         //Credit the player with the appropriate money
-                        Money refund = pfsPlayer->GetIGCShip()->GetValue();
-                        assert(refund >= 0);
+                        Money refund = pfsPlayer->RefundShip("gave up their ship");
 
                         if (refund > 0)
                         {
@@ -7098,8 +8013,6 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
                             pfmMoney->sidTo = pfsPlayer->GetShipID();
                             pfmMoney->sidFrom = NA;
                             pfmMoney->dMoney = refund;
-
-                            pfsPlayer->SetMoney(pfsPlayer->GetMoney() + refund);
 
                             g.fm.SendMessages(CFSSide::FromIGC(pside)->GetGroup(), FM_GUARANTEED, FM_FLUSH);
                         }
@@ -7145,6 +8058,18 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       IbucketIGC* pbucket = pside->GetBucket(pfmBucketDonate->iBucket);
       TrapHackBoot(pbucket);
       TrapHackBoot(pbucket->GetGroupID() >= 0);
+      if (RefuseBonusCash(pfsPlayer, pfmBucketDonate->moneyGiven, pbucket->GetName()))
+      {
+          // the game has already counted it
+          BEGIN_PFM_CREATE(g.fm, pfmBucketStatus, S, BUCKET_STATUS)
+          END_PFM_CREATE
+          pfmBucketStatus->timeTotal  = pbucket->GetTime();
+          pfmBucketStatus->moneyTotal = pbucket->GetMoney();
+          pfmBucketStatus->iBucket    = pfmBucketDonate->iBucket;
+          pfmBucketStatus->sideID     = pside->GetObjectID();
+          g.fm.SendMessages(pfsPlayer->GetConnection(), FM_GUARANTEED, FM_FLUSH);
+          break;
+      }
       TrapHackBoot(pfsPlayer->GetMoney() >= pfmBucketDonate->moneyGiven);
       TrapHackBoot(pfmBucketDonate->moneyGiven >= 0);
 
@@ -7218,9 +8143,25 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       CASTPFM(pfmPlayerDonate, C, PLAYER_DONATE, pfm);
 
       TrapHackBoot(pfmPlayerDonate->moneyGiven > 0);
+      if (RefuseBonusCash(pfsPlayer, pfmPlayerDonate->moneyGiven, "another player"))
+      {
+          // the game has already counted it
+          CFSShip* pfsRefused = CFSShip::GetShipFromID(pfmPlayerDonate->shipID);
+          if (pfsRefused && pfsRefused->GetSide() == pfsPlayer->GetSide())
+          {
+              BEGIN_PFM_CREATE(g.fm, pfmMoney, S, SET_MONEY)
+              END_PFM_CREATE
+              pfmMoney->shipID = pfmPlayerDonate->shipID;
+              pfmMoney->money = pfsRefused->GetMoney();
+              g.fm.SendMessages(pfsPlayer->GetConnection(), FM_GUARANTEED, FM_FLUSH);
+          }
+          break;
+      }
       TrapHackBoot(pfsPlayer->GetMoney() >= pfmPlayerDonate->moneyGiven);
 
       CFSShip * pfssTo = CFSShip::GetShipFromID(pfmPlayerDonate->shipID);
+      if (pfssTo && pfssTo->GetMission() != pfsMission)
+          pfssTo = NULL; // the number belongs to someone in another game
       CFMRecipient * prcp = NULL;
       if (pfmPlayerDonate->moneyGiven > 0)
       {
@@ -7228,7 +8169,8 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
           END_PFM_CREATE
           pfmMoneyChange->dMoney  = pfmPlayerDonate->moneyGiven;
 
-		  bool bAllied = IsideIGC::AlliedSides(pfsPlayer->GetSide(),pfssTo->GetSide());
+		  // they can have left just before this arrived
+		  bool bAllied = pfssTo && IsideIGC::AlliedSides(pfsPlayer->GetSide(),pfssTo->GetSide());
           if (pfssTo && ( pfsPlayer->GetSide() == pfssTo->GetSide()
 			  || bAllied ) // Imago ALLY 7/6/09
 			  && (pfsPlayer->GetMoney() >= pfmPlayerDonate->moneyGiven))
@@ -7267,15 +8209,18 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         break;
 
       CASTPFM(pfmOC, CS, ORDER_CHANGE, pfm);
+      TrapHackBoot(IsCommandSlot(pfmOC->command) && IsCommandID(pfmOC->commandID));
 
       IshipIGC*   pship = pfsPlayer->GetIGCShip();
       assert (pship);
 
 	  IsideIGC*   pside = pship->GetSide();
-	  if (pside->GetShip(pfmOC->shipID))  //Xynth #48 8/2010 This msg handler is normally used for 
-	  {									 //ownship commands.  Tagging on miner commands from playerpane
-      	  pship = pside->GetShip(pfmOC->shipID);		 
-	  }
+	  //Xynth #48 8/2010 This msg handler is normally used for ownship commands. Tagging on miner commands from playerpane.
+	  //Any other ship is ignored: older games don't fill it in for their own.
+	  IshipIGC*   pshipOrdered = pside->GetShip(pfmOC->shipID);
+	  if (pshipOrdered && pshipOrdered->GetPilotType() < c_ptPlayer)
+		  pship = pshipOrdered;
+	  pfmOC->shipID = pship->GetObjectID();
 
 	  ImodelIGC*  pmodel;
 
@@ -7335,6 +8280,9 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       if (pside->GetObjectID() >= 0  && !DoNotExecute)
       {
 		pmodel = pMission->GetModel(pfmOC->objectType, pfmOC->objectID);
+		//A ship can be out of sight again by the time the player accepts the order
+		if (pmodel && pmodel->GetObjectType() != OT_ship && !MayOrderTo(pfsPlayer->GetIGCShip(), pmodel))
+			pmodel = NULL;
 		pship->SetCommand(pfmOC->command, pmodel, pfmOC->commandID);
       }
 	  
@@ -7349,7 +8297,9 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       IsideIGC * pside = pfsPlayer->GetSide();
       SideID sid = pside->GetObjectID();
 
-      if (sid == SIDE_TEAMLOBBY || pfsPlayer != pfsMission->GetLeader(sid))
+      // in a waiting room the commander of any team of the match, who waits on the first one with everyone else
+      if (sid == SIDE_TEAMLOBBY
+          || (pfsMission->IsWaitingRoom() ? pfsMission->GetCommandSide(pfsPlayer) == NA : pfsPlayer != pfsMission->GetLeader(sid)))
         break;
 
       CASTPFM(pfmChangeTeamCiv, CS, CHANGE_TEAM_CIV, pfm);
@@ -7360,8 +8310,21 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       {
         IcivilizationIGC * pciv = pMission->GetCivilization(pfmChangeTeamCiv->civID);
         TrapHackBoot(pciv);
+        if (pfmChangeTeamCiv->iSide != sid)
+        {
+          // The owner's game keeps choosing for the teams that asked for a random faction. Nobody else chooses for another team
+          pside = pMission->GetSide(pfmChangeTeamCiv->iSide);
+          if (!pside || !pside->GetRandomCivilization() || !pfmChangeTeamCiv->random || !pfsPlayer->IsMissionOwner())
+            break;
+        }
+        pside->SetRandomCivilization(pfmChangeTeamCiv->random);
         g.fm.ForwardMessage(pfsMission->GetGroupMission(), pfmChangeTeamCiv, FM_GUARANTEED);
         pfsMission->SetSideCiv(pside, pciv);
+      }
+      else if (pfsMission->IsWaitingRoom()) // for the match after it
+      {
+        TrapHackBoot(pMission->GetCivilization(pfmChangeTeamCiv->civID));
+        pfsMission->SetUpSideCiv(pfsMission->GetCommandSide(pfsPlayer), pfmChangeTeamCiv->civID);
       }
     }
     break;
@@ -7370,8 +8333,65 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 	case FM_CS_HIGHLIGHT_CLUSTER:
 	{
 		CASTPFM(pfmHC, CS, HIGHLIGHT_CLUSTER, pfm);
-		
-		g.fm.ForwardMessage(CFSSide::FromIGC(pfsPlayer->GetSide())->GetGroup(),pfmHC, FM_GUARANTEED);
+
+		IsideIGC* pside = pfsPlayer->GetSide();
+		TrapHackBoot(pside);
+		TrapHackBoot(pfmHC->highlight < c_chMax);
+		TrapHackBoot(pfsMission->GetLeader(pside->GetObjectID()) == pfsPlayer);
+
+		//The server needs the mark too: a sector marked dangerous is routed around by the
+		//side's drones, and their orders are pathed here.
+		IclusterIGC* pcluster = pfsMission->GetIGCMission()->GetCluster(pfmHC->clusterID);
+		TrapHackBoot(pcluster);
+
+		const SideID           sid = pside->GetObjectID();
+		const ClusterHighlight highlightOld = pcluster->GetHighlight(sid);
+
+		//A mark changes the map under ships that are already on their way, and the search
+		//that chose their route only runs when a plan is set or its target moves sector.
+		//So the ships whose route runs through this sector are found here and told to
+		//choose again.
+		//
+		//This has to happen before the mark is applied: afterwards the search keeps out of
+		//the sector, so a route that used to go through it can no longer be recognised.
+		//Replanning early is safe - ReplanRoute only throws the flown leg away, and the
+		//search that replaces it does not run until the next Execute, by which time the
+		//mark is set.
+		if ((pfmHC->highlight == c_chDanger) && (highlightOld != c_chDanger))
+			ReplanRoutesThrough(pside, pcluster);
+
+		pcluster->SetHighlight(sid, pfmHC->highlight);
+
+		//Clearing a mark opens the sector back up, and the routes that gain by it are the
+		//ones that now want to go through it - which is the search after the mark is gone.
+		if ((highlightOld == c_chDanger) && (pfmHC->highlight != c_chDanger))
+			ReplanRoutesThrough(pside, pcluster);
+
+		//Now that the mark is in place, each drone says what it does to its route: going
+		//round it, or no way round. Done for every drone, not just those replanned above,
+		//because a drone that has not yet committed to an aleph is affected just the same.
+		//Clearing a mark is not announced; it only forgets what was said, so a later mark is
+		//announced again. The next aleph each drone commits to re-checks its route anyway.
+		if ((pfmHC->highlight == c_chDanger) != (highlightOld == c_chDanger))
+		{
+			bool bMarked = (pfmHC->highlight == c_chDanger);
+
+			for (ShipLinkIGC* psl = pside->GetShips()->first(); (psl != NULL); psl = psl->next())
+			{
+				IshipIGC*   pshipSide = psl->data();
+
+				if (bMarked)
+					AnnounceDangerRoute(pshipSide);
+				else if (pshipSide->GetPilotType() < c_ptPlayer)
+				{
+					CFSShip* pfsShipSide = (CFSShip*)(pshipSide->GetPrivateData());
+					if (pfsShipSide)
+						pfsShipSide->SetDangerRouteNotice(CFSShip::drnNone, NULL, NULL);
+				}
+			}
+		}
+
+		g.fm.ForwardMessage(CFSSide::FromIGC(pside)->GetGroup(),pfmHC, FM_GUARANTEED);
 	}
 	break;
 
@@ -7379,12 +8399,25 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
     case FM_CS_SIDE_INACTIVE:
     {
 		TrapHackBoot(pfsMission);
+		if (pfsMission->IsOwnedByPlayer() && pfsMission->GetOwner() != pfsPlayer)
+			break; // they may have passed the game on just before this arrived, so it's no reason to boot them
 		TrapHackBoot(pfsMission->GetOwner() == pfsPlayer);
-		TrapHackBoot(pfsMission->GetStage() == STAGE_NOTSTARTED);
-		TrapHackBoot(!pfsMission->GetMissionDef()->misparms.bObjectModelCreated);
+		if (pfsMission->GetStage() != STAGE_NOTSTARTED && !pfsMission->IsWaitingRoom())
+			break; // a waiting room's match can start by itself just before this arrives, so it's no reason to boot them
+		TrapHackBoot(pfsMission->IsWaitingRoom() || !pfsMission->GetMissionDef()->misparms.bObjectModelCreated);
 
 		CASTPFM(pfmSideInactive, CS, SIDE_INACTIVE, pfm);
   		SideID sid = pfmSideInactive->sideID;
+		TrapHackBoot(IsTeamNumber(sid));
+
+		if (pfsMission->IsWaitingRoom()) // for the match after it
+		{
+			pfsMission->SetUpSideActive(sid, pfmSideInactive->bActive);
+			break;
+		}
+
+		if (!pfsMission->GetIGCMission()->GetSide(sid))
+			break; // the number of teams can change just before this arrives
 
 		//TrapHackBoot(!pfsMission->HasPlayers(pfsMission->GetIGCMission()->GetSide(sid),true));
 		// only change activeflag if team is empty
@@ -7432,14 +8465,21 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       if (!pfsMission)
         break;
 
-      if (pfsMission->GetStage() == STAGE_NOTSTARTED
-            && !pfsMission->GetMissionDef()->misparms.bLockTeamSettings)
+      if ((pfsMission->GetStage() == STAGE_NOTSTARTED || pfsMission->IsWaitingRoom())
+            && !pfsMission->GetChosenParams().bLockTeamSettings)
       {
         CASTPFM(pfmSetTeamInfo, CS, SET_TEAM_INFO, pfm);
         TrapHackBoot(pfmSetTeamInfo->sideID >= 0);
         TrapHackBoot(pfmSetTeamInfo->sideID < c_cSidesMax);
         TrapHackBoot(NULL != memchr(pfmSetTeamInfo->SideName, 0, c_cbName));
         TrapHackBoot(pfsPlayer->GetIsMemberOfSquad(pfmSetTeamInfo->squadID));
+
+        if (pfsMission->IsWaitingRoom()) // for the match after it, which can have more teams
+        {
+          if (pfsMission->GetCommandSide(pfsPlayer) == pfmSetTeamInfo->sideID && pfmSetTeamInfo->squadID == NA)
+            pfsMission->SetUpSideName(pfmSetTeamInfo->sideID, pfmSetTeamInfo->SideName);
+          break;
+        }
 
         // make sure we haven't run into any strange race conditions with team
         // leadership.
@@ -7458,8 +8498,9 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         }
         else
         {
-          if (pfmSetTeamInfo->squadID == NA)
-            pfsMission->SetSideName(pfmSetTeamInfo->sideID, pfmSetTeamInfo->SideName);
+          if (pfmSetTeamInfo->squadID != NA)
+            break;
+          pfsMission->SetSideName(pfmSetTeamInfo->sideID, pfmSetTeamInfo->SideName);
         }
       }
     }
@@ -7474,8 +8515,16 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       if (pfsMission->GetStage() == STAGE_NOTSTARTED) // for now, we can't change alliances when game is running
 	  {
 		  CASTPFM(pfmAlliancesChange, C, CHANGE_ALLIANCE, pfm);
+		  if (pfsMission->GetOwner() != pfsPlayer
+			  && !(IsTeamNumber(pfmAlliancesChange->sideID) && pfsMission->GetLeader(pfmAlliancesChange->sideID) == pfsPlayer))
+			  break; // they may have been the owner or the leader when they sent this
 
 		  pfsMission->UpdateAlliances(pfmAlliancesChange->sideID,pfmAlliancesChange->sideAlly);
+	  }
+	  else if (pfsMission->IsWaitingRoom() && pfsMission->GetOwner() == pfsPlayer) // for the match after it
+	  {
+		  CASTPFM(pfmAlliancesChange, C, CHANGE_ALLIANCE, pfm);
+		  pfsMission->SetUpAlliances(pfmAlliancesChange->sideID, pfmAlliancesChange->sideAlly);
 	  }
 	}
 	break;
@@ -7527,6 +8576,20 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         break;
 
       TrapHackBoot(pfmMissionParams->missionparams.Invalid(true) == NULL);
+      // the game itself only offers the maps the server sent it
+      if (!HostMayPickMap(pfmMissionParams->missionparams, pfsMission->GetChosenParams(), g.vStaticMapInfo, g.cStaticMapInfo))
+      {
+        debugf("Settings refused: the map isn't on this server's list, mission=%x\n", pfsMission->GetCookie());
+        pfsMission->GetSite()->SendChat(NULL, CHAT_INDIVIDUAL_NOFILTER, pfsPlayer->GetShipID(), NA,
+                                        "This server doesn't offer that map, so the settings didn't change.");
+        // the owner's screen shows what it asked for, so send what the settings still are
+        if (pfsMission->IsWaitingRoom())
+          pfsMission->SendSetup(pfsPlayer->GetConnection());
+        else
+          g.fm.ForwardMessage(pfsPlayer->GetConnection(), pfsMission->GetMissionDef(), FM_GUARANTEED);
+        break;
+      }
+
       pfmMissionParams->missionparams.bObjectModelCreated =
         !!pfsMission->GetMissionDef()->misparms.bObjectModelCreated;
 
@@ -7556,6 +8619,15 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       // if the mission has not started yet, change the settings
       if (pfsMission->GetStage() == STAGE_NOTSTARTED)
       {
+        // a team that is added needs a faction that exists, or none: then the server picks one
+        bool fFactions = true;
+        for (SideID i = pMission->GetSides()->n(); i < pfmMissionParams->missionparams.nTeams; i++)
+        {
+          const CivID civID = pfmMissionParams->missionparams.rgCivID[i];
+          fFactions = fFactions && (civID == NA || pMission->GetCivilization(civID));
+        }
+        TrapHackBoot(fFactions);
+
         #if defined(ALLSRV_STANDALONE)
           // for a stand alone server, don't let the client try to change the password
           // (we can't assert this due to a race condition)
@@ -7570,6 +8642,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         #endif // defined(ALLSRV_STANDALONE)
 
         // change the settings
+        const MissionParams misparmsOld = pfsMission->GetMissionDef()->misparms;
         pfsMission->SetMissionParams(pfmMissionParams->missionparams);
 
         // tell the people in the game about the new settings...
@@ -7577,6 +8650,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
         // and give the lobby a new abstract of the same
         pfsMission->SetLobbyIsDirty();
+        pfsMission->AdvertiseIfRenamed(misparmsOld);
 
 
         LPCSTR pszContext = pfsMission->GetIGCMission()->GetContextName();
@@ -7585,6 +8659,16 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
         _AGCModule.TriggerContextEvent(NULL, EventID_GameStateChange, pszContext,
           pfsMission->GetMissionDef()->misparms.strGameName,
           pfsMission->GetMissionID(), -1, -1, 0);
+      }
+      else if (pfsMission->IsWaitingRoom()) // for the match after it
+      {
+        // the name and the password of the server's own game stay, as before a classic game
+        if (pfmMissionParams->missionparams.bObjectModelCreated)
+        {
+          strcpy(pfmMissionParams->missionparams.strGamePassword, pfsMission->GetChosenParams().strGamePassword);
+          strcpy(pfmMissionParams->missionparams.strGameName, pfsMission->GetChosenParams().strGameName);
+        }
+        pfsMission->SetUpParams(pfmMissionParams->missionparams);
       }
       else
       {
@@ -7601,22 +8685,32 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 
 	  // Let bots start the game even if they are not the mission owner.
 	  if (strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) != 0)
+	  {
+		if (pfsMission->IsOwnedByPlayer() && pfsMission->GetOwner() != pfsPlayer)
+			break; // as for FM_CS_SIDE_INACTIVE
 		TrapHackBoot(pfsMission->GetOwner() == pfsPlayer);
+	  }
 
       // if the mission has not started yet but is ready to start, start the mission
       if (pfsMission->GetStage() == STAGE_NOTSTARTED)
       {
-		  // If all sides are ready, or if the game starter is a bot, then start the game. 
-        if (pfsMission->FAllReady() || strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0) 
+		  // If nothing is in the way, or if the game starter is a bot, then start the game.
+        // Their team screen grays Start out until then, but something may have changed just before this arrived.
+        if (strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0)
+            pfsMission->StartCountdown(0); // BT - WOPR - Bots don't need any countdown.
+        else
         {
-			// BT - WOPR - Bots don't need any countdown. 
-			int missionCountdown = c_fMissionBriefingCountdown;
-			if(strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0)
-				missionCountdown = 0;
-
-            // start the countdown
-            pfsMission->StartCountdown(missionCountdown);
+            const ZString strBlockers = pfsMission->PressStart(c_fMissionBriefingCountdown);
+            if (!strBlockers.IsEmpty())
+                pfsMission->RefuseStart(pfsPlayer, strBlockers);
         }
+      }
+      // everyone is already flying in a waiting room, so its match starts at once, if they are enough for the teams
+      else if (pfsMission->IsWaitingRoom() && pfsMission->GetOwner() == pfsPlayer)
+      {
+        const bool bStarting = pfsMission->RequestStart(pfsPlayer); // after a ready check
+        debugf("Start pressed by %s, %s, mission=%x\n", pfsPlayer->GetName(), bStarting ? "starting the match" : "but it can't start now",
+                pfsMission->GetCookie());
       }
     }
     break;
@@ -7636,8 +8730,17 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       SideID sid = psidePlayer->GetObjectID();
       TrapHackBoot(sid >= 0 && sid < c_cSidesMax);
 
+      if (pfsMission->IsWaitingRoom() && !isBot)
+      {
+        if (CFSPlayer* pfsNew = pfsMission->FindPlayer(pfmSetTeamLeader->shipID))
+          pfsMission->HandOverCommand(pfsPlayer, pfsNew);
+        break;
+      }
+
 	  if (pfsPlayer == pfsMission->GetLeader(sid) || isBot == true)
       {
+          if (pfsMission->IsOwnedByPlayer() && sid != pfmSetTeamLeader->sideID && !isBot)
+            break; // the waiting room's match started just before this arrived, and they have another team now
           TrapHackBoot(sid == pfmSetTeamLeader->sideID || isBot == true);
 
           CFSShip*    pfssNewLeader = CFSShip::GetShipFromID(pfmSetTeamLeader->shipID);
@@ -7697,6 +8800,15 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 		// Only bots are allowed to steal game control.
 		bool isBot = strcmp(pfsPlayer->GetCDKey(), g.szBotAuthenticationGuid) == 0;
 
+		// The owner of a waiting-room game passes it on. Someone who was the owner a moment ago may still try.
+		if (!isBot && pfsMission->IsOwnedByPlayer())
+		{
+			CFSPlayer* pfsNew = pfsMission->FindPlayer(pfmSetMissionOwner->shipID);
+			if (pfsNew && pfsMission->GetOwner() == pfsPlayer)
+				pfsMission->PassOwner(pfsPlayer, pfsNew);
+			break;
+		}
+
 		TrapHackBoot(isBot == true);
 
 		IsideIGC* psidePlayer = pfsPlayer->GetSide();
@@ -7724,7 +8836,9 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
       }
 
       CASTPFM(pfmRipcord, C, RIPCORD_REQUEST, pfm);
-      RequestRipcord(pfsPlayer->GetIGCShip(), pfsMission->GetIGCMission()->GetCluster(pfmRipcord->sidRipcord));
+      RequestRipcord(pfsPlayer->GetIGCShip(),
+                     pfsMission->GetIGCMission()->GetCluster(pfmRipcord->sidRipcord),
+                     pfmRipcord->bHasGoal ? &(pfmRipcord->positionGoal) : NULL);
     }
     break;
 
@@ -7821,7 +8935,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
   assert(0 == g.fm.CbUsedSpaceInOutbox());
   //g.fm.SetPriority(c_mcpDefault);
 
-  timerOnAppMessage.Stop("...for message type %s\n", g_rgszMsgNames[pfm->fmid]);
+  timerOnAppMessage.Stop("...for message type %s\n", GetMessageName(pfm->fmid));
 
   return(S_OK);
 }
@@ -7847,6 +8961,10 @@ HANDLE CreateUniqueMutex()
     SetSecurityDescriptorDacl(&sd, true, NULL, FALSE);
     psa = &sa;
   }
+
+  // The name says to AllSrvUI that the standard game's server runs, so ours has none
+  if (IsBesideOtherServers())
+    return ::CreateMutex(psa, false, NULL);
 
   // Create the mutex using the global name first
   HANDLE hMutex = ::CreateMutex(psa, false, szAllSrvRunningGlobal);
@@ -8095,11 +9213,12 @@ void ProcessNetworkMessages()
 		{
 			_Module.InitPIDs();
 			ZVersionInfo vi; ZString zInfo = (LPCSTR)vi.GetFileVersionString(); //Imago 7/10 #62
+			const std::string strLocation = MarkMessageVersion(PCC(g.strLocation), MSGVER, c_cbFileName);
 			// do this to update our current games count/availability
 			BEGIN_PFM_CREATE(g.fmLobby, pfmLogon, S, LOGON_LOBBY)
 			  FM_VAR_PARM(g.cStaticCoreInfo ? g.vStaticCoreInfo : NULL, g.cStaticCoreInfo * c_cbFileName) // KGJV #114
-			  FM_VAR_PARM(PCC(g.strLocation), CB_ZTS) // KGJV #114
-			  FM_VAR_PARM(PCC(UTL::GetPrivilegedUsers(-1)), CB_ZTS) // Imago #2 6/10
+			  FM_VAR_PARM(strLocation.c_str(), CB_ZTS) // KGJV #114
+			  FM_VAR_PARM("", CB_ZTS) // Imago #2 6/10
 			  FM_VAR_PARM(PCC(zInfo), CB_ZTS) // Imago 62 7/10
 			END_PFM_CREATE
 			pfmLogon->cStaticCoreInfo = g.cStaticCoreInfo; // KGJV #114
@@ -8179,7 +9298,7 @@ void UpdateMissions(Time timeStart, Time timePrevious)
       {
         if (pfsMission->GetMissionDef()->misparms.bAutoRestart)
         {
-          if (dtTimeTillStart <= c_fMissionBriefingCountdown)
+          if (dtTimeTillStart <= c_fAutoRestartFinalCountdown)
           {
             // arena style games don't have a minimum number of players per side
             if (pfsMission->GetMissionDef()->misparms.bAllowEmptyTeams)
@@ -8192,7 +9311,7 @@ void UpdateMissions(Time timeStart, Time timePrevious)
               for (SideID sideId = 0; sideId < pfsMission->GetMissionDef()->misparms.nTeams; sideId++)
                 pfsMission->SetForceReady(sideId, true);
 
-              if (pfsMission->FAllReady()) // a team was found to have less than the required players
+              if (pfsMission->GetStartBlockers().IsEmpty()) // or a team was found to have less than the required players
                 pfsMission->StartCountdown(std::max(0.0f, dtTimeTillStart));
               else
               {
@@ -8207,23 +9326,24 @@ void UpdateMissions(Time timeStart, Time timePrevious)
               }
             }
           }
-          else if (dtTimeTillStart <= 2 * c_fMissionBriefingCountdown
-              && dtPreviousTimeTillStart > 2 * c_fMissionBriefingCountdown)
+          else if (dtTimeTillStart <= 2 * c_fAutoRestartFinalCountdown
+              && dtPreviousTimeTillStart > 2 * c_fAutoRestartFinalCountdown)
           {
             // Send a warning chat to let everyone know the game is at risk of being canceled
+            // Only for the sizes, as every team is made ready above before it would be
             if (!pfsMission->GetMissionDef()->misparms.bAllowEmptyTeams
-                && !pfsMission->FAllReady())
+                && !pfsMission->GetStartBlockers(true).IsEmpty())
             {
               char szMessage[100];
               sprintf(szMessage,
                 "Warning: Game will be canceled if all teams are not ready in %d seconds.",
-                int(2 * c_fMissionBriefingCountdown));
+                int(2 * c_fAutoRestartFinalCountdown));
               pfsMission->GetSite()->SendChat(NULL, CHAT_EVERYONE, NA, NA,
                 szMessage, c_cidNone, NA, NA, NULL, true);
             }
           }
         }
-        else if (pfsMission->GetMissionDef()->misparms.bAutoStart && pfsMission->FAllReady())
+        else if (pfsMission->GetMissionDef()->misparms.bAutoStart && pfsMission->GetStartBlockers().IsEmpty())
         {
           pfsMission->StartCountdown(pfsMission->GetMissionDef()->misparms.fStartCountdown);
         }
@@ -8301,22 +9421,6 @@ void UpdateMissions(Time timeStart, Time timePrevious)
 
 #if defined(ALLSRV_STANDALONE)
 
-void GetExePath(char * szEXEPath)
-{
-    ::GetModuleFileName(NULL, szEXEPath, MAX_PATH);
-    char*   p = strrchr(szEXEPath, '\\');
-    if (p)
-    {
-        p++;
-        *p = 0; // erase filename
-    }
-    else
-    {
-        szEXEPath[0] = '\\';
-        szEXEPath[1] = '\0';
-    }
-}
-
 bool IsCFGFileValid(const char * szFileName)
 {
     const char * c_szValidCfg  = "THIS IS A VALID CONFIG FILE";
@@ -8356,14 +9460,11 @@ IHTTPSession * BeginConfigDownload()
   ZString strBuild(vi.GetFileBuildNumber());
 
   char szConfig[MAX_PATH];
-#ifdef _ALLEGIANCE_PROD_
-  lstrcpy(szConfig, "http://allegiance.zaphop.com/allegiance-server.txt"); //Imago 6/10 // BT - STEAM
-#else
-  lstrcpy(szConfig, "http://allegiance.zaphop.com/allegiance-server.txt"); //Imago 6/10 // BT - STEAM
-#endif
+  // Without the registry value below, the settings come from a file beside the server. Without that file the server says that its CFG file is invalid.
+  lstrcpy(szConfig, ".\\allegiance-server.txt");
 
   CRegKey key;
-  if (ERROR_SUCCESS == key.Open(HKEY_LOCAL_MACHINE, HKLM_FedSrv, KEY_READ))
+  if (ERROR_SUCCESS == key.Open(GetServerSettingsRoot(), HKLM_FedSrv, KEY_READ))
   {
       ZString strConfig;
       if (SUCCEEDED(LoadRegString(key, "cfgfile", strConfig)))
@@ -8385,7 +9486,7 @@ IHTTPSession * BeginConfigDownload()
   if (ZString(szConfig).Find("http://") == -1)
   {
     CopyFile(szConfig, ".\\temp.cfg", FALSE);    // copy to current folder
-    debugf("Using local config file due to registry setting for ConfigFile because \"http://\" was missing from it. %s\n", szConfig);
+    debugf("Using a local config file: %s\n", szConfig);
     return NULL; // true means already done
   }
   else
@@ -8401,129 +9502,8 @@ IHTTPSession * BeginConfigDownload()
 
 
 
-// returns true only if up-to-date
-bool OnAutoUpdateEXEDownloadDone(const char * szFilelistCRC, int nFilelistCRC, int nFilelistSize, const char * szSite, const char * szDirectory, int nAutoUpdateCRC, const char * szEXEPath)
-{
-    char szPath[MAX_PATH + 16];
-    strcpy(szPath, szEXEPath);
-    strcat(szPath, "AutoUpdate.exe");
-
-    if (nAutoUpdateCRC != FileCRC(szPath, NULL))
-    {
-        // report CRC mismatch error for AutoUpdate.EXE
-        // todo fire event
-        char * szMsg = "ERROR: AutoUpdate was aborted.  CRC for AutoUpdate.exe downloaded did not match CRC found in cfg file.  You will not be able to host a public game.\n";
-        printf(szMsg);
-        MessageBox(NULL, szMsg, "Allegiance Server", MB_SERVICE_NOTIFICATION);
-        debugf("AutoUpdate.exe CRC mismatch\n");
-        return false;
-    }
-
-    //
-    // Decide what will be launched after the update (AllSrv or UI), and how it will be launched (as service or EXE)
-    //
-    char * szLaunchPostUpdate;
-
-    if (_Module.WasCOMStarted())
-    {
-      szLaunchPostUpdate = "AllSrvUI.exe";
-    }
-    else
-    {
-      szLaunchPostUpdate = _Module.IsInstalledAsService() ? "S:AllSrv" : "AllSrv.exe";  // S: is short for "Start as Service"
-    }
-
-    char szCommandLine[MAX_PATH * 10];
-    _snprintf (szCommandLine, sizeof(szCommandLine)-1, "%s %s %d \"%s\" \"%s\" \"%s\"", szLaunchPostUpdate, szFilelistCRC, nFilelistSize, szSite, szDirectory, PCC(g.strArtPath));
-
-    printf("Launching AutoUpdate.exe ... ");
-    // Start the AutoUpdate utility
-    int nErr;
-    if((nErr = (int)ShellExecute(0,
-                         "Open",
-                         szPath,
-                         szCommandLine,
-                         NULL,
-                         SW_SHOWNORMAL)
-                         ) <= 32)
-    {
-        // report launch error
-        // todo fire event
-        printf("failed.\nError launching AutoUpdate.exe (Code = %d).  You will not be able to host a public game.\n", nErr);
-        MessageBox(NULL, "Error launching AutoUpdate.exe.  You will not be able to host a public game.", "Allegiance Server", MB_SERVICE_NOTIFICATION);
-        debugf("Couldn't launch AutoUpdate.exe (Code = %d)\n", nErr);
-        return false;
-    }
-    printf("succeeded.\n");
-
-    // Exit the application
-    PostQuitMessage(0);    // allow proper shutdown to occur so Shutdown event gets fired to AllSRvUI32
-    //SetEvent(g.hKillReceiveEvent);
-    return false;
-}
-
-
-
-bool DownloadAutoUpdateEXE(const char * szFilelistCRC, int nFilelistCRC, int nFilelistSize, const char * szSite, const char * szDirectory, int nAutoUpdateCRC, const char * szAutoUpdateURL)
-{
-    char szEXEPath[MAX_PATH];
-    GetExePath(szEXEPath);
-
-    char szPath[MAX_PATH];
-    strcpy(szPath, szEXEPath);
-    strcat(szPath, "AutoUpdate.exe");
-
-    printf("Server is out-of-date.\n");
-
-    if (nAutoUpdateCRC != FileCRC(szPath, NULL))
-    {
-      // Start the download of AutoUpdate.exe file
-      IHTTPSession * pHTTPSession = CreateHTTPSession(NULL);
-
-      const char * szFileList[] = { szAutoUpdateURL, "AutoUpdate.exe", NULL };
-      pHTTPSession->InitiateDownload(szFileList, szEXEPath);
-
-      debugf("Downloading AutoUpdate.exe file...");
-      printf("Downloading AutoUpdate.exe file ... ");
-
-      // we block as we download the AutoUpdate.exe file; should be okay since we are not connected to the zone.
-      while(pHTTPSession->ContinueDownload())
-      {
-        Sleep(100);
-      }
-
-      debugf("Done\n");
-
-      //
-      // At this point we are done downloading AutoUpdate.exe file
-      //
-
-      bool bErrorOccurred = pHTTPSession->GetLastErrorMessage() ? true : false;
-
-      char szErrorMsg[512];
-      if (bErrorOccurred)
-        _snprintf(szErrorMsg, sizeof(szErrorMsg), "\nError Connecting to Zone.  You will not be able to host a public game. AutoUpdate.exe download failed. \r\n%s", pHTTPSession->GetLastErrorMessage());
-
-      delete pHTTPSession;
-
-      if (bErrorOccurred)
-      {
-          // report AutoUpdate.exe download error
-          // TODO: fire event
-          printf("failed: %s\n", szErrorMsg);
-          MessageBox(NULL, szErrorMsg, "Allegiance Server", MB_SERVICE_NOTIFICATION);
-          debugf("%s\n", szErrorMsg);
-          return false;
-      }
-      else
-      printf("succeeded.\n");
-    }
-
-    return OnAutoUpdateEXEDownloadDone(szFilelistCRC, nFilelistCRC, nFilelistSize, szSite, szDirectory, nAutoUpdateCRC, szEXEPath);
-}
-
-
-bool OnCFGDownloadDone(const char * szConfig) // returns true iff up-to-date
+// Only finds the lobby: a server is updated by hand or by Steam, never from this file
+bool OnCFGDownloadDone(const char * szConfig) // returns true if there is a lobby
 {
     // Read the PublicLobby value
     char szLobby[_MAX_PATH * 2];
@@ -8543,9 +9523,6 @@ bool OnCFGDownloadDone(const char * szConfig) // returns true iff up-to-date
 
     g.dwLobbyPort = atoi(szPort);
 
-    char szFilelistCRC[50];
-
-
 #ifdef USEAUTH
 	// Extract auth server from code and update our auth subsystem to use it.
 	// We share the client's field for this.  Probably not the right thing to do,
@@ -8559,84 +9536,7 @@ bool OnCFGDownloadDone(const char * szConfig) // returns true iff up-to-date
     g.strAuthServer = szAuthServer;
 #endif
 
-    GetPrivateProfileString("AllSrvUI", "FilelistCRC", "0",
-                            szFilelistCRC, sizeof(szFilelistCRC), szConfig);
-
-    _strupr(szFilelistCRC);
-
-    int nFilelistCRC = UTL::hextoi(szFilelistCRC);
-
-    // If the CRC is zero (or doesn't exist) just accept it
-    if (nFilelistCRC == 0)
-      return true;
-
-    char szEXEPath[MAX_PATH + 16];
-    GetExePath(szEXEPath);
-
-    char szPath[MAX_PATH + 16];
-    strcpy(szPath, szEXEPath);
-    strcat(szPath, "Filelist.txt");
-
-    // Ask if they want to auto update, if determined necessary
-    if (FileCRC(szPath, NULL) != nFilelistCRC)
-    {
-      char szStr[100];
-
-      GetPrivateProfileString("AllSrvUI", "FilelistSize", "0",
-                              szStr, sizeof(szStr), szConfig);
-
-      int nFilelistSize = atoi(szStr);
-
-      // If the filelist size is zero (or doesn't exist) just accept it
-      if (nFilelistSize == 0)
-        return true;
-
-      char szSite[512];
-
-      GetPrivateProfileString("AllSrvUI", "Site", "",
-                              szSite, sizeof(szSite), szConfig);
-
-      // If the site value is empty (or doesn't exist) just accept it
-      if (szSite[0] == '\0')
-        return true;
-
-      char szDirectory[512];
-
-      GetPrivateProfileString("AllSrvUI", "Directory", "",
-                              szDirectory, sizeof(szDirectory), szConfig);
-
-      // If the directory value is empty (or doesn't exist) just accept it
-      if (szDirectory[0] == '\0')
-        return true;
-
-      char szAutoUpdateURL[512];
-
-      GetPrivateProfileString("AllSrvUI", "AutoUpdateURL", "",
-                              szAutoUpdateURL, sizeof(szAutoUpdateURL), szConfig);
-
-      // If the URL value is empty (or doesn't exist) just accept it
-      if (szAutoUpdateURL[0] == '\0')
-        return true;
-
-      char szAutoUpdateCRC[30];
-
-      GetPrivateProfileString("AllSrvUI", "AutoUpdateCRC", "",
-                              szAutoUpdateCRC, sizeof(szAutoUpdateCRC), szConfig);
-
-      _strupr(szAutoUpdateCRC);
-
-      int nAutoUpdateCRC = UTL::hextoi(szAutoUpdateCRC);
-
-      // If the AutoUpdate values are empty (or don't exist) just accept them
-      if (szAutoUpdateCRC[0] == '\0' || nAutoUpdateCRC == 0)
-        return true;
-
-      return DownloadAutoUpdateEXE(szFilelistCRC, nFilelistCRC, nFilelistSize, szSite, szDirectory, nAutoUpdateCRC, szAutoUpdateURL);
-    }
-    else
-    {
-      return true;
-    }
+    return true;
 }
 
 
@@ -8789,6 +9689,8 @@ HRESULT ConnectToLobby(const char * pszLobby_OverrideCFG /* NULL == do not overr
   printf("Connecting to lobby: %s ... ", PCC(g.strLobbyServer));
   _AGCModule.TriggerEvent(NULL, AllsrvEventID_Connecting, "", -1, -1, -1, 1,
     "LobbyServer", VT_LPSTR, PCC(g.strLobbyServer));
+  if (g.dwServerPort)
+    g.fmLobby.SetLocalPort(g.dwServerPort + 1);
   HRESULT hr = g.fmLobby.JoinSession(
 #if defined(ALLSRV_STANDALONE)
         FEDFREELOBBYSERVERS_GUID,
@@ -8840,10 +9742,12 @@ HRESULT ConnectToLobby(const char * pszLobby_OverrideCFG /* NULL == do not overr
 
   // Give lobby the version
   ZVersionInfo vi; ZString zInfo = (LPCSTR)vi.GetFileVersionString(); //Imago 7/10 #62
+  // and players the message version, behind the location, so that no game is created here by someone who can't get in
+  const std::string strLocation = MarkMessageVersion(PCC(g.strLocation), MSGVER, c_cbFileName);
   BEGIN_PFM_CREATE(g.fmLobby, pfmLogon, S, LOGON_LOBBY)
 	  FM_VAR_PARM(g.cStaticCoreInfo ? g.vStaticCoreInfo : NULL, g.cStaticCoreInfo * c_cbFileName) // KGJV #114
-	  FM_VAR_PARM(PCC(g.strLocation), CB_ZTS) // KGJV #114
-	  FM_VAR_PARM(PCC(UTL::GetPrivilegedUsers(-1)), CB_ZTS) // Imago #2 6/10
+	  FM_VAR_PARM(strLocation.c_str(), CB_ZTS) // KGJV #114
+	  FM_VAR_PARM("", CB_ZTS) // Imago #2 6/10
 	  FM_VAR_PARM(PCC(zInfo), CB_ZTS) // Imago #2 6/10
   END_PFM_CREATE
   pfmLogon->cStaticCoreInfo = g.cStaticCoreInfo; // KGJV #114
@@ -9015,7 +9919,7 @@ void StartDefaultGames()
   DWORD dwType;
   DWORD dwValue;
   DWORD cbValue;
-  if (ERROR_SUCCESS == ::RegOpenKeyEx(HKEY_LOCAL_MACHINE, HKLM_FedSrv, 0, KEY_READ, &hKey))
+  if (ERROR_SUCCESS == ::RegOpenKeyEx(GetServerSettingsRoot(), HKLM_FedSrv, 0, KEY_READ, &hKey))
   {
     // get the max players per game to use.from the registry
     cbValue = sizeof(dwValue);
@@ -9297,6 +10201,8 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
   g.trekCore = CreateMission(); // this isn't a *real* mission, just a gateway to static stuff
   g.trekCore->Initialize (Time::Now(), &g.siteFedSrv);
   debugf("trekCore completed\n");
+  debugf("Loot settings: PodDropShares=%d, MinerBoxes=%d, MinerBoxValue=%d, CashSeconds=%d\n", g.cPodDropShares, g.cMinerBoxes,
+    g.moneyMinerBox, g.cSecondsCashLasts);
   // until the server loads the appropriate igc static file based on mission params
   // and only has one game per exe
   int   iStaticCoreVersion;
@@ -9460,6 +10366,17 @@ DWORD WINAPI ReceiveThread(LPVOID pThreadParameter)
   return 0;
 }
 
+// An optional number from the server's reg key, kept between a lowest and a highest value.
+static int LoadRegNumber(HKEY hKey, const char* szName, int nDefault, int nMin, int nMax)
+{
+    DWORD dwType;
+    DWORD dwValue;
+    DWORD cbValue = sizeof(dwValue);
+    if (ERROR_SUCCESS != ::RegQueryValueEx(hKey, szName, NULL, &dwType, (unsigned char*)&dwValue, &cbValue) || dwType != REG_DWORD)
+        return nDefault;
+    return (int)std::max((DWORD)nMin, std::min(dwValue, (DWORD)nMax));
+}
+
 /*-------------------------------------------------------------------------
  * LoadSettings
  *-------------------------------------------------------------------------
@@ -9484,6 +10401,13 @@ void LoadSettings()
     _makepath(szModule, szDrive, szDir, TEXT("Artwork\\"), NULL);
     g.strArtPath = szModule;
 
+    // the loot settings
+    g.cPodDropShares = 1;
+    g.dwServerPort = 0;
+    g.cMinerBoxes = 3;
+    g.moneyMinerBox = 500;
+    g.cSecondsCashLasts = 60;
+
 
     //!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     //
@@ -9495,16 +10419,11 @@ void LoadSettings()
     DWORD dwType;
     DWORD dwValue;
     DWORD cbValue;
-    if (ERROR_SUCCESS == ::RegOpenKeyEx(HKEY_LOCAL_MACHINE, HKLM_FedSrv, 0, KEY_READ, &hKey))
+    if (ERROR_SUCCESS == ::RegOpenKeyEx(GetServerSettingsRoot(), HKLM_FedSrv, 0, KEY_READ, &hKey))
     {
         if (FAILED(LoadRegString(hKey, "AuthServer", g.strAuthServer)))
           g.strAuthServer = "Pointweb01"; // default for all developers
 		
-		ZString zUsers;
-		if (!FAILED(LoadRegString(hKey, "PrivilegedUsers", zUsers))) {
-			ZVersionInfo vi; ZString zInfo = (LPCSTR)vi.GetCompanyName(); zInfo += (LPCSTR)vi.GetLegalCopyright();
-			UTL::SetPrivilegedUsers((PCC)zUsers.Scramble(zInfo),-1); //Imago 6/10
-		}
 
         dwValue=0;
         cbValue = sizeof(dwValue);
@@ -9560,6 +10479,16 @@ void LoadSettings()
 		g.cMaxGames = 99; // default max game
         cbValue = sizeof(dwValue);
 		RegQueryValueEx(hKey, "MaxGames", NULL, &dwType, (unsigned char*)&g.cMaxGames, &cbValue);
+
+        // On every network adapter DirectPlay picks the first port that is free there. Beside another server these can differ, and players get only
+        // one of them, so such a server needs a fixed port.
+        g.dwServerPort = LoadRegNumber(hKey, "ServerPort", 0, 0, 65534);
+
+        // the loot settings
+        g.cPodDropShares = LoadRegNumber(hKey, "PodDropShares", g.cPodDropShares, 0, 10);
+        g.cMinerBoxes = LoadRegNumber(hKey, "MinerBoxes", g.cMinerBoxes, 0, 10);
+        g.moneyMinerBox = LoadRegNumber(hKey, "MinerBoxValue", g.moneyMinerBox, 1, 10000);
+        g.cSecondsCashLasts = LoadRegNumber(hKey, "CashSeconds", g.cSecondsCashLasts, 10, 600);
 
 		// BT - STEAM - Enable a server to decide wheather or not it should allow only offical game clients to connect.
 		g.bEnforceSteamDRM = false;
@@ -10251,18 +11180,7 @@ int __cdecl main(int argc, char *argv[])
     if (init.Failed())
       return (HRESULT)init;
 
-    // Set the process-wide COM security
-    // This provides a NULL DACL which will allow access to everyone.
-    PSECURITY_DESCRIPTOR psd = NULL;
-    CSecurityDescriptor sd;
-    if (IsWinNT())
-    {
-      sd.InitializeFromThreadToken();
-      psd = sd;
-    }
-    HRESULT hr;
-    hr = CoInitializeSecurity(psd, -1, NULL, NULL,
-        RPC_C_AUTHN_LEVEL_PKT, RPC_C_IMP_LEVEL_IMPERSONATE, NULL, EOAC_NONE, NULL);
+    HRESULT hr = SetControlsSecurity(); // if this fails, the server doesn't start
     ZSucceeded(hr);
     RETURN_FAILED(hr);
 
@@ -10316,13 +11234,22 @@ int __cdecl main(int argc, char *argv[])
 
 	// BT - STEAM
 	uint32 unIP = INADDR_ANY;
-	uint32 steamAuthenticationPort = 8766;
-	uint32 gamePort = 27115; // We will manage our own network communications with game clients, so this will not be used directly by us.
-	uint32 masterUpdaterPort = 27116;
+	// The standard game's server has 8766, 27115 and 27116, and both may run on one computer. So may our lobby, which has others too.
+	uint32 steamAuthenticationPort = 8769;
+	uint32 gamePort = 27315; // We will manage our own network communications with game clients, so this will not be used directly by us.
+	uint32 masterUpdaterPort = 27316;
 	EServerMode eMode = eServerModeAuthenticationAndSecure;
 	const char *lobbyVersion = "1.0.0.4";
 
-	if (SteamGameServer_Init(unIP, steamAuthenticationPort, gamePort, masterUpdaterPort, eMode, lobbyVersion) == false)
+	if (IsLocalTestServer())
+	{
+		eMode = eServerModeNoAuthentication;
+		steamAuthenticationPort += GetLocalTestPortShift();
+		gamePort += GetLocalTestPortShift();
+		masterUpdaterPort += GetLocalTestPortShift();
+	}
+
+	if (StartSteamServer(&SteamGameServer_Init, unIP, steamAuthenticationPort, gamePort, masterUpdaterPort, eMode, lobbyVersion) == false)
 	{
 		printf("failed on steam server init.\n");
 		exit(-1);
@@ -10330,7 +11257,8 @@ int __cdecl main(int argc, char *argv[])
 
 	// Only for SteamAPI, not SteamGameServerAPI.
 	//SteamUtils()->SetWarningMessageHook(&SteamAPIDebugTextHook);
-	SteamGameServer()->LogOnAnonymous();
+	if (!IsLocalTestServer())
+		SteamGameServer()->LogOnAnonymous();
 
     _Module.SetCOMStarted(argc == 2 && !lstrcmpi("-Embedding",argv[1]));
 
@@ -10965,7 +11893,7 @@ class ThingSiteImpl : public ThingSite
                                                                 CFSShip* pfsShip = (CFSShip*)(pProbingShip->GetPrivateData());
                                                                 PlayerScoreObject * pso = pfsShip->GetPlayerScoreObject();
                                                                 pso->AddTargetSpot();
-                                                                if (pfsShip->IsPlayer())
+                                                                if (pfsShip->IsPlayer() && pside->GetMission()->GetMissionParams()->DoStatsCount())
                                                                     pfsShip->GetPlayer()->GetSteamAchievements()->AwardIGCAchievements(c_achmProbeSpot);
                                                             }
                                                         }
@@ -11640,6 +12568,18 @@ void FedSrvSiteBase::KillShipEvent(Time timeCollision, IshipIGC* pship, ImodelIG
   IclusterIGC*  pcluster = pship->GetCluster();
   IshipIGC*     pshipParent = pship->GetParentShip();
 
+  // A pod that comes out of it is seen again at once, if it's in sight
+  m_pfsMission->GetLooks().ShipLeaves(pship);
+
+  //The ship goes with everything in it. What they have in hand stays theirs.
+  CFSShip* pfsLost = (CFSShip*)(pship->GetPrivateData());
+  if (pfsLost->IsPlayer())
+  {
+      const PlayerCash before = pfsLost->GetPlayer()->GetCash();
+      const PlayerCash after = { before.normal, 0, before.bonus, 0 };
+      pfsLost->GetPlayer()->LogBonusCash("lost their ship or pod", before, after);
+  }
+
   DamageBucketLink* pdmglink = NULL;
   if (pshipParent == NULL)
   {
@@ -11727,6 +12667,10 @@ void FedSrvSiteBase::KillShipEvent(Time timeCollision, IshipIGC* pship, ImodelIG
         pship->SetFuel(0.0f);
     }
 
+    //Cash for whoever gets there first. No damage means it was only removed, as when its team is gone.
+    if (pship->GetPilotType() == c_ptMiner && amount > 0.0f && pcluster)
+        DropMinerBoxes(timeCollision, pship, p1);
+
     //Jetison flags
     {
         SideID sidFlag = pship->GetFlag();
@@ -11776,7 +12720,18 @@ void FedSrvSiteBase::KillShipEvent(Time timeCollision, IshipIGC* pship, ImodelIG
     bLifepod = (pshipParent == NULL) &&
                pship->GetBaseHullType()->HasCapability(c_habmLifepod);
 
-    bKilled = (!pmp->bEjectPods) || bLifepod || (amount < 0.0f);
+    bKilled = (!pmp->AreEjectPodsOn()) || bLifepod || (amount < 0.0f);
+
+    //The pod itself drops nothing more, and nothing counts in a waiting room. Without damage the ship was only removed.
+    Money shareDropped = 0;
+    if (!bLifepod && amount > 0.0f && pcluster && !m_pfsMission->IsWaitingRoom())
+        shareDropped = DropPodCash(timeCollision, pfsShip->GetPlayer(), p1);
+
+    //The cash that was aboard is there for anyone, in a waiting room too. A gunner has none.
+    if (amount > 0.0f && pcluster)
+        pfsShip->GetPlayer()->DropAllCash(timeCollision, p1, shareDropped);
+    else
+        pfsShip->GetPlayer()->LoseCash("the ship was removed");
   }
   else
   {
@@ -11786,6 +12741,9 @@ void FedSrvSiteBase::KillShipEvent(Time timeCollision, IshipIGC* pship, ImodelIG
 
   if (bKilled)
         pship->SetExperience(0.0f);
+
+  if (pfsShip->IsPlayer())
+    pfsShip->GetPlayer()->PilotUpgradesShipLost(bKilled, bLifepod);
 
   IshipIGC*   pshipCredit = NULL;
   if (amount != 0.0f)
@@ -11808,7 +12766,7 @@ void FedSrvSiteBase::KillShipEvent(Time timeCollision, IshipIGC* pship, ImodelIG
             //Killed by something that belongs to a side ... award appropriate money
             pfmKillShip->sideidKiller = psideCredit->GetObjectID();
 
-            if ((!bLifepod) && (psideCredit != pside))
+            if ((!bLifepod) && (psideCredit != pside) && pmp->DoStatsCount())
             {
                 //Didn't slay a helpless eject pod or a team mate... award kill credit
                 pfmKillShip->bKillCredit = true;
@@ -11887,7 +12845,7 @@ void FedSrvSiteBase::KillShipEvent(Time timeCollision, IshipIGC* pship, ImodelIG
 					if (type == OT_ship)
 					{
 						CFSShip*    pfsshipCredit = (CFSShip*)(((IshipIGC*)pcredit)->GetPrivateData());
-						if (pfsshipCredit->IsPlayer())
+						if (pfsshipCredit->IsPlayer() && pmp->DoStatsCount())
 						{
 							if (pcredit->GetSide()->GetNumPlayersOnSide() > 4 && pship->GetSide()->GetNumPlayersOnSide() > 4)
 							{
@@ -12029,7 +12987,8 @@ void FedSrvSiteBase::KillShipEvent(Time timeCollision, IshipIGC* pship, ImodelIG
         assert (pcluster);
 
         CFSPlayer * pfsPlayer = pfsShip->GetPlayer();
-        pfsPlayer->AddDeath();
+        if (pmp->DoStatsCount())
+          pfsPlayer->AddDeath();
 
         IstationIGC* pstationDest = (IstationIGC*)(FindTarget(pship, c_ttFriendly | c_ttStation | c_ttNearest | c_ttAnyCluster,
                                                               NULL, NULL, NULL, NULL,
@@ -12064,7 +13023,7 @@ void FedSrvSiteBase::KillShipEvent(Time timeCollision, IshipIGC* pship, ImodelIG
           pfsPlayer->GetIGCShip()->SetStation(pstationDest);
           pfsPlayer->ShipStatusDocked(pstationDest);
 
-          pfsPlayer->SetCluster(pcluster, true);      //Pretend the client sent a set view cluster
+          pfsPlayer->SetCluster(NULL, true);          //In the base now. Their game asks to see the place where it happened
 
 
           if (pship->IsGhost() && !m_pfsMission->HasPlayers(pside, false))
@@ -12492,6 +13451,15 @@ void FedSrvSiteBase::KillBuildingEffectEvent(IbuildingEffectIGC* pbe)
 }
 void FedSrvSiteBase::KillTreasureEvent(ItreasureIGC* ptreasure)
 {
+    if (m_pfsMission && ptreasure->GetTreasureCode() == c_tcCash)
+    {
+        DataTreasureIGC dt;
+        ptreasure->Export(&dt);
+        if (g.timeNow - dt.time0 >= dt.lifespan)    // both count from when a cash magnet last pulled it, if one did
+            debugf("Cash: $%d was lost after %.0f s in space, treasure=%d, mission=%x\n", ptreasure->GetAmount(),
+                ptreasure->GetAgeAtPathChange() + (g.timeNow - dt.time0), ptreasure->GetObjectID(), m_pfsMission->GetCookie());
+    }
+
     if (m_pfsMission && m_pfsMission->GetIGCMission()->GetMissionStage() == STAGE_STARTED)
     {
         //No more treasure ... spread the word
@@ -12602,7 +13570,10 @@ static void RefillPart(IshipIGC* pship, IpartIGC* ppart, const TechTreeBitMask& 
                 break;
         }
 
-        short   newAmount = (ppart->GetPrice() == 0)
+        //A player gets nothing that costs money, or what was used up of it would come back as normal money, however it was
+        //paid. Drones never sell anything.
+        const bool bFree = ((CFSShip*)(pship->GetPrivateData()))->IsPlayer() ? CFSPlayer::IsFreePart(ppart) : ppart->GetPrice() == 0;
+        short   newAmount = bFree
                             ? SHRT_MAX
                             : ppart->GetAmount();
 
@@ -12614,8 +13585,14 @@ static void RefillPart(IshipIGC* pship, IpartIGC* ppart, const TechTreeBitMask& 
         else
         {
             Mount   oldMount = ppart->GetMountID();
+            const Money priceOld = ppart->GetPrice();
+            const Money bonusOld = ppart->GetBonusPaid();
             ppart->Terminate();
-            pship->CreateAndAddPart(ppt, oldMount, newAmount);
+            IpartIGC* ppartNew = pship->CreateAndAddPart(ppt, oldMount, newAmount);
+
+            //The better one is paid the same way, rounded towards bonus cash
+            if (ppartNew && bonusOld > 0)
+                ppartNew->SetBonusPaid((Money)ceil((double)ppartNew->GetPrice() * bonusOld / priceOld));
         }
     }
 }
@@ -12658,6 +13635,7 @@ void FedSrvSiteBase::AlliedRearm(IshipIGC* pship, bool bLaunch) { //Imago 8/10/0
     CFSPlayer*  pfsPlayer = ((CFSShip*)(pship->GetPrivateData()))->GetPlayer();
     ImissionIGC*    pMission = pship->GetMission();
     TechTreeBitMask  ttbm = pship->GetSide()->GetDevelopmentTechs() | pship->GetSide()->GetBuildingTechs();
+    const PlayerCash cashBefore = pfsPlayer->GetCash();
 
     //Now ... go through the players ship and restore the expendables that are
     //free and partially gone
@@ -12763,6 +13741,8 @@ void FedSrvSiteBase::AlliedRearm(IshipIGC* pship, bool bLaunch) { //Imago 8/10/0
             pshield->SetFraction(1.0f);
     }
 
+    pfsPlayer->LogBonusCash("was resupplied by an ally", cashBefore, pfsPlayer->GetCash());
+
     //IMAGO ALLY 7/10/09 REARM
     // tell the client what happened
     BEGIN_PFM_CREATE(g.fm, pfmBuyLoadoutAck, S, BUY_LOADOUT_ACK)
@@ -12817,6 +13797,8 @@ bool FedSrvSiteBase::LandOnCarrierEvent(IshipIGC* pshipCarrier, IshipIGC* pship,
 
     ImissionIGC*    pMission = pship->GetMission();
     TechTreeBitMask  ttbm = pship->GetSide()->GetDevelopmentTechs() | pship->GetSide()->GetBuildingTechs();
+    const PlayerCash noCash = { 0, 0, 0, 0 };
+    const PlayerCash cashBefore = pfsShip->IsPlayer() ? pfsShip->GetPlayer()->GetCash() : noCash;
 
     //Now ... go through the ship and restore the expendables that are
     //free and partially gone
@@ -12834,6 +13816,10 @@ bool FedSrvSiteBase::LandOnCarrierEvent(IshipIGC* pshipCarrier, IshipIGC* pship,
     }
 
     if (pfsShip->IsPlayer()) {
+        if (const Money aboard = pship->GetCashAboard())
+            debugf("Cash: %s of %s landed on the carrier %s, which banks nothing, and still has $%d aboard, mission=%x\n", pship->GetName(),
+                pship->GetSide()->GetName(), pshipCarrier->GetName(), aboard, m_pfsMission->GetCookie());
+
         //Copy the list of desired parts
         IpartTypeIGC*   ptDesired[c_maxCargo + 3];      //Must be kept sync'd with
         memcpy(ptDesired, pfsShip->GetPlayer()->GetDesiredLoadout(), sizeof(ptDesired));
@@ -12901,7 +13887,7 @@ bool FedSrvSiteBase::LandOnCarrierEvent(IshipIGC* pshipCarrier, IshipIGC* pship,
             for (Mount i = 0; (i < c_maxCargo); i++)
             {
                 IpartIGC*   ppart = pship->GetMountedPart(NA, -1 - i);
-                if (ppart == NULL)
+                if (ppart == NULL && pship->GetCash(CashSlotFromMount(-1 - i)) == 0)
                 {
                     //Shove an instance of the first part left in the
                     //desired part list into the slot
@@ -12953,6 +13939,9 @@ bool FedSrvSiteBase::LandOnCarrierEvent(IshipIGC* pshipCarrier, IshipIGC* pship,
         if (pshield)
             pshield->SetFraction(1.0f);
     }
+
+    if (pfsShip->IsPlayer())
+        pfsShip->GetPlayer()->LogBonusCash("was resupplied by a carrier", cashBefore, pfsShip->GetPlayer()->GetCash());
 
     const Orientation&  orientation = pshipCarrier->GetOrientation();
 
@@ -13037,14 +14026,14 @@ bool FedSrvSiteBase::RescueShipEvent(IshipIGC* pshipRescued, IshipIGC* pshipResc
   {
       CFSShip* pfsShip = (CFSShip*)(pshipRescuer->GetPrivateData());
       pfsShip->GetPlayerScoreObject()->AddRescue();
-	  if (pfsShip->IsPlayer())
+	  if (pfsShip->IsPlayer() && !m_pfsMission->IsWaitingRoom())
 	  {
 		  CSteamAchievements *pSteamAchievements = pfsShip->GetPlayer()->GetSteamAchievements();
 		  pSteamAchievements->AwardPodPickup();
 	  }
 
 	  CFSShip* rescuedShip = (CFSShip*)(pshipRescued->GetPrivateData());
-	  if (rescuedShip->IsPlayer())
+	  if (rescuedShip->IsPlayer() && !m_pfsMission->IsWaitingRoom())
 	  {
 		  CSteamAchievements *pSteamAchievements = rescuedShip->GetPlayer()->GetSteamAchievements();
 		  pSteamAchievements->AwardGetRescued();
@@ -13099,15 +14088,19 @@ bool FedSrvSiteBase::DockWithStationEvent(IshipIGC* pship, IstationIGC* pstation
   
   if ((pside != psideOld) && (pship->GetHullType() && pship->GetHullType()->HasCapability(c_habmBoard)) && 
       (!pside->AlliedSides(pside,psideOld) || 
-      pship->GetMission()->GetMissionParams()->bAllowFriendlyFire)) //#ALLY 7/3/09 8/10/09 imago
+      pship->GetMission()->GetMissionParams()->IsFriendlyFireOn())) //#ALLY 7/3/09 8/10/09 imago
   {
       pfsShip->CaptureStation(pstation);
   }
+
+  if (pfsShip->IsPlayer())
+      pfsShip->GetPlayer()->BankCash(pstation);
 
   pfsShip->AnnounceExit(pship->GetCluster(), SDR_DOCKED);
 
   // let anyone who can see us know that we are docked
   pfsShip->ShipStatusDocked(pstation);
+  m_pfsMission->GetLooks().ShipLeaves(pship);
 
   {
       SideID sidFlag = pship->GetFlag();
@@ -13221,7 +14214,7 @@ void    FedSrvSiteBase::ChangeStation(IshipIGC* pship, IstationIGC* pstationOld,
 
             IsideIGC*   pside = pship->GetSide();
             assert (pside);
-			if (pside->ApplyDevelopmentTechs(ttbm))
+			if (pside->ApplyDevelopmentTechs(ttbm) && !m_pfsMission->IsWaitingRoom())
 			{
 				pfsShip->GetPlayerScoreObject()->AddTechsRecovered();
 				CSteamAchievements *pSteamAchievements = pfsShip->GetPlayer()->GetSteamAchievements();
@@ -13278,6 +14271,7 @@ void    FedSrvSiteBase::ChangeStation(IshipIGC* pship, IstationIGC* pstationOld,
 
 				}
 				pfsPlayer->GetIGCShip()->SetBaseHullType(pht);
+				pfsPlayer->GetIGCShip()->SetHullBonusPaid(pht->GetPrice());	// nobody paid for this one, so it is never worth normal money
 				pfsShip->Dock(pstation);
 
 				BEGIN_PFM_CREATE(g.fm, pfmShipDelete, S, SHIP_DELETE)
@@ -13316,7 +14310,57 @@ void * FedSrvSiteBase::GetDroneFromShip(IshipIGC * pship) // return value is rea
   return pfsShip->IsPlayer() ? NULL : (void *) pfsShip->GetDrone()->GetDrone();
 }
 
+//Tell a set of clients that pship is now ripcording to pmodel, aiming at pcluster.
+static void SendRipcordActivated(IshipIGC*      pship,
+                                 ImodelIGC*     pmodel,
+                                 IclusterIGC*   pcluster,
+                                 CFMRecipient*  precipient)
+{
+    if (precipient == NULL)
+        return;
+
+    BEGIN_PFM_CREATE(g.fm, pfmRA, S, RIPCORD_ACTIVATE)
+    END_PFM_CREATE
+    pfmRA->shipidRipcord = pship->GetObjectID();
+
+    pfmRA->otRipcord = pmodel->GetObjectType();
+    pfmRA->oidRipcord = pmodel->GetObjectID();
+    pfmRA->sidRipcord = pcluster->GetObjectID();
+
+    g.fm.SendMessages(precipient, FM_GUARANTEED, FM_FLUSH);
+}
+
+//Tell everyone who was told about the rip that it is over, either way it ended. The side
+//group is the one that matters: it reaches the ship's own side wherever they are, which is
+//who draws its route. bLanded keeps the "ripcord aborted" sound for an actual abort.
+static void SendRipcordEnded(IshipIGC* pship, bool bLanded)
+{
+    IclusterIGC*    pcluster = pship->GetCluster();
+    CFSSide*        pfsSide  = CFSSide::FromIGC(pship->GetSide());
+
+    for (int i = 0; i < 2; i++)
+    {
+        CFMRecipient*   precipient = (i == 0)
+                                     ? (CFMRecipient*)(pfsSide ? pfsSide->GetGroup() : NULL)
+                                     : (CFMRecipient*)(pcluster ? GetGroupSectorFlying(pcluster) : NULL);
+        if (precipient == NULL)
+            continue;
+
+        BEGIN_PFM_CREATE(g.fm, pfmRipcordAborted, S, RIPCORD_ABORTED)
+        END_PFM_CREATE
+        pfmRipcordAborted->shipidRipcord = pship->GetObjectID();
+        pfmRipcordAborted->bLanded = bLanded;
+
+        g.fm.SendMessages(precipient, FM_GUARANTEED, FM_FLUSH);
+    }
+}
+
 void FedSrvSiteBase::RequestRipcord(IshipIGC* pship, IclusterIGC* pcluster)
+{
+    RequestRipcord(pship, pcluster, NULL);
+}
+
+void FedSrvSiteBase::RequestRipcord(IshipIGC* pship, IclusterIGC* pcluster, const Vector* ppositionGoal)
 {
     IclusterIGC*    pclusterShip = pship->GetCluster();
 
@@ -13332,10 +14376,7 @@ void FedSrvSiteBase::RequestRipcord(IshipIGC* pship, IclusterIGC* pcluster)
 
             pship->SetRipcordModel(NULL);
 			pship->SetStateBits(droneRipMaskIGC, 0);  //Xynth #188 7/2010
-            BEGIN_PFM_CREATE(g.fm, pfmRipcordAborted, S, RIPCORD_ABORTED)
-            END_PFM_CREATE
-            pfmRipcordAborted->shipidRipcord = pship->GetObjectID();
-            g.fm.SendMessages(GetGroupSectorFlying(pclusterShip), FM_GUARANTEED, FM_FLUSH);
+            SendRipcordEnded(pship, false);
         }
     }
     else if ((pmodelRipcord == NULL) ||
@@ -13343,7 +14384,7 @@ void FedSrvSiteBase::RequestRipcord(IshipIGC* pship, IclusterIGC* pcluster)
     {
         assert (pclusterShip);
 
-        ImodelIGC*    pmodelNew = pship->FindRipcordModel(pcluster);
+        ImodelIGC*    pmodelNew = pship->FindRipcordModel(pcluster, ppositionGoal);
         if (pmodelNew)
         {
             ImodelIGC*  pmodelOld = pship->GetRipcordModel();
@@ -13353,19 +14394,22 @@ void FedSrvSiteBase::RequestRipcord(IshipIGC* pship, IclusterIGC* pcluster)
                 pship->ResetRipcordTimeLeft();
             }
 
-            if ((pmodelNew != pmodelOld) && pfsShip->IsPlayer())
+            if (pmodelNew != pmodelOld)
             {
-                BEGIN_PFM_CREATE(g.fm, pfmRA, S, RIPCORD_ACTIVATE)
-                END_PFM_CREATE
-                pfmRA->shipidRipcord = pship->GetObjectID();
+                //The side always has to be told, and told which model: the command view draws
+                //a ripcording ship's route from the teleport it is heading for, so a client
+                //that only knows "it is ripcording" draws the flight the pilot has already
+                //given up on. Drones were never announced at all, which is why an auto-
+                //teleporting miner's line came off the aleph it was flying to.
+                CFSSide*    pfsSide = CFSSide::FromIGC(pship->GetSide());
+                SendRipcordActivated(pship, pmodelNew, pcluster,
+                                     pfsSide ? pfsSide->GetGroup() : NULL);
 
-                pfmRA->otRipcord = pmodelNew->GetObjectType();
-                pfmRA->oidRipcord = pmodelNew->GetObjectID();
-                pfmRA->sidRipcord = pcluster->GetObjectID();
-
-                g.fm.SendMessages((pmodelOld == NULL)
-                                  ? (CFMRecipient*)(GetGroupSectorFlying(pclusterShip))
-                                  : (CFMRecipient*)(pfsShip->GetPlayer()->GetConnection()), FM_GUARANTEED, FM_FLUSH);
+                //And, as before, everyone in the sector sees a player's rip start, so that
+                //the ripcord effect plays for them too.
+                if (pfsShip->IsPlayer() && (pmodelOld == NULL))
+                    SendRipcordActivated(pship, pmodelNew, pcluster,
+                                         GetGroupSectorFlying(pclusterShip));
             }
         }
         else if (pfsShip->IsPlayer())
@@ -13427,11 +14471,7 @@ bool FedSrvSiteBase::ContinueRipcord(IshipIGC* pship, ImodelIGC* pmodel)
     if (!rc)
     {
 		pship->SetStateBits(droneRipMaskIGC, 0);  //Xynth #188 7/2010
-        BEGIN_PFM_CREATE(g.fm, pfmRipcordAborted, S, RIPCORD_ABORTED)
-        END_PFM_CREATE
-        pfmRipcordAborted->shipidRipcord = pship->GetObjectID();
-        g.fm.SendMessages(GetGroupSectorFlying(pship->GetCluster()), FM_GUARANTEED, FM_FLUSH);
-
+        SendRipcordEnded(pship, false);
     }
 
     return rc;
@@ -13454,10 +14494,7 @@ bool FedSrvSiteBase::UseRipcord(IshipIGC* pship, ImodelIGC* pmodel)
             {
 				pship->SetStateBits(droneRipMaskIGC, 0); //Xynth #188 7/2010
                 //No energy for ripcord
-                BEGIN_PFM_CREATE(g.fm, pfmRipcordAborted, S, RIPCORD_ABORTED)
-                END_PFM_CREATE
-                pfmRipcordAborted->shipidRipcord = pship->GetObjectID();
-                g.fm.SendMessages(GetGroupSectorFlying(pship->GetCluster()), FM_GUARANTEED, FM_FLUSH);
+                SendRipcordEnded(pship, false);
 
                 return true;
             }
@@ -13500,6 +14537,12 @@ bool FedSrvSiteBase::UseRipcord(IshipIGC* pship, ImodelIGC* pmodel)
 
     CFSShip* pfsShip = (CFSShip*)pship->GetPrivateData();
     pfsShip->ShipStatusSpotted(pship->GetSide());
+
+    //The rip landed. CshipIGC::Update drops the ripcord model as soon as we return, but only
+    //here - the ship update that goes out with the cluster change is built while it is still
+    //set, so without this the client would be left holding a teleport the ship has already
+    //arrived at, and would draw its route from there for the rest of the game.
+    SendRipcordEnded(pship, true);
 
     return true;
 }
@@ -13588,31 +14631,9 @@ bool FedSrvSiteBase::HitTreasureEvent(Time now, IshipIGC* ship, ItreasureIGC* tr
     }
     else if (tc == c_tcCash)
     {
+        //Into a slot of its own, and the player is told about that. Docking turns it into money.
         CFSShip*    pfsShip = (CFSShip*)(ship->GetPrivateData());
-        if (pfsShip->IsPlayer())
-        {
-            IshipIGC*   pshipDonate = ship->GetAutoDonate();
-            if (pshipDonate == NULL)
-                pshipDonate = ship;
-
-            CFSShip*    pfsDonate = (CFSShip*)(pshipDonate->GetPrivateData());
-            assert (pfsDonate->IsPlayer());
-            assert (amount >= 0);
-
-            BEGIN_PFM_CREATE(g.fm, pfmMoney, S, MONEY_CHANGE)
-            END_PFM_CREATE
-
-            pfmMoney->sidTo = pshipDonate->GetObjectID();
-            pfmMoney->sidFrom = NA;
-            pfmMoney->dMoney = amount;
-
-            pfsDonate->SetMoney(pfsDonate->GetMoney() + amount);
-            g.fm.SendMessages(CFSSide::FromIGC(pfsShip->GetSide())->GetGroup(), FM_GUARANTEED, FM_FLUSH);
-        }
-        else
-        {
-          m_pfsMission->GiveSideMoney(ship->GetSide(), Money(amount));
-        }
+        return pfsShip->IsPlayer() && pfsShip->GetPlayer()->PickUpCash(treasure);
     }
     else
         ship->HitTreasure(tc, oid, amount);
@@ -13628,7 +14649,7 @@ bool FedSrvSiteBase::HitTreasureEvent(Time now, IshipIGC* ship, ItreasureIGC* tr
         {
             //Tell the player they got it & let them deal with it.
             if (tc == c_tcPart)
-                pfsPlayer->SetTreasureData(oid, amount);
+                pfsPlayer->SetTreasureData(oid, amount, treasure->GetBonusPaid());
 
             BEGIN_PFM_CREATE(g.fm, pfmAT, S, ACQUIRE_TREASURE)
             END_PFM_CREATE
@@ -13646,6 +14667,7 @@ bool FedSrvSiteBase::HitTreasureEvent(Time now, IshipIGC* ship, ItreasureIGC* tr
 
 void FedSrvSiteBase::PaydayEvent(IsideIGC* pside, float money)
 {
+  debugf("Miner income: $%d for %s, none of it held back, mission=%x\n", Money(money), pside->GetName(), m_pfsMission->GetCookie());
   m_pfsMission->GiveSideMoney(pside, Money(money));
 }
 
@@ -13699,17 +14721,54 @@ void FedSrvSiteBase::ClusterUpdateEvent(IclusterIGC* c)
 void FedSrvSiteBase::CommandChangedEvent(Command i, IshipIGC * pship, ImodelIGC* ptarget, CommandID cid)
 {
     // forward the command change to everyone on the side.
-    IclusterIGC*    pcluster;
+    IclusterIGC*    pcluster = NULL;
+
+    // Older games look up the sector of whatever is mined, and a ship may have none, or none that they know of.
+    if (cid == c_cidMine && ptarget && (ptarget->GetObjectType() == OT_ship || !ptarget->GetCluster()))
+        ptarget = NULL;
 
     if ((i == c_cmdAccepted) ||
-        ((i == c_cmdCurrent) &&
-         (pship->GetPilotType() >= c_ptPlayer) &&
-         (pcluster = pship->GetCluster()) && //intentional =
-         (pship->IsUsingAreaOfEffectWeapon())))
+        (i == c_cmdPlan) ||
+        (
+            (i == c_cmdCurrent) &&
+            (pship->GetPilotType() >= c_ptPlayer) &&
+            (pcluster = pship->GetCluster()) && //intentional =
+            (pship->IsUsingAreaOfEffectWeapon())
+            )
+        )
     {
+        //A client cannot be told an order naming an object it does not have - the lookup
+        //fails, the order lands as NULL, and nothing ever restates it, so the ship keeps the
+        //route it had before. A drone only ever commits to a target one of our own ships can
+        //already see (CshipIGC::CanSee), but that includes what a single ship has in scanner
+        //range, which can be ahead of what the side has been shown: a miner arriving in a
+        //sector picks a rock its own scanner found before the spotting pass reveals it.
+        //Revealing it here is what that pass would do a moment later anyway, and it marks the
+        //object seen, so the later pass then does nothing.
+        IsideIGC*   psideShip = pship->GetSide();
+        if (ptarget && psideShip && !ptarget->SeenBySide(psideShip))
+        {
+            ObjectType  otTarget = ptarget->GetObjectType();
+            if ((otTarget == OT_asteroid) || (otTarget == OT_station) || (otTarget == OT_warp))
+                ptarget->SetSideVisibility(psideShip, true);
+        }
+
+        //If the target is a buoy, export it to the side first. Only to the side: a waypoint
+        //is that side's own, and c_cmdCurrent goes out to the whole sector, enemies included.
+        //The client never holds a buoy named in c_cmdCurrent anyway (it drops one on arrival).
+        if (ptarget && (ptarget->GetObjectType() == OT_buoy) && (i != c_cmdCurrent) &&
+            psideShip && CFSSide::FromIGC(psideShip))
+        {
+            CFMRecipient* precipBuoy = CFSSide::FromIGC(psideShip)->GetGroup();
+
+            g.fm.SetDefaultRecipient(precipBuoy, FM_GUARANTEED);
+            ExportObj(ptarget, OT_buoy, NULL);
+            g.fm.SendMessages(precipBuoy, FM_GUARANTEED, FM_FLUSH);
+        }
+
         BEGIN_PFM_CREATE(g.fm, pfmOC, CS, ORDER_CHANGE)
-        END_PFM_CREATE
-        pfmOC->command = i;
+            END_PFM_CREATE
+            pfmOC->command = i;
         pfmOC->shipID = pship->GetObjectID();
         pfmOC->commandID = cid;
         if (ptarget)
@@ -13724,12 +14783,48 @@ void FedSrvSiteBase::CommandChangedEvent(Command i, IshipIGC * pship, ImodelIGC*
         }
 
         bool fCurrentTarget = (i == c_cmdCurrent);
-        g.fm.SendMessages(fCurrentTarget
-                              ? GetGroupSectorFlying(pcluster)
-                              : CFSSide::FromIGC(pship->GetSide())->GetGroup(),
-                          fCurrentTarget ? FM_NOT_GUARANTEED : FM_GUARANTEED, FM_FLUSH);
+        CFSSide*    pfsSide = CFSSide::FromIGC(pship->GetSide());
+        CFMRecipient*   precipient = fCurrentTarget
+            ? (CFMRecipient*)GetGroupSectorFlying(pcluster)
+            : (CFMRecipient*)(pfsSide ? pfsSide->GetGroup() : NULL);
+
+        g.fm.SendMessages(precipient,
+            fCurrentTarget ? FM_NOT_GUARANTEED : FM_GUARANTEED, FM_FLUSH);
     }
 }
+void FedSrvSiteBase::WarpWaypointChangedEvent(IshipIGC* pship, IwarpIGC* pwarp)
+{
+    //Only drones commit to a warp for a whole leg. A player can switch on autopilot, but
+    //that runs on their own client (BaseClient sets it; the server never calls
+    //SetAutopilot on a player's ship), so CshipIGC::PlotShipMove never runs GotoPlan for
+    //one here and this hook does not fire for them in the first place. The test is what
+    //says so, and matches how autopilot is filtered elsewhere in IGC
+    //(CclusterIGC::Update). Nothing repeats either way: SetWaypointWarp only raises the
+    //event when the warp actually changes, which is once per leg.
+    if (pship->GetPilotType() >= c_ptPlayer)
+        return;
+
+    IsideIGC*   pside = pship->GetSide();
+    if (pside == NULL)
+        return;
+
+    CFMRecipient*   precip = CFSSide::FromIGC(pside)->GetGroup();
+
+    BEGIN_PFM_CREATE(g.fm, pfmWW, S, WARP_WAYPOINT)
+    END_PFM_CREATE
+    pfmWW->shipID = pship->GetObjectID();
+    pfmWW->oidWarp = pwarp ? pwarp->GetObjectID() : NA;
+
+    //Guaranteed: the client holds this until it is told otherwise, so a dropped
+    //message would leave it drawing a leg the ship gave up on.
+    g.fm.SendMessages(precip, FM_GUARANTEED, FM_FLUSH);
+
+    //A drone has just chosen which way to go, which is the moment to say whether a marked
+    //sector is in the way. Once per order (AnnounceDangerRoute keeps track), not per leg.
+    if (pwarp)
+        AnnounceDangerRoute(pship);
+}
+
 void     FedSrvSiteBase::CreateBuildingEffect(Time           now,
                                               IasteroidIGC*  pasteroid,
                                               IshipIGC*      pshipBuilder)

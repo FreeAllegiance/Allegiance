@@ -17,6 +17,8 @@
 
 #include "main.h"
 #include "regkey.h"
+#include "localtest.h"
+#include <loadtimer.h>
 
 #include <fstream>
 
@@ -175,7 +177,7 @@ bool CheckFreeMemory()
     GlobalMemoryStatus(&ms);
 
     if (ms.dwAvailVirtual == -1 || ms.dwAvailPhys == -1 
-        || ms.dwAvailVirtual + ms.dwAvailPhys >= nAppSize)
+        || (ULONGLONG)ms.dwAvailVirtual + ms.dwAvailPhys >= nAppSize)
     {
         return true;
     }
@@ -303,6 +305,7 @@ public:
 
     HRESULT Initialize(const ZString& strCommandLine)
     {
+        LogStartupStep("program loaded");
         _controlfp(_PC_53, _MCW_PC);
 #ifdef STEAM_APP_ID
 		// BT - STEAM
@@ -323,6 +326,8 @@ public:
 		}
 #endif
         //
+        LogStartupStep("Steam connected");
+
         // Make sure reloader finished correctly--this must be first before any other files are opened
         //
         //
@@ -402,6 +407,9 @@ public:
                 GetExecutablePath() + "\\Artwork" 
             )
         ).c_str();
+
+        // Every message about ships goes in the log, for a test
+        trekClient.SetLogsShipMessages(GetConfiguration()->GetBoolValue("Debug.ShipMessages", false));
 
         bool bLogFrameData = GetConfiguration()->GetBoolValue(
             "Debug.LogFrameData",
@@ -486,6 +494,41 @@ public:
 
         ZString strMap;
 		ZString strAdapter; int iUseAdapter = 0;
+        bool bLocalTest = false;
+        bool bLocalTestLeaveEarly = false;
+        bool bLocalTestStay = false;
+        bool bLocalTestJoin = false;
+        bool bLocalTestLobbyStops = false;
+        float secondsLocalTestRestart = 0.0f;
+        bool bLocalTestAutoStart = false;
+        bool bLocalTestViews = false;
+        bool bLocalTestLook = false;
+        bool bLocalTestMiner = false;
+        bool bLocalTestTour = false;
+        bool bLocalTestPods = false;
+        bool bLocalTestCash = false;
+        bool bLocalTestLoot = false;
+        bool bLocalTestBonus = false;
+        bool bLocalTestKillBonus = false;
+        bool bLocalTestBonusLeaks = false;
+        bool bLocalTestUpgrades = false;
+        bool bLocalTestMagnet = false;
+        bool bLocalTestScreens = false;
+        bool bLocalTestScreensJoin = false;
+        bool bLocalTestMatchEnd = false;
+        bool bLocalTestSetup = false;
+        bool bLocalTestCommand = false;
+        bool bLocalTestTeams = false;
+        bool bLocalTestReady = false;
+        bool bLocalTestLooks = false;
+        bool bLocalTestRandomize = false;
+        bool bLocalTestBriefing = false;
+        bool bLocalTestGameStart = false;
+        bool bLocalTestPassword = false;
+        ZString strLocalTestCore = "PCore016";
+        ZString strDeviceLog;           // see engine/LoggingDevice9.h
+        ZString strDevicePictures;
+        float everyDeviceFrame = 60.0f;
 
         PCC pcc = strCommandLine;
         CommandLineToken token(pcc, strCommandLine.GetLength());
@@ -560,11 +603,131 @@ public:
                     {
                         iUseAdapter = strAdapter.GetInteger();
                     }
+				} else if (str == "d3dlog") {
+                    token.IsString(strDeviceLog);
+				} else if (str == "d3dpictures") {
+                    token.IsString(strDevicePictures);
+				} else if (str == "d3devery") {
+                    token.IsNumber(everyDeviceFrame);
+				} else if (str == "homepreview") {
+                    // one or more names, up to the next option
+                    bool bNamed = false;
+                    while (true) {
+                        ZString strName;
+                        CommandLineToken next = token;
+                        if (!next.MoreTokens() || next.IsMinus(strName) || !token.IsString(strName))
+                            break;
+                        AddHomePreview(strName);
+                        bNamed = true;
+                    }
+                    if (!bNamed)
+                        AddHomePreview("");
+				} else if (str == "localtest") {
+                    bLocalTest = true;
+				} else if (str == "localtestcore") {
+                    token.IsString(strLocalTestCore);
+				} else if (str == "localtestleaveearly") {
+                    bLocalTestLeaveEarly = true;
+				} else if (str == "localteststay") {
+                    bLocalTest = bLocalTestStay = true;
+				} else if (str == "localtestjoin") {
+                    bLocalTest = bLocalTestJoin = true;
+				} else if (str == "localtestlobbystops") {
+                    bLocalTest = bLocalTestLobbyStops = true;
+				} else if (str == "localtestrestart") {
+                    if (!token.IsNumber(secondsLocalTestRestart) || secondsLocalTestRestart <= 0.0f)
+                        secondsLocalTestRestart = 5.0f;
+				} else if (str == "localtestautostart") {
+                    bLocalTestAutoStart = true;
+				} else if (str == "localtestviews") {
+                    bLocalTestViews = true;
+				} else if (str == "localtestlook") {
+                    bLocalTestLook = true;
+				} else if (str == "localtestpods") {
+                    bLocalTestPods = true;
+				} else if (str == "localtestcash") {
+                    bLocalTestCash = true;
+				} else if (str == "localtestloot") {
+                    bLocalTestLoot = true;
+				} else if (str == "localtestbonus") {
+                    bLocalTestBonus = true;
+				} else if (str == "localtestkillbonus") {
+                    bLocalTestKillBonus = true;
+				} else if (str == "localtestbonusleaks") {
+                    bLocalTestBonusLeaks = true;
+				} else if (str == "localtestupgrades") {
+                    bLocalTest = bLocalTestUpgrades = true;
+				} else if (str == "localtestmagnet") {
+                    bLocalTest = bLocalTestMagnet = true;
+				} else if (str == "localtestscreens") {
+                    bLocalTest = bLocalTestScreens = true;
+				} else if (str == "localtestscreensjoin") {
+                    bLocalTest = bLocalTestScreensJoin = true;
+				} else if (str == "localtestmatchend") {
+                    bLocalTestMatchEnd = true;
+				} else if (str == "localtestsetup") {
+                    bLocalTestSetup = true;
+				} else if (str == "localtestcommand") {
+                    bLocalTestCommand = true;
+				} else if (str == "localtestteams") {
+                    bLocalTestTeams = true;
+				} else if (str == "localtestlooks") {
+                    bLocalTestLooks = true;
+				} else if (str == "localtestready") {
+                    bLocalTestReady = true;
+				} else if (str == "localtestrandomize") {
+                    bLocalTest = bLocalTestRandomize = true;
+				} else if (str == "localtestgamestart") {
+                    bLocalTestGameStart = true;
+				} else if (str == "localtestbriefing") {
+                    bLocalTestBriefing = true;
+				} else if (str == "localtestpassword") {
+                    bLocalTestPassword = true;
+				} else if (str == "localtestminer") {
+                    bLocalTestMiner = true;
+				} else if (str == "localtesttour") {
+                    bLocalTest = bLocalTestTour = true;
 				}
             }
             else // wlp 2006 - adapted this string featture to add ASGS Ticket to cdKey field
             if (token.IsString(str)){} ;
             }
+
+        if (bLocalTest) {
+            // These skip the home screen, where the test starts.
+            if (g_bQuickstart || g_bReloaded || bStartTraining)
+                debugf("Local test: ignoring -quickstart, -reloaded and -training\n");
+            g_bQuickstart = false;
+            g_bReloaded = false;
+            bStartTraining = false;
+            g_bDownloadZoneMessage = false; // the old lobby screens would fetch a message from the internet
+            LocalTest::Enable(strLocalTestCore, bLocalTestJoin ? LocalTest::modeJoin : bLocalTestStay ? LocalTest::modeStay
+                : bLocalTestScreens ? LocalTest::modeScreens : bLocalTestScreensJoin ? LocalTest::modeScreensJoin : bLocalTestMagnet ? LocalTest::modeMagnet : bLocalTestUpgrades ? LocalTest::modeUpgrades : bLocalTestLobbyStops ? LocalTest::modeLobbyStops : bLocalTestLeaveEarly ? LocalTest::modeLeaveEarly : LocalTest::modeFull, secondsLocalTestRestart, bLocalTestAutoStart, bLocalTestViews, bLocalTestLook, bLocalTestMiner, bLocalTestPods, bLocalTestCash, bLocalTestLoot, bLocalTestBonus, bLocalTestKillBonus, bLocalTestBonusLeaks, bLocalTestMatchEnd, bLocalTestSetup);
+            if (bLocalTestTour)
+                LocalTest::EnableTour();
+            if (bLocalTestCommand)
+                LocalTest::EnableCommand();
+            if (bLocalTestTeams)
+                LocalTest::EnableTeams();
+            if (bLocalTestLooks)
+                LocalTest::EnableLooks();
+            if (bLocalTestReady)
+                LocalTest::EnableReady();
+            if (bLocalTestRandomize)
+                LocalTest::EnableRandomize();
+            if (bLocalTestGameStart)
+                LocalTest::EnableGameStart();
+            if (bLocalTestBriefing)
+                LocalTest::EnableBriefing();
+            if (bLocalTestPassword)
+                LocalTest::EnablePassword();
+        }
+
+        const unsigned int everyFrame = everyDeviceFrame >= 1.0f ? (unsigned int)everyDeviceFrame : 1;
+        if (!strDeviceLog.IsEmpty() && !CD3DDevice9::LogCallsTo(strDeviceLog, everyFrame))
+            debugf("-d3dlog: %s can't be written, so there is no log\n", (PCC)strDeviceLog);
+        if (!strDevicePictures.IsEmpty())
+            CD3DDevice9::SavePicturesTo(strDevicePictures, everyFrame);
 
 		//Orion - 2009 ACSS : check the alleg pipe for the auth token
 		//trekClient.SetCDKey(ReadAuthPipe());
@@ -600,6 +763,8 @@ public:
         {
             HWND hOldInstance = FindWindow(TrekWindow::GetTopLevelWindowClassname(), 
                 TrekWindow::GetWindowTitle());
+            if (!hOldInstance)
+                hOldInstance = FindWindow(TrekWindow::GetTopLevelWindowClassname(), TrekWindow::GetOldWindowTitle());
 
             // if we found another copy of the app
             if (hOldInstance)
@@ -638,12 +803,15 @@ public:
 		// imago 6/29/09 7/1/09 removed hardware, asgs sends this under normal conditions
 		// BT - 10/17 - Force the client to launch windowed, then we'll take it full screen later. 
 		// BT - 10/17 - The video picker no longer creates devices that work with the create texture D3D functions. This may be from me forcing it to load windowed and then pulling it full screen. However, starting windowed and then pulling full screen seems to have fixed a whole bunch of start up issues. 
-		if( PromptUserForVideoSettings(false, iUseAdapter, GetModuleHandle(NULL), pathStr , GetConfiguration()) == false )
+		LogStartupStep("options read");
+		// Textures up to 2,048 pixels (level 3) unless the player picked a size.
+		if( PromptUserForVideoSettings(false, iUseAdapter, GetModuleHandle(NULL), pathStr , GetConfiguration(), 3) == false )
 		{
 			return E_FAIL;
 		}
 
 		CD3DDevice9::Get()->UpdateCurrentMode( );
+		LogStartupStep("display modes listed");
 	
         TRef<TrekWindow> pwindow = 
             TrekWindow::Create(
@@ -671,5 +839,6 @@ public:
     {
       EffectApp::Terminate();
       CoUninitialize();
+      LocalTest::OnTerminate(); // exits with code 1 if -localtest failed
     }
 } g_trekImpl;

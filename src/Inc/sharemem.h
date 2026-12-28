@@ -57,8 +57,8 @@ typedef struct _SHARE_HEADER
 #define FIRST_COUNTERW              L"First Counter"
 #define FIRST_COUNTER               TEXT("First Counter")
 
-#define SHARE_FILE_NAME             TEXT("PerfDLLShareFile")
-#define SHARE_MUTEX_NAME            TEXT("PerfDLLShareMutex")
+#define SHARE_FILE_NAME             TEXT("HeliumRunPerfShareFile")  // the standard game's server has PerfDLLShareFile
+#define SHARE_MUTEX_NAME            TEXT("HeliumRunPerfShareMutex")
 #define SHARE_MUTEX_TIMEOUT         (1000L)
 
 

@@ -362,6 +362,7 @@ int CServiceModule::LogEvent(WORD wType, int id, ...)
 
     va_start(pArg, id);
     _vsnprintf(chMsg, sizeof(chMsg), g_rgszLobbyEvents[id], pArg);
+    chMsg[sizeof(chMsg) - 1] = '\0'; // a text that is too long gets no ending
     va_end(pArg);
 
     lpszStrings[0] = chMsg;

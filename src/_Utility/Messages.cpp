@@ -214,7 +214,8 @@ void FedMessaging::EnumHostsCallback ( const DPNMSG_ENUM_HOSTS_RESPONSE& resp )
   {
     FMSessionDesc fmSession( resp.pApplicationDescription );
 
-    m_guidInstance = resp.pApplicationDescription->guidInstance;
+    // The main thread waits for the instance and then takes the addresses, so they come first
+    EnterCriticalSection( &m_csMsgList );
 
     if ( m_pHostAddress != 0 )
       m_pHostAddress->Release();
@@ -227,6 +228,9 @@ void FedMessaging::EnumHostsCallback ( const DPNMSG_ENUM_HOSTS_RESPONSE& resp )
 
     ZSucceeded( resp.pAddressDevice->QueryInterface( IID_IDirectPlay8Address,
                                                 (LPVOID*) &m_pDeviceAddress ) );	// mdvalley: get device address
+
+    m_guidInstance = resp.pApplicationDescription->guidInstance;
+    LeaveCriticalSection( &m_csMsgList );
 
     if ( m_fSessionCallback )
       m_pfmSite->OnSessionFound( this, &fmSession );
@@ -259,6 +263,7 @@ FedMessaging::FedMessaging(IFedMessagingSite * pfmSite) :
   m_pbFMNext(m_rgbbuffOutPacket),
   m_pfmSite(pfmSite),
   m_fConnected(false),
+  m_fCancelJoin(false),
   m_precipDefault(NULL),
   m_fmGuaranteedDefault(FM_GUARANTEED),
   m_pcnxnServer(NULL),
@@ -345,6 +350,8 @@ void * FedMessaging::PFedMsgCreate(bool fQueueMsg, BYTE * pbFMBuff, FEDMSGID fmi
   if(fQueueMsg == true)
 	assert (IsConnected());
 
+  bool fFlushed = false; // after a flush, what still doesn't fit never will
+
 StartOver: // if we overrun our buffer, need to start over after flushing it
   va_start(vl, cbfm); // make sure we have the last required parm
 
@@ -356,6 +363,9 @@ StartOver: // if we overrun our buffer, need to start over after flushing it
          (pbFMBuff  ? pbFMBuff : m_rgbbuffAlloc);
 
   ((FEDMESSAGE*)pbFM)->fmid = fmid;
+
+  // Some callers leave out the last items, so mark every item empty first. A receiver turns down a message with a stray ib or cb.
+  ZeroMemory(pbFM + sizeof(FEDMESSAGE), GetMsgShapeFromId(fmid).cItems * (sizeof(IB) + sizeof(CB)));
 
   pBlobDst = pbFM + cbfm; // where we start putting the blobs
   IB * pib = (IB*)(pbFM + sizeof(FEDMESSAGE)); // relies on ib/cb pairs starting immediately after fm
@@ -383,33 +393,49 @@ StartOver: // if we overrun our buffer, need to start over after flushing it
             cbLen--;
           }
 
-          if (fQueueMsg && (pBlobDst + cbLen > BuffOut() + GetBuffOutSize()))
+          const bool fFits = !fQueueMsg || pBlobDst + cbLen + 1 <= BuffOut() + GetBuffOutSize(); // with its ending zero
+          if (!fFits && !fFlushed && CbUsedSpaceInOutbox() > 0)
           {
             // Need to send what was cued up, then move the current message (portion so far) to the head of the cue
             SendToDefault(FM_FLUSH);
+            fFlushed = true;
+            va_end(vl);
             goto StartOver;
           }
 
-          CopyMemory(pBlobDst, pBlobSrc, cbLen);
-          *(pBlobDst + cbLen++) = 0;
-          pBlobDst += cbLen;
-          *pcb = cbLen;
+          if (fFits)
+          {
+            CopyMemory(pBlobDst, pBlobSrc, cbLen);
+            *(pBlobDst + cbLen++) = 0;
+            pBlobDst += cbLen;
+            *pcb = cbLen;
+          }
+          else
+            debugf("%s: a text is too long to send and is left out\n", GetMessageName(fmid));
         }
       }
     }
     else // length supplied
     {
-      if (fQueueMsg && (pBlobDst + cbBlob > BuffOut() + GetBuffOutSize()))
+      const bool fFits = !fQueueMsg || pBlobDst + cbBlob <= BuffOut() + GetBuffOutSize();
+      if (!fFits && !fFlushed && CbUsedSpaceInOutbox() > 0)
       {
         // Need to send what was cued up, then move the current message (portion so far) to the head of the cue
         SendToDefault(FM_FLUSH);
+        fFlushed = true;
+        va_end(vl);
         goto StartOver;
       }
-      // if non-NULL pointer, then copy, otherwise, just reserve the space
-      if (pBlobSrc)
-        CopyMemory(pBlobDst, pBlobSrc, cbBlob);
-      pBlobDst += cbBlob;
-      *pcb = cbBlob;
+      if (fFits)
+      {
+        // if non-NULL pointer, then copy, otherwise, just reserve the space
+        if (pBlobSrc)
+          CopyMemory(pBlobDst, pBlobSrc, cbBlob);
+        pBlobDst += cbBlob;
+        *pcb = cbBlob;
+      }
+      else
+        debugf("%s: an item is too big to send and is left out\n", GetMessageName(fmid));
     }
     
     pib += 2; // advance to next ib/cb pair
@@ -485,6 +511,11 @@ void FedMessaging::QueueExistingMsg(const FEDMESSAGE * pfm)
   assert(m_fConnected);
   assert(pfm->cbmsg > 0);
   assert(pfm->fmid > 0);
+  if (pfm->cbmsg > GetBuffOutSize())
+  {
+    debugf("Message %s of %d bytes is too long to send\n", GetMessageName(pfm->fmid), pfm->cbmsg);
+    return;
+  }
   if (CbFreeSpaceInOutbox() < pfm->cbmsg) // overrun buffer--send it if we have a default recipient
   {
     assert(m_precipDefault);
@@ -530,6 +561,12 @@ HRESULT FedMessaging::GenericSend(CFMRecipient * precip, const void * pv, CB cb,
   // add the crc to the end to minimize possible conflict of assumptions
   // We have to use our own buffer, so as to not overrun any input buffers ** :-( ** 
   char crcbuff[sizeof(m_rgbbuffOutPacket)];
+  static_assert(c_cbMsgMax + sizeof(int) <= sizeof(crcbuff), "a message has to fit with its crc");
+  if (cb > c_cbMsgMax)
+  {
+    debugf("Packet of %d bytes is too long to send\n", cb);
+    return E_INVALIDARG;
+  }
   CopyMemory(crcbuff, pv, cb);
   int crc = MemoryCRC(crcbuff, cb);
   *(int*)(crcbuff + cb) = crc;
@@ -752,10 +789,14 @@ HRESULT FedMessaging::OnSysMessage( const DPlayMsg& msg )
     if ( hr != DPN_OK )
     {
         debugf( "m_pDirectPlayServer->GetClientInfo failed\n");
+        delete[] reinterpret_cast<BYTE*>( pPlayerInfo );
         return hr;
     }
 
     char* name = wChar2ConstChar( pPlayerInfo->pwszName );
+    const size_t c_cbConnectionName = 128; // far more than a player or a server has
+    if ( name && strlen( name ) >= c_cbConnectionName )
+      name[c_cbConnectionName - 1] = '\0';
 
     // debugf("(FM=%8x %s) Create Player for %s (%u)\n", this, sOrC, name, lp->dpnidPlayer );
 
@@ -950,6 +991,18 @@ HRESULT FedMessaging::MsgHandler( DWORD dwMessageId, PVOID pMsgBuffer )
     EnumHostsCallback( *((DPNMSG_ENUM_HOSTS_RESPONSE*) pMsgBuffer) );
     return DPN_OK;
 
+  case DPN_MSGID_CONNECT_COMPLETE:
+    // StepJoin waits for this one. Our own connects have a number, and JoinSessionInstance's have none.
+    {
+      const DPNMSG_CONNECT_COMPLETE* pcomplete = (DPNMSG_CONNECT_COMPLETE*) pMsgBuffer;
+      if ( pcomplete->pvUserContext != NULL && (DWORD_PTR) pcomplete->pvUserContext == m_idConnect )
+      {
+        m_hrConnect = pcomplete->hResultCode;
+        m_fConnectDone = true;
+      }
+    }
+    return DPN_OK;
+
   default:
     //  <NKM> 09-Aug-2004
     // Don't care about others for now... log and return
@@ -1013,8 +1066,9 @@ HRESULT FedMessaging::ReceiveMessages()
 
           int cMsgs = 0;
 #ifndef NO_MSG_CRC
-          int crc = MemoryCRC(m_rgbbuffInPacket, PacketSize());
-          if (crc == *(int*)(m_rgbbuffInPacket + PacketSize()))
+          // a packet has at least one message and the crc
+          if (m_dwcbPacket >= sizeof(FEDMESSAGE) + sizeof(int) &&
+              MemoryCRC(m_rgbbuffInPacket, PacketSize()) == *(int*)(m_rgbbuffInPacket + PacketSize()))
           {
 #endif            
             static CTempTimer tt("spent looping through message queue", .1f);
@@ -1023,10 +1077,11 @@ HRESULT FedMessaging::ReceiveMessages()
 
             CB cb = pfm->cbmsg;
             FEDMSGID id = pfm->fmid;
+            const BYTE * pbEnd = m_rgbbuffInPacket + PacketSize();
 
             while (pfm && !g_fConnectionDeleted)
             {
-              if(pfm->fmid > 0 && pfm->cbmsg >= sizeof(FEDMESSAGE) && pfm->cbmsg <= PacketSize())
+              if (IsWholeMessage(pfm, pbEnd - (const BYTE *)pfm) && IsSoundMessage(*pfm))
               {
 				 /* if (strcmp(pcnxnFrom->GetName(), "+BackTrak@Dev") == 0)
 				  {
@@ -1060,6 +1115,7 @@ HRESULT FedMessaging::ReceiveMessages()
                 // we'll just call it a bad crc, even though it's not quite the same thing
                 m_pfmSite->OnBadCRC(this, *pcnxnFrom, m_rgbbuffInPacket, m_dwcbPacket);
 #endif
+                break; // where the next message would start isn't known, so skip the rest of the packet
               }
             }
 #ifndef NO_MSG_CRC          
@@ -1400,6 +1456,11 @@ HRESULT FedMessaging::HostSession( GUID guidApplication, bool fKeepAlive, HANDLE
   ZeroMemory( &dpnAppDesc, sizeof( DPN_APPLICATION_DESC ) );
   dpnAppDesc.dwSize = sizeof( DPN_APPLICATION_DESC );
   dpnAppDesc.dwFlags = DPNSESSION_CLIENT_SERVER;
+  // dpnsvr.exe, a part of DirectPlay, answers on port 6073 for programs whose port isn't known. Only one can have that port. If another Windows
+  // session's dpnsvr has it, as when a server runs as a service, Host fails with DPNERR_DPNSVRNOTAVAILABLE. Players get a fixed port from the
+  // lobby or its file, so it isn't needed, and ours never takes 6073 from another server. Private LAN games are only looked for on 6073.
+  if( dwPort && !IsEqualGUID( guidApplication, FEDSRV_STANDALONE_PRIVATE_GUID ) )
+    dpnAppDesc.dwFlags |= DPNSESSION_NODPNSVR;
   dpnAppDesc.guidApplication = guidApplication;
   dpnAppDesc.pwszSessionName = L"FedSrv";
   dpnAppDesc.dwMaxPlayers = 0;
@@ -1434,9 +1495,20 @@ void FedMessaging::Shutdown()
 {
   static CTempTimer tt("In FedMessaging::Shutdown", 0.1f);
   tt.Start();
+  const bool fCloseNow = m_fCloseNow || m_joinStep != joinNone;
+  m_fCloseNow = false;
+  m_joinStep = joinNone;
   if ( m_pDirectPlayClient )
   {
-    m_pDirectPlayClient->Close(0);
+    if (fCloseNow)
+    {
+      // Nothing may wait here for a server that doesn't answer. Close returns once no more messages can come from DirectPlay's threads.
+      m_pDirectPlayClient->CancelAsyncOperation(NULL, DPNCANCEL_ALL_OPERATIONS);
+      if ( FAILED( m_pDirectPlayClient->Close(DPNCLOSE_IMMEDIATE) ) )
+        m_pDirectPlayClient->Close(0);
+    }
+    else
+      m_pDirectPlayClient->Close(0);
     m_pDirectPlayClient->Release();
     m_pDirectPlayClient = NULL;
   }
@@ -1493,29 +1565,37 @@ HRESULT FedMessaging::JoinSession(GUID guidApplication, const char * szServer, c
   Time timeStart = Time::Now();
   m_fSessionCallback = false; // we're going to join the session right here, so we don't want any site methods being called
 
+  if (m_fCancelJoin)
+    return E_ABORT;
+
   hr = InitDPlayClient();
   if ( FAILED(hr) )
     return hr;
 
   hr = EnumHostsInternal(guidApplication, szServer, dwPort);
   if ( FAILED(hr) )
+  {
+    Shutdown(); // don't leave the client behind for the next attempt
     return hr;
+  }
 
   // Mdvalley: since Enum is now asyncronous, we have to wait until a proper reply comes back.
   // Sure, it'll freeze for 15 secs if there's no connection, but it did that under dplay4, too.
 
   int i = 0;
 #ifdef _DEBUG 
-  while(IsEqualGUID(GUID_NULL, m_guidInstance) && i < 50)   // 5 seconds for debug Imago 7/10 
+  while(IsEqualGUID(GUID_NULL, m_guidInstance) && !m_fCancelJoin && i < 50)   // 5 seconds for debug Imago 7/10 
 #else 
-  while(IsEqualGUID(GUID_NULL, m_guidInstance) && i < 300)	// 30 second timeout //was 15 seconds 8/1/09 Imago
+  while(IsEqualGUID(GUID_NULL, m_guidInstance) && !m_fCancelJoin && i < 300)	// 30 second timeout //was 15 seconds 8/1/09 Imago
 #endif
   {
      Sleep(100);	// check every 100 ms
      i++;
   }
 
-  if (IsEqualGUID(GUID_NULL, m_guidInstance))
+  if (m_fCancelJoin)
+    hr = E_ABORT;
+  else if (IsEqualGUID(GUID_NULL, m_guidInstance))
     hr = E_FAIL; // something else?
   else
 //    hr = JoinSessionInstance( guidApplication, m_guidInstance, m_pHostAddress, szCharName);
@@ -1595,6 +1675,12 @@ HRESULT FedMessaging::JoinSessionInstance( GUID guidApplication, GUID guidInstan
   }
   debugf("DirectPlay: Connect success");
 
+  SetJoined( guidInstance, szName );
+  return hr;
+}
+
+void FedMessaging::SetJoined( GUID guidInstance, const char * szName )
+{
   m_guidInstance = guidInstance;
   m_fConnected = true;
 
@@ -1604,7 +1690,148 @@ HRESULT FedMessaging::JoinSessionInstance( GUID guidApplication, GUID guidInstan
 
   // Set the output connection that the client will send msgs to
   m_pcnxnServer = new CFMConnection(this, "Server", 1);
-        
+}
+
+
+/*-------------------------------------------------------------------------
+ * FedMessaging.BeginJoin, BeginJoinInstance and StepJoin
+ *-------------------------------------------------------------------------
+  Purpose:
+      JoinSession for a window that has to go on drawing and answering. Each step returns at once.
+ */
+HRESULT FedMessaging::BeginJoin(GUID guidApplication, const char * szServer, const char * szName, DWORD dwPort)
+{
+  if ( m_pDirectPlayClient )
+    Shutdown(); // an earlier search for servers leaves one
+
+  HRESULT hr = InitDPlayClient();
+  if ( FAILED(hr) )
+  {
+    Shutdown();
+    return hr;
+  }
+
+  m_fSessionCallback = false;
+  m_guidInstance = GUID_NULL;
+  m_guidJoin = guidApplication;
+  m_strJoinName = szName;
+  m_timeJoinBegan = Time::Now();
+  m_joinStep = joinFinding;
+
+  hr = EnumHostsInternal(guidApplication, szServer, dwPort, true);
+  if ( FAILED(hr) )
+    Shutdown();
+  else
+    debugf("DirectPlay: looking for the server\n");
+  return hr;
+}
+
+HRESULT FedMessaging::BeginJoinInstance(GUID guidInstance, const char * szName)
+{
+  if ( !m_pHostAddress || !m_pDeviceAddress )
+    return E_FAIL; // none was found
+  if ( !m_pDirectPlayClient )
+  {
+    const HRESULT hr = InitDPlayClient();
+    if ( FAILED(hr) )
+    {
+      Shutdown();
+      return hr;
+    }
+  }
+
+  m_guidJoin = GUID_NULL;
+  m_strJoinName = szName;
+  m_timeJoinBegan = Time::Now();
+  m_joinStep = joinConnecting;
+
+  if ( IsEqualGUID( GUID_NULL, m_guidInstance ) )
+    m_guidInstance = guidInstance; // an attempt before this one has ended since the search
+
+  const HRESULT hr = StartConnect(m_guidInstance, m_pHostAddress, m_pDeviceAddress);
+  if ( FAILED(hr) )
+    Shutdown();
+  return hr;
+}
+
+HRESULT FedMessaging::StartConnect(GUID guidInstance, IDirectPlay8Address* addr, IDirectPlay8Address* device)
+{
+  DPN_APPLICATION_DESC dpnAppDesc;
+  ZeroMemory( &dpnAppDesc, sizeof( DPN_APPLICATION_DESC ) );
+  dpnAppDesc.dwSize          = sizeof( DPN_APPLICATION_DESC );
+  dpnAppDesc.guidApplication = m_guidJoin;
+  dpnAppDesc.guidInstance    = guidInstance;
+
+  DPN_PLAYER_INFO playerInfo;
+  ZeroMemory( &playerInfo, sizeof( DPN_PLAYER_INFO ) );
+  playerInfo.dwSize = sizeof( DPN_PLAYER_INFO );
+  playerInfo.dwInfoFlags = DPNINFO_NAME;
+  playerInfo.pwszName = constChar2Wchar( m_strJoinName );
+  HRESULT hr = m_pDirectPlayClient->SetClientInfo( &playerInfo, 0, 0, DPNSETCLIENTINFO_SYNC ); // not connected yet, so this asks nobody
+  delete[] playerInfo.pwszName;
+  if ( FAILED(hr) )
+    return hr;
+
+  m_fConnectDone = false;
+  ++m_idConnect;
+  DPNHANDLE hConnect = 0;
+  debugf("DirectPlay: Connecting, number %d\n", (int) m_idConnect);
+  return m_pDirectPlayClient->Connect( &dpnAppDesc, addr, device, NULL, NULL, NULL, 0, (PVOID) m_idConnect, &hConnect, 0 );
+}
+
+HRESULT FedMessaging::StepJoin()
+{
+  const float c_secondsJoinTimeout = 30.0f; // as long as JoinSession waits for an answer
+
+  if ( m_joinStep == joinNone )
+    return m_fConnected ? S_OK : E_FAIL;
+
+  HRESULT hr = S_FALSE;
+  if ( m_joinStep == joinFinding )
+  {
+    GUID guidInstance = GUID_NULL;
+    IDirectPlay8Address* addr = NULL;
+    IDirectPlay8Address* device = NULL;
+    EnterCriticalSection( &m_csMsgList );
+    if ( !IsEqualGUID( GUID_NULL, m_guidInstance ) && m_pHostAddress && m_pDeviceAddress )
+    {
+      guidInstance = m_guidInstance;
+      (addr = m_pHostAddress)->AddRef();
+      (device = m_pDeviceAddress)->AddRef();
+    }
+    LeaveCriticalSection( &m_csMsgList );
+
+    if ( addr )
+    {
+      const HRESULT hrStart = StartConnect( guidInstance, addr, device );
+      addr->Release();
+      device->Release();
+      if ( FAILED(hrStart) )
+        hr = hrStart;
+      else
+        m_joinStep = joinConnecting;
+    }
+  }
+  else if ( m_fConnectDone )
+  {
+    hr = m_hrConnect;
+    if ( SUCCEEDED(hr) )
+    {
+      debugf("DirectPlay: Connect success\n");
+      m_joinStep = joinNone;
+      SetJoined( m_guidInstance, m_strJoinName );
+      ResetOutBuffer();
+      return S_OK;
+    }
+  }
+
+  if ( hr == S_FALSE && Time::Now() - m_timeJoinBegan > c_secondsJoinTimeout )
+    hr = E_FAIL;
+  if ( FAILED(hr) )
+  {
+    debugf("DirectPlay: joining failed, hr=%x\n", hr);
+    Shutdown();
+  }
   return hr;
 }
 
@@ -1652,8 +1879,9 @@ CFMGroup * FedMessaging::GetGroupFromDpid(DPID dpid)
 HRESULT FedMessaging::GetIPAddress(CFMConnection & cnxn, char szRemoteAddress[64])
 {
   //assert( m_pDirectPlayServer != 0 );
+  szRemoteAddress[0] = '\0'; // stays so if this fails
 
-  IDirectPlay8Address* pAddress;
+  IDirectPlay8Address* pAddress = NULL;
 
   // WLP 2005 - made this server client and server side
   //
@@ -1671,6 +1899,9 @@ HRESULT FedMessaging::GetIPAddress(CFMConnection & cnxn, char szRemoteAddress[64
 	  }
   }
 
+  if (!pAddress)
+    return E_FAIL;
+
   WCHAR add[200];
   DWORD cnt = 200;
   DWORD type;
@@ -1683,7 +1914,7 @@ HRESULT FedMessaging::GetIPAddress(CFMConnection & cnxn, char szRemoteAddress[64
   else
   {
     char* aadd = wChar2ConstChar( add );
-    strcpy( szRemoteAddress, aadd );
+    lstrcpyn( szRemoteAddress, aadd, 64 );
     delete[] aadd;
   }
 
@@ -1737,7 +1968,7 @@ hr = InitDPlayClient();
   return EnumHostsInternal(guidApplication, szServer);
 }
 
-HRESULT FedMessaging::EnumHostsInternal(GUID guidApplication, const char * szServer, DWORD dwPort)	// mdvalley: (optional) dwPort forces enumeration to that port
+HRESULT FedMessaging::EnumHostsInternal(GUID guidApplication, const char * szServer, DWORD dwPort, bool fNeverWait)	// mdvalley: (optional) dwPort forces enumeration to that port
 {
 // WLP 2005 - added init client if needed
 //
@@ -1785,6 +2016,10 @@ hr = InitDPlayClient();
     m_pfmSite->OnMessageBox( this, "Failed to create DPlay local SP", "Allegiance", MB_OK );
     return hr;
   }
+
+  // Set the local port, if SetLocalPort named one
+  if (m_dwLocalPort && FAILED(hr = pDP8AddressLocal->AddComponent(DPNA_KEY_PORT, &m_dwLocalPort, sizeof(DWORD), DPNA_DATATYPE_DWORD)))
+    return hr;
     
   // Create the remote host address object
   if( FAILED( hr = CoCreateInstance( CLSID_DirectPlay8Address, NULL,
@@ -1842,7 +2077,7 @@ hr = InitDPlayClient();
   // Enumerate all StressMazeApp hosts running on IP service providers
   // mmf 05/07 implement WLP's LAN fix, use sync for LAN game, async otherwise
 
-  if (IsEqualGUID(FEDSRV_STANDALONE_PRIVATE_GUID, guidApplication)) {
+  if (!fNeverWait && IsEqualGUID(FEDSRV_STANDALONE_PRIVATE_GUID, guidApplication)) {
      hr = m_pDirectPlayClient->EnumHosts( &dpnAppDesc, pDP8AddressHost,
                                           pDP8AddressLocal, NULL,
                                           0, 0, 0, 0, NULL,  // 0, 0, 0, 0, NULL,
@@ -2020,7 +2255,8 @@ void CFMConnection::Delete(FedMessaging * pfm) // basically the destructor, but 
   static CTempTimer tt("in DestroyPlayer/SetPlayerData", 0.02f);
   tt.Start();
   HRESULT hr = pfm->GetDPlayServer()->DestroyClient(GetDPID(), 0, 0, 0);
-  debugf("DestroyPlayer=0x%08x\n", hr);
+  if (hr != DPNERR_INVALIDPLAYER) // expected when they left by themselves: DirectPlay has already removed them
+    debugf("DestroyPlayer=0x%08x\n", hr);
   tt.Stop();
   delete this;
   g_fConnectionDeleted = true;

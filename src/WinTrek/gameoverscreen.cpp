@@ -1,8 +1,433 @@
 #include "pch.h"
 #include "badwords.h"
+#include "localtest.h"
+#include "scriptpopup.h"
+#include "chatpanel.h"
+#include "resultsrules.h"
+#include "savedmatch.h"
+#include "savedmatches.h"
+
+#include <cmath>
 
 #include <button.h>
 #include <controls.h>
+
+//////////////////////////////////////////////////////////////////////////////
+//
+// What the classic results screen and the new one both do: the ways on from
+// here, the chat that is sent and the file with the scores
+//
+//////////////////////////////////////////////////////////////////////////////
+
+static SavedMatch CaptureMatch();
+static void CapturePilots(SavedMatch& match);
+
+// Only the client event source starts another match. Drawing a screen calls
+// its own stats and players methods, sometimes more than once.
+class MatchSaver : public TrekClientEventSink
+{
+    SavedMatch m_match;
+    MatchWait m_wait;
+    std::string m_utc;
+    std::string m_leaf;
+    std::chrono::milliseconds m_last{0};
+
+public:
+    std::string caption;
+    std::string status;
+    unsigned result = 0;
+
+    MatchSaver() { OnGameoverStats(); }
+
+    void Removed(const std::string& leaf)
+    {
+        if (Leaf() == leaf) {
+            m_leaf.clear();
+            status = "Match deleted";
+        }
+        if (SavedMatches::LastSave() == leaf)
+            SavedMatches::LastSave().clear();
+    }
+
+    const std::string& Leaf() const
+    {
+        return SavedMatches::listEnabled && !m_leaf.empty() ? SavedMatches::LastSave() : m_leaf;
+    }
+
+    void OnGameoverStats() override
+    {
+        Sample(true);
+        ++result;
+        m_match = SavedMatch();
+        m_utc.clear();
+        m_leaf.clear();
+        caption.clear();
+        status.clear();
+        const SideID side = trekClient.GetSideID();
+        if (side < 0 || side >= trekClient.GetNumEndgameSides())
+            return;
+
+        m_utc = SavedMatches::UtcNow();
+        m_match = CaptureMatch();
+        caption = MatchCaption(m_match);
+        status = m_utc.empty() ? "Could not save match" : "Saving...";
+        m_wait = MatchWait();
+        Sample(false);
+    }
+
+    void OnGameoverPlayers() override
+    {
+        if (m_utc.empty() || m_wait.done)
+            return;
+        CapturePilots(m_match);
+        if ((int)m_match.pilots.size() != m_wait.pilots)
+            Sample(false);
+    }
+
+    void Sample(bool leaving)
+    {
+        if (m_utc.empty() || m_wait.done)
+            return;
+        using namespace std::chrono;
+        const auto now = duration_cast<milliseconds>(steady_clock::now().time_since_epoch());
+        const auto elapsed = (now - m_last).count();
+        m_last = now;
+        const int ms = elapsed <= 0 ? 0 : elapsed >= c_matchQuietMs ? c_matchQuietMs : (int)elapsed;
+        if (SaveDue(m_wait, (int)m_match.pilots.size(), ms, leaving)) {
+            std::string warning;
+            status = SavedMatches::Store(m_match, m_utc, m_leaf, warning) ? "Saved in Your matches" : "Could not save match";
+            if (!warning.empty())
+                status += ". " + warning;
+        }
+    }
+};
+
+static MatchSaver& Saver()
+{
+    static MatchSaver saver;
+    return saver;
+}
+
+class ResultsScreen :
+    public Screen,
+    public TrekClientEventSink
+{
+protected:
+    unsigned m_activeResult = 0;
+
+    void ActivateResults()
+    {
+        if (SavedMatches::enabled)
+            m_activeResult = Saver().result;
+    }
+
+    ~ResultsScreen()
+    {
+        if (SavedMatches::enabled && m_activeResult && m_activeResult == Saver().result)
+            Saver().Sample(true);
+    }
+
+    static constexpr float      c_secondsResults = 30.0f;       // then we go there without the button
+    static constexpr float      c_secondsToGetIn = 20.0f;       // as on the home screen
+    Time                        m_timeOpened = Time::Now();
+    bool                        m_bAskedForWaitingRoom = false;
+    Time                        m_timeAskedForWaitingRoom;
+    bool                        m_bLocalTestPressed = false;
+
+    enum class WayOut
+    {
+        Teams,          // the button leads back to our team
+        WaitingRoom,    // or to the next waiting room, if a new one comes next
+        OnTheWay,       // and we have asked to go there
+    };
+
+    // Both are called every frame. secondsLeft: until we go to the waiting room without the button.
+    virtual void ShowWaitingRoom(WayOut wayOut, int secondsLeft) = 0;
+    virtual void ShowCountdown(int secondsLeft) = 0; // until the next game, or -1
+
+    void StopBeingReady()
+    {
+		//Imago set AFK #117 7/10
+		if (trekClient.MyPlayerInfo()->IsTeamLeader() && trekClient.GetPlayerInfo ()->IsReady())
+		{
+			trekClient.GetPlayerInfo ()->SetReady(false);
+			trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+			BEGIN_PFM_CREATE(trekClient.m_fm, pfmReady, CS, PLAYER_READY)
+			END_PFM_CREATE
+			pfmReady->fReady = false;
+			pfmReady->shipID = trekClient.GetShipID();
+		}
+    }
+
+    void SendChat(const ZString& strChat)
+    {
+        PlayerInfo* pplayer;
+
+        if (trekClient.ParseShellCommand(strChat))
+        {
+            // nothing more to do
+        }
+        else if (_stricmp(strChat.LeftOf(":"), "admin") == 0)
+        {
+            trekClient.SendChat(trekClient.GetShip(), CHAT_ADMIN, NA,
+                                NA, (const char*)strChat.RightOf(":"));
+        }
+        else if (NULL != (pplayer = trekClient.FindPlayer(strChat.LeftOf(":"))))
+        {
+            trekClient.SendChat(trekClient.GetShip(), CHAT_INDIVIDUAL, pplayer->ShipID(),
+                                NA, (const char*)strChat.RightOf(":"));
+        }
+        else
+        {
+            trekClient.SendChat(trekClient.GetShip(), CHAT_EVERYONE, NA,
+                                NA, (const char*)strChat);
+        }
+    }
+
+	// KGJV- SAVE STATS TO XML FILE
+	bool OnButtonSave()
+	{
+		// 1. construct file name with date/time
+		SYSTEMTIME sysTimeForName;
+		GetLocalTime(&sysTimeForName);
+
+		ZString statsFileName = "scores-";
+		statsFileName += sysTimeForName.wYear;
+		statsFileName += "-";
+		statsFileName += sysTimeForName.wMonth;
+		statsFileName += "-";
+		statsFileName += sysTimeForName.wDay;
+		statsFileName += "_";
+		statsFileName += sysTimeForName.wHour;
+		statsFileName += ".";
+		statsFileName += sysTimeForName.wMinute;
+		statsFileName += ".xml";
+
+		// 2. open the file
+		FILE* outputFile;
+		outputFile = fopen(statsFileName,"wt");
+		if (!outputFile)
+		{
+			statsFileName = "error opening file "+statsFileName;
+			trekClient.SendChat(trekClient.MyPlayerInfo()->GetShip(),
+				CHAT_INDIVIDUAL,
+				trekClient.MyPlayerInfo()->ShipID(),
+				NA,
+				(const char*)statsFileName);			
+			return true;
+		}
+
+		// 3. save the results
+		// stats are saved unsorted, as the server sent them
+		
+		// store current date/time in a ZString
+		char tmpbuf[128];
+		ZString dateName;
+		_strdate_s( tmpbuf, 128 );
+		dateName = tmpbuf;
+	    _strtime_s( tmpbuf, 128 );
+		dateName += " ";
+		dateName += tmpbuf;
+		ZString s;
+
+		// generate XML (hand made XML, fiesty!)
+		s = "<xml>\n";	fwrite((const char *)s,1,s.GetLength(),outputFile);
+		// game info
+		s = "<GameInfo>\n";
+		s += "  <Date>"; s += dateName; s += "</Date>\n";
+		s += "  <Server>"; s+= trekClient.MyMission()->GetMissionDef().szServerName; s += "</Server>\n";
+		s += "  <Core>"; s+= trekClient.MyMission()->GetMissionDef().misparms.szIGCStaticFile; s += "</Core>\n";
+		s += "  <GameOverReason>"; s += CensorBadWords(trekClient.GetGameoverMessage()); s += "</GameOverReason>\n";
+		s += "</GameInfo>\n"; fwrite((const char *)s,1,s.GetLength(),outputFile);
+		// iterate thru teams
+		s = "<Teams>\n"; fwrite((const char *)s,1,s.GetLength(),outputFile);
+		SideEndgameInfo* si; int n = 0;
+		for (SideID iSide = 0; iSide < trekClient.GetNumEndgameSides(); ++iSide)
+        {
+			s = "  <Team>\n";
+			si = trekClient.GetSideEndgameInfo(iSide);
+			s += "    <TeamNumber>"; s += n++; s += "</TeamNumber>\n";
+			s += "    <Name>"; s += si->sideName; s += "</Name>\n";
+			s += "    <Faction>"; s += trekClient.GetCore()->GetCivilization(si->civID)->GetName(); s += "</Faction>\n";
+			s += "  </Team>\n";
+			fwrite((const char *)s,1,s.GetLength(),outputFile);
+		}
+		s = "</Teams>\n"; fwrite((const char *)s,1,s.GetLength(),outputFile);
+		// end - iterate thru teams
+
+		// iterate thru players
+		s = "<PlayersScore>\n";	fwrite((const char *)s,1,s.GetLength(),outputFile);
+	
+		PlayerEndgameInfo* pi;
+		for (int iPlayer = 0; iPlayer < trekClient.GetNumEndgamePlayers(); ++iPlayer)
+        {
+			s = "  <PlayerScore>\n";
+            pi = trekClient.GetEndgamePlayerInfo(iPlayer);
+			s += "    <Name>"; s += pi->characterName; s += "</Name>\n";
+			s += "    <TeamNumber>"; s += pi->sideId; s += "</TeamNumber>\n";
+			s += "    <IsCommander>"; s += pi->scoring.GetCommander()? "true" : "false" ; s += "</IsCommander>\n";
+			s += "    <Rank>"; s += pi->scoring.GetRank(); s += "</Rank>\n";
+			s += "    <Assists>"; s += pi->scoring.GetRecentAssists(); s += "</Assists>\n";
+			s += "    <BaseCaptures>"; s += pi->scoring.GetRecentBaseCaptures(); s += "</BaseCaptures>\n";
+			s += "    <BaseKills>"; s += pi->scoring.GetRecentBaseKills(); s += "</BaseKills>\n";
+			s += "    <Deaths>"; s += pi->scoring.GetRecentDeaths(); s += "</Deaths>\n";
+			s += "    <Ejections>"; s += pi->scoring.GetRecentEjections(); s += "</Ejections>\n";
+			s += "    <Kills>"; s += pi->scoring.GetRecentKills(); s += "</Kills>\n";
+			s += "    <Score>"; s += pi->scoring.GetRecentScore(); s += "</Score>\n";
+			s += "    <TimePlayed>"; s += pi->scoring.GetRecentTimePlayed(); s += "</TimePlayed>\n";
+			s += "  </PlayerScore>\n";
+			fwrite((const char *)s,1,s.GetLength(),outputFile);
+        }
+		s = "</PlayersScore>\n"; fwrite((const char *)s,1,s.GetLength(),outputFile);
+		// end - iterate thru players
+
+		s = "</xml>\n";	fwrite((const char *)s,1,s.GetLength(),outputFile);
+
+		fclose(outputFile);
+
+		// 4. inform player
+		statsFileName = "scores saved to "+statsFileName;
+		trekClient.SendChat(trekClient.MyPlayerInfo()->GetShip(),
+			CHAT_INDIVIDUAL,
+			trekClient.MyPlayerInfo()->ShipID(),
+			NA,
+			(const char*)statsFileName);			
+		return true;
+	}
+
+    bool OnButtonBack()
+    {
+        if (trekClient.MyMission()->GetStage() == STAGE_OVER)
+        {
+            GetWindow()->StartQuitMission();
+        }
+        else
+        {
+            // set ourselves to ready and go back to the team lobby screen
+            // REVIEW: This does not make much sense with the silly away from keyboard thing
+            /*trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+            BEGIN_PFM_CREATE(trekClient.m_fm, pfmReady, CS, PLAYER_READY)
+            END_PFM_CREATE
+            pfmReady->fReady = true;
+            pfmReady->shipID = trekClient.GetShipID();
+            */
+            GetWindow()->screen(ScreenIDTeamScreen);
+        }
+
+        return true;
+    }
+
+    virtual void OnFrame()
+    {
+        if (SavedMatches::enabled)
+            Saver().Sample(false);
+
+        // -localtestmatchend: the copy that joined waits until the time is up instead
+        if (!m_bLocalTestPressed && LocalTest::IsWaitingFor("in the next waiting room") && !LocalTest::IsJoining() && LocalTest::SecondsInStep() >= 1.0f)
+        {
+            m_bLocalTestPressed = true;
+            debugf("Local test: pressing To the next waiting room on the results screen\n");
+            OnButtonWaitingRoom();
+        }
+        UpdateCountdownText();
+        if (GetWindow()->screen() == ScreenIDGameOverScreen)
+            UpdateWaitingRoom();
+    }
+
+    //
+    // The way to the next waiting room
+    //
+
+    bool OnButtonWaitingRoom()
+    {
+        if (!m_bAskedForWaitingRoom && GetWindow()->AskForWaitingRoom())
+        {
+            m_bAskedForWaitingRoom = true;
+            m_timeAskedForWaitingRoom = Time::Now();
+        }
+        return true;
+    }
+
+    void UpdateWaitingRoom()
+    {
+        if (!GetWindow()->ReturnsToWaitingRoom())
+        {
+            ShowWaitingRoom(WayOut::Teams, 0);
+            return;
+        }
+
+        if (!m_bAskedForWaitingRoom)
+        {
+            const float secondsLeft = c_secondsResults - (Time::Now() - m_timeOpened);
+            if (secondsLeft <= 0.0f)
+            {
+                debugf("Next waiting room: the time for the results is up\n");
+                OnButtonWaitingRoom();
+            }
+            ShowWaitingRoom(WayOut::WaitingRoom, std::max(1, (int)ceilf(secondsLeft)));
+            return;
+        }
+
+        ShowWaitingRoom(WayOut::OnTheWay, 0);
+        // or someone set up a game without one in the meantime, and we are on a team of it
+        if ((trekClient.GetSideID() != SIDE_TEAMLOBBY && !trekClient.MyMission()->IsWaitingRoom())
+            || Time::Now() - m_timeAskedForWaitingRoom > c_secondsToGetIn)
+            LeaveForTeamScreen("it didn't open");
+    }
+
+    void LeaveForTeamScreen(const char* szWhy)
+    {
+        debugf("Next waiting room: %s, opening the team screen\n", szWhy);
+        trekClient.ForgetWaitingRoomNext();
+        GetWindow()->screen(ScreenIDTeamScreen);
+    }
+
+    // it is full, for example
+    void OnDelRequest(MissionInfo* pMissionInfo, SideID sideID, PlayerInfo* pPlayerInfo, DelPositionReqReason reason) override
+    {
+        if (m_bAskedForWaitingRoom && pPlayerInfo == trekClient.MyPlayerInfo())
+            LeaveForTeamScreen("the server has no place for us");
+    }
+
+    void UpdateCountdownText()
+    {
+        STAGE stage = trekClient.MyMission()->GetStage();
+
+        if (trekClient.MyMission()->IsWaitingRoom())
+        {
+            ShowCountdown(-1); // it opens at once, and OnEnterMission takes us there
+        }
+        else if (stage == STAGE_STARTING
+            && trekClient.GetSideID() != SIDE_TEAMLOBBY)
+        {
+            GetWindow()->screen(ScreenIDTeamScreen);
+        }
+        else if (stage == STAGE_STARTING
+            || (trekClient.MyMission()->GetMissionParams().bAutoRestart && stage == STAGE_NOTSTARTED))
+        {
+            // note: have the timer lag by 1 second to give users the familiar countdown feel
+            ShowCountdown(std::max(0, int(trekClient.MyMission()->GetMissionParams().timeStart - Time::Now()) + 1));
+        }
+        else
+        {
+            ShowCountdown(-1);
+        }
+    }
+
+    virtual void OnMissionStarted(MissionInfo* pMissionDef)
+    {
+        // if this is our mission and we are not on the lobby side...
+        if (pMissionDef == trekClient.MyMission() && trekClient.GetSideID() != SIDE_TEAMLOBBY && !pMissionDef->IsWaitingRoom())
+        {
+            // switch back the the lobby screen.
+            GetWindow()->screen(ScreenIDTeamScreen);
+            
+            GetWindow()->SetWaitCursor();
+            TRef<IMessageBox> pmsgBox = CreateMessageBox("The game is starting...", NULL, false, false, 1.0f);
+            GetWindow()->GetPopupContainer()->OpenPopup(pmsgBox, false);
+        }
+    }
+};
 
 //////////////////////////////////////////////////////////////////////////////
 //
@@ -11,15 +436,17 @@
 //////////////////////////////////////////////////////////////////////////////
 
 class GameOverScreen :
-    public Screen,
+    public ResultsScreen,
     public EventTargetContainer<GameOverScreen>,
     public IItemEvent::Sink,
-    public TEvent<ZString>::Sink,
-    public TrekClientEventSink
+    public TEvent<ZString>::Sink
 {
 public:
     TRef<Pane>                  m_ppane;
     TRef<ButtonPane>            m_pbuttonBack;
+    // instead of that one, if a new waiting room comes next
+    TRef<ButtonPane>            m_pbuttonWaitingRoom;
+    TRef<StringPane>            m_ptextWaitingRoom;
 	// KGJV-save stats button
 	TRef<ButtonPane>            m_pbuttonSave;
     TRef<TEvent<ZString>::Sink> m_psinkChatEdit;
@@ -313,6 +740,8 @@ public:
 
 
         CastTo(m_pbuttonBack, pns->FindMember("backButtonPane"));
+        CastTo(m_pbuttonWaitingRoom, pns->FindMember("waitingRoomButtonPane"));
+        CastTo(m_ptextWaitingRoom,  (Pane*)pns->FindMember("textWaitingRoom"     ));
         CastTo(m_pbuttonSave, pns->FindMember("saveButtonPane")); // KGJV- save stats button
 
         CastTo(m_peditPane,         (Pane*)pns->FindMember("chatEditPane"        ));
@@ -339,6 +768,10 @@ public:
         // 
 
         AddEventTarget(&GameOverScreen::OnButtonBack, m_pbuttonBack->GetEventSource());
+        AddEventTarget(&GameOverScreen::OnButtonWaitingRoom, m_pbuttonWaitingRoom->GetEventSource());
+        if (GetWindow()->ReturnsToWaitingRoom())
+            debugf("Next waiting room: the results show for up to %d s\n", (int)c_secondsResults);
+        UpdateWaitingRoom();
 
 		// KGJV
 		// save button
@@ -408,21 +841,40 @@ public:
         pmodeler->UnloadNameSpace(pns);
 
 
-		//Imago set AFK #117 7/10
-		if (trekClient.MyPlayerInfo()->IsTeamLeader() && trekClient.GetPlayerInfo ()->IsReady())
-		{
-			trekClient.GetPlayerInfo ()->SetReady(false);
-			trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
-			BEGIN_PFM_CREATE(trekClient.m_fm, pfmReady, CS, PLAYER_READY)
-			END_PFM_CREATE
-			pfmReady->fReady = false;
-			pfmReady->shipID = trekClient.GetShipID();
-		}
-		//
+		StopBeingReady();
 		
 		OnGameoverStats();
         OnGameoverPlayers();
+        ActivateResults();
     } 
+
+    void ShowWaitingRoom(WayOut wayOut, int secondsLeft) override
+    {
+        m_pbuttonBack->SetHidden(wayOut != WayOut::Teams);
+        m_pbuttonWaitingRoom->SetHidden(wayOut != WayOut::WaitingRoom);
+        m_ptextWaitingRoom->SetString(
+            wayOut == WayOut::WaitingRoom ? "Next waiting room in " + ZString(secondsLeft) + " s"
+            : wayOut == WayOut::OnTheWay ? ZString("Going to the next waiting room...")
+            : ZString(""));
+    }
+
+    void ShowCountdown(int secondsLeft) override
+    {
+        if (secondsLeft < 0)
+        {
+            m_ptextCountdown->SetString("");
+            return;
+        }
+
+        int nMinutesLeft = secondsLeft/60;
+        int nSecondsLeft = secondsLeft - nMinutesLeft * 60;
+
+        if (nMinutesLeft > 0)
+            m_ptextCountdown->SetString(ZString(nMinutesLeft) + 
+                ((nSecondsLeft > 9) ? ":" : ":0") + ZString(nSecondsLeft));
+        else
+            m_ptextCountdown->SetString(ZString(nSecondsLeft));
+    }
 
     ~GameOverScreen()
     {
@@ -432,31 +884,6 @@ public:
 
         GetWindow()->SetFocus(m_pkeyboardInputOldFocus);
         GetWindow()->SetChatListPane(NULL);
-    }
-
-    void SendChat(const ZString& strChat)
-    {
-        PlayerInfo* pplayer;
-
-        if (trekClient.ParseShellCommand(strChat))
-        {
-            // nothing more to do
-        }
-        else if (_stricmp(strChat.LeftOf(":"), "admin") == 0)
-        {
-            trekClient.SendChat(trekClient.GetShip(), CHAT_ADMIN, NA,
-                                NA, (const char*)strChat.RightOf(":"));
-        }
-        else if (NULL != (pplayer = trekClient.FindPlayer(strChat.LeftOf(":"))))
-        {
-            trekClient.SendChat(trekClient.GetShip(), CHAT_INDIVIDUAL, pplayer->ShipID(),
-                                NA, (const char*)strChat.RightOf(":"));
-        }
-        else
-        {
-            trekClient.SendChat(trekClient.GetShip(), CHAT_EVERYONE, NA,
-                                NA, (const char*)strChat);
-        }
     }
 
     bool OnButtonSend()
@@ -482,199 +909,6 @@ public:
     bool OnEvent(IItemEvent::Source *pevent, ItemID pitem)
     {
         return true;
-    }
-
-	// KGJV- SAVE STATS TO XML FILE
-	bool OnButtonSave()
-	{
-		// 1. construct file name with date/time
-		SYSTEMTIME sysTimeForName;
-		GetLocalTime(&sysTimeForName);
-
-		ZString statsFileName = "scores-";
-		statsFileName += sysTimeForName.wYear;
-		statsFileName += "-";
-		statsFileName += sysTimeForName.wMonth;
-		statsFileName += "-";
-		statsFileName += sysTimeForName.wDay;
-		statsFileName += "_";
-		statsFileName += sysTimeForName.wHour;
-		statsFileName += ".";
-		statsFileName += sysTimeForName.wMinute;
-		statsFileName += ".xml";
-
-		// 2. open the file
-		FILE* outputFile;
-		outputFile = fopen(statsFileName,"wt");
-		if (!outputFile)
-		{
-			statsFileName = "error opening file "+statsFileName;
-			trekClient.SendChat(trekClient.MyPlayerInfo()->GetShip(),
-				CHAT_INDIVIDUAL,
-				trekClient.MyPlayerInfo()->ShipID(),
-				NA,
-				(const char*)statsFileName);			
-			return true;
-		}
-
-		// 3. save the results
-		// stats are stored (unsorted) in: 
-		//    m_plistStats - players stats
-		//    m_plistStatsSide - side stats
-		// and are stored sorted in
-		//	m_plistSortedStats
-		//	m_plistSortedStatsSide
-		// we save unsorted for now
-		
-		// store current date/time in a ZString
-		char tmpbuf[128];
-		ZString dateName;
-		_strdate_s( tmpbuf, 128 );
-		dateName = tmpbuf;
-	    _strtime_s( tmpbuf, 128 );
-		dateName += " ";
-		dateName += tmpbuf;
-		ZString s;
-
-		// generate XML (hand made XML, fiesty!)
-		s = "<xml>\n";	fwrite((const char *)s,1,s.GetLength(),outputFile);
-		// game info
-		s = "<GameInfo>\n";
-		s += "  <Date>"; s += dateName; s += "</Date>\n";
-		s += "  <Server>"; s+= trekClient.MyMission()->GetMissionDef().szServerName; s += "</Server>\n";
-		s += "  <Core>"; s+= trekClient.MyMission()->GetMissionDef().misparms.szIGCStaticFile; s += "</Core>\n";
-		s += "  <GameOverReason>"; s += m_ptextReason->GetString(); s += "</GameOverReason>\n";
-		s += "</GameInfo>\n"; fwrite((const char *)s,1,s.GetLength(),outputFile);
-		// iterate thru teams
-		s = "<Teams>\n"; fwrite((const char *)s,1,s.GetLength(),outputFile);
-		TListListWrapper<SideEndgameInfo*>::Iterator iterSides(*m_plistStatsSide);
-		SideEndgameInfo* si; int n = 0;
-		while (!iterSides.End()) 
-        {
-			s = "  <Team>\n";
-			si = iterSides.Value();
-			s += "    <TeamNumber>"; s += n++; s += "</TeamNumber>\n";
-			s += "    <Name>"; s += si->sideName; s += "</Name>\n";
-			s += "    <Faction>"; s += trekClient.GetCore()->GetCivilization(si->civID)->GetName(); s += "</Faction>\n";
-			s += "  </Team>\n";
-			fwrite((const char *)s,1,s.GetLength(),outputFile);
-
-			iterSides.Next();
-		}
-		s = "</Teams>\n"; fwrite((const char *)s,1,s.GetLength(),outputFile);
-		// end - iterate thru teams
-
-		// iterate thru players
-		s = "<PlayersScore>\n";	fwrite((const char *)s,1,s.GetLength(),outputFile);
-	
-		TListListWrapper<PlayerEndgameInfo*>::Iterator iterPlayers(*m_plistStats);
-		PlayerEndgameInfo* pi;
-		while (!iterPlayers.End()) 
-        {
-			s = "  <PlayerScore>\n";
-            pi = iterPlayers.Value();
-			s += "    <Name>"; s += pi->characterName; s += "</Name>\n";
-			s += "    <TeamNumber>"; s += pi->sideId; s += "</TeamNumber>\n";
-			s += "    <IsCommander>"; s += pi->scoring.GetCommander()? "true" : "false" ; s += "</IsCommander>\n";
-			s += "    <Rank>"; s += pi->scoring.GetRank(); s += "</Rank>\n";
-			s += "    <Assists>"; s += pi->scoring.GetRecentAssists(); s += "</Assists>\n";
-			s += "    <BaseCaptures>"; s += pi->scoring.GetRecentBaseCaptures(); s += "</BaseCaptures>\n";
-			s += "    <BaseKills>"; s += pi->scoring.GetRecentBaseKills(); s += "</BaseKills>\n";
-			s += "    <Deaths>"; s += pi->scoring.GetRecentDeaths(); s += "</Deaths>\n";
-			s += "    <Ejections>"; s += pi->scoring.GetRecentEjections(); s += "</Ejections>\n";
-			s += "    <Kills>"; s += pi->scoring.GetRecentKills(); s += "</Kills>\n";
-			s += "    <Score>"; s += pi->scoring.GetRecentScore(); s += "</Score>\n";
-			s += "    <TimePlayed>"; s += pi->scoring.GetRecentTimePlayed(); s += "</TimePlayed>\n";
-			s += "  </PlayerScore>\n";
-			fwrite((const char *)s,1,s.GetLength(),outputFile);
-            iterPlayers.Next();
-        }
-		s = "</PlayersScore>\n"; fwrite((const char *)s,1,s.GetLength(),outputFile);
-		// end - iterate thru players
-
-		s = "</xml>\n";	fwrite((const char *)s,1,s.GetLength(),outputFile);
-
-		fclose(outputFile);
-
-		// 4. inform player
-		statsFileName = "scores saved to "+statsFileName;
-		trekClient.SendChat(trekClient.MyPlayerInfo()->GetShip(),
-			CHAT_INDIVIDUAL,
-			trekClient.MyPlayerInfo()->ShipID(),
-			NA,
-			(const char*)statsFileName);			
-		return true;
-	}
-
-    bool OnButtonBack()
-    {
-        if (trekClient.MyMission()->GetStage() == STAGE_OVER)
-        {
-            GetWindow()->StartQuitMission();
-        }
-        else
-        {
-            // set ourselves to ready and go back to the team lobby screen
-            // REVIEW: This does not make much sense with the silly away from keyboard thing
-            /*trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
-            BEGIN_PFM_CREATE(trekClient.m_fm, pfmReady, CS, PLAYER_READY)
-            END_PFM_CREATE
-            pfmReady->fReady = true;
-            pfmReady->shipID = trekClient.GetShipID();
-            */
-            GetWindow()->screen(ScreenIDTeamScreen);
-        }
-
-        return true;
-    }
-
-    virtual void OnFrame()
-    {
-        UpdateCountdownText();
-    }
-
-    void UpdateCountdownText()
-    {
-        STAGE stage = trekClient.MyMission()->GetStage();
-
-        if (stage == STAGE_STARTING
-            && trekClient.GetSideID() != SIDE_TEAMLOBBY)
-        {
-            GetWindow()->screen(ScreenIDTeamScreen);
-        }
-        else if (stage == STAGE_STARTING
-            || (trekClient.MyMission()->GetMissionParams().bAutoRestart && stage == STAGE_NOTSTARTED))
-        {
-            // note: have the timer lag by 1 second to give users the familiar countdown feel
-            int nTimeLeft = std::max(0, int(trekClient.MyMission()->GetMissionParams().timeStart - Time::Now()) + 1);
-
-            int nMinutesLeft = nTimeLeft/60;
-            int nSecondsLeft = nTimeLeft - nMinutesLeft * 60;
-
-            if (nMinutesLeft > 0)
-                m_ptextCountdown->SetString(ZString(nMinutesLeft) + 
-                    ((nSecondsLeft > 9) ? ":" : ":0") + ZString(nSecondsLeft));
-            else
-                m_ptextCountdown->SetString(ZString(nSecondsLeft));
-        }
-        else
-        {
-            m_ptextCountdown->SetString("");
-        }
-    }
-
-    virtual void OnMissionStarted(MissionInfo* pMissionDef)
-    {
-        // if this is our mission and we are not on the lobby side...
-        if (pMissionDef == trekClient.MyMission() && trekClient.GetSideID() != SIDE_TEAMLOBBY)
-        {
-            // switch back the the lobby screen.
-            GetWindow()->screen(ScreenIDTeamScreen);
-            
-            GetWindow()->SetWaitCursor();
-            TRef<IMessageBox> pmsgBox = CreateMessageBox("The game is starting...", NULL, false, false, 1.0f);
-            GetWindow()->GetPopupContainer()->OpenPopup(pmsgBox, false);
-        }
     }
 
     virtual void OnGameoverStats()
@@ -1023,11 +1257,972 @@ public:
 
 //////////////////////////////////////////////////////////////////////////////
 //
+// The results while the player uses the new screens. Try menubase/results.lua
+// before global/results.lua. src/Inc/resultsrules.h has the rules.
+//
+//////////////////////////////////////////////////////////////////////////////
+
+static SavedMatch CaptureMatch()
+{
+    SavedMatch match;
+    MissionInfo* mission = trekClient.MyMission();
+    if (!mission)
+        return match;
+
+    const MissionParams& params = mission->GetMissionParams();
+    const bool custom = params.szCustomMapFile[0] != 0;
+    std::string friendly;
+    if (custom) {
+        for (int i = 0; i < trekClient.GetNumStaticMaps(); ++i) {
+            const auto& map = trekClient.GetStaticMapInfo(i);
+            if (strcmp(params.szCustomMapFile, map.cbIGCFile) == 0) {
+                friendly = (PCC)RemoveColorCodes(map.cbFriendlyName);
+                break;
+            }
+        }
+    }
+    match.map = MatchMap(params.mmMapType, params.iMapSize, custom, friendly);
+
+    // InProgress is cleared when the mission reaches STAGE_OVER.
+    const Time now = Time::Now();
+    if ((mission->InProgress() || mission->GetStage() == STAGE_STARTED || mission->GetStage() == STAGE_OVER) &&
+        params.timeStart != Time(0) && params.timeStart != Time(0xffffffff) && params.timeStart < now) {
+        const float elapsed = now - params.timeStart;
+        if (std::isfinite(elapsed) && elapsed >= 0 && elapsed <= 604800)
+            match.seconds = (int)elapsed;
+    }
+    match.result = trekClient.GetWonLastGame() ? MatchResult::Won :
+        trekClient.GetLostLastGame() ? MatchResult::Lost :
+        trekClient.GetLastWinner() == NA ? MatchResult::Draw : MatchResult::Other;
+    match.ejects = trekClient.GetGameoverEjectPods();
+
+    // Leave the teams empty for an invalid count so a partial score cannot be saved.
+    const int teams = trekClient.GetNumEndgameSides();
+    const int pilots = trekClient.GetNumEndgamePlayers();
+    if (teams < 1 || teams > 6 || pilots < 0 || pilots > 512)
+        return match;
+
+    for (SideID i = 0; i < teams; ++i) {
+        const SideEndgameInfo& side = *trekClient.GetSideEndgameInfo(i);
+        MatchTeam team;
+        team.name = (PCC)RemoveColorCodes(CensorBadWords(side.sideName));
+        team.taken = side.cBaseCaptures;
+        team.destroyed = side.cBaseKills;
+        team.kills = side.cKills;
+        team.deaths = side.cDeaths;
+        team.mine = i == trekClient.GetSideID();
+        match.teams.push_back(team);
+    }
+
+    CapturePilots(match);
+    return match;
+}
+
+static void CapturePilots(SavedMatch& match)
+{
+    const int teams = (int)match.teams.size();
+    const int pilots = trekClient.GetNumEndgamePlayers();
+    match.pilots.clear();
+    if (pilots < 0 || pilots > 512) {
+        // Make WriteMatch reject the copy instead of saving a partial list.
+        match.pilots.resize(513);
+        return;
+    }
+    const PlayerInfo* pme = trekClient.MyPlayerInfo();
+    for (int i = 0; i < pilots; ++i) {
+        const PlayerEndgameInfo& player = *trekClient.GetEndgamePlayerInfo(i);
+        const GameOverScoreObject& scoring = player.scoring;
+        const float points = scoring.GetRecentScore();
+        MatchPilot pilot;
+        pilot.name = (PCC)RemoveColorCodes(player.characterName);
+        if (player.sideId >= 0 && player.sideId < teams)
+            pilot.team = player.sideId;
+        pilot.points = std::isfinite(points) ? (int)(std::max)(-100000000.0f, (std::min)(points, 100000000.0f)) : 0;
+        pilot.kills = scoring.GetRecentKills();
+        pilot.assists = scoring.GetRecentAssists();
+        pilot.losses = match.ejects ? scoring.GetRecentEjections() : scoring.GetRecentDeaths();
+        pilot.mine = pme && _stricmp(pme->CharacterName(), player.characterName) == 0;
+        pilot.leader = scoring.GetCommander();
+        pilot.pink = !scoring.GetGameCounted() || !trekClient.GetScoresCounted();
+        match.pilots.push_back(pilot);
+    }
+}
+
+namespace
+{
+    class MatchPopup : public NewPanelPopup
+    {
+        struct Slot {
+            ScriptText when, pilots, map, outcome, length, selected;
+            ScriptNumber star;
+        };
+        Slot slots[c_matchPage];
+        SavedMatches::Listing list;
+        int start = 0;
+        std::string selectedKey;
+        ScriptText page, warning, previous, next, total, field;
+        ScriptNumber tab;
+        MatchFilter filter = MatchFilter::All;
+        std::string query, draft;
+        bool editing = false;
+        ScriptText noteText, noteStatus;
+        ScriptNumber noteEditing;
+        std::string noteKey, noteDraft;
+        ScriptNumber deleteState;
+        ScriptText deleteMap, deleteWhen;
+        std::string shown, askedKey;
+        SavedMatches::FileInfo askedFile;
+        ScriptText caption, date, outcome, losses, pink;
+        TRef<ContainerList> teams = new ContainerList({});
+        TRef<ContainerList> pilots = new ContainerList({});
+
+        static std::string When(const std::string& leaf)
+        {
+            // The file has the time in UTC. Shown is the time of this PC.
+            const auto number = [&leaf](size_t at, size_t count) { return (WORD)atoi(leaf.substr(at, count).c_str()); };
+            SYSTEMTIME utc = {}, local;
+            utc.wYear = number(0, 4);
+            utc.wMonth = number(4, 2);
+            utc.wDay = number(6, 2);
+            utc.wHour = number(8, 2);
+            utc.wMinute = number(10, 2);
+            utc.wSecond = number(12, 2);
+            if (!SystemTimeToTzSpecificLocalTime(NULL, &utc, &local) || local.wMonth < 1 || local.wMonth > 12)
+                return "";
+            static const char* const months[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+            char text[40];
+            sprintf_s(text, "%s %d, %d  %d:%02d %s", months[local.wMonth - 1], local.wDay, local.wYear,
+                local.wHour % 12 ? local.wHour % 12 : 12, local.wMinute, local.wHour < 12 ? "AM" : "PM");
+            return text;
+        }
+
+        void Page(int number)
+        {
+            const int count = (int)list.keys.size();
+            start = MatchPageStart(count, number);
+            SetText(previous, start ? "Previous" : "");
+            SetText(next, start + c_matchPage < count ? "Next" : "");
+            SetText(page, count ? "Page " + std::to_string(start / c_matchPage + 1) + " of " +
+                std::to_string((count + c_matchPage - 1) / c_matchPage) : list.rows.empty() ? "No saved matches" : "No matches found");
+            for (int i = 0; i < c_matchPage; ++i) {
+                auto& slot = slots[i];
+                const auto* row = start + i < count ? &list.rows.at(list.keys[start + i]) : nullptr;
+                if (slot.star)
+                    SetNumber(slot.star, row && row->leaf.size() == 30 ? 1.0f : 0.0f);
+                SetText(slot.when, row ? When(row->leaf) : "");
+                SetText(slot.pilots, row ? std::to_string(row->pilots) + (row->pilots == 1 ? " pilot" : " pilots") : "");
+                SetText(slot.map, row ? row->map : "");
+                SetText(slot.outcome, row ? row->outcome : "");
+                SetText(slot.length, row ? row->length : "");
+                SetText(slot.selected, row && row->leaf.substr(0, 21) == selectedKey ? "Selected" : "");
+            }
+        }
+
+        void DeleteState()
+        {
+            if (deleteState)
+                SetNumber(deleteState, !askedKey.empty() ? 2.0f :
+                    selectedKey.empty() || editing || !noteKey.empty() ? 0.0f : 1.0f);
+        }
+
+        void CancelDelete()
+        {
+            askedKey.clear();
+            askedFile = SavedMatches::FileInfo();
+            DeleteState();
+        }
+
+        bool Select(const std::string& leaf)
+        {
+            CancelDelete();
+            shown.clear();
+            SavedMatch match;
+            SavedMatches::Summary current;
+            bool complete = true;
+            const bool loaded = !leaf.empty() && SavedMatches::Load(leaf, match, current, complete,
+                deleteState ? &shown : nullptr) &&
+                ((!noteText && !deleteState) || SavedMatches::SameFile(list.rows.at(leaf.substr(0, 21)), current));
+            if (!loaded)
+                match = SavedMatch();
+            selectedKey = loaded ? leaf.substr(0, 21) : "";
+            DeleteState();
+            if (noteText) {
+                SetText(noteText, loaded ? list.rows.at(selectedKey).note : "");
+                SetText(noteStatus, "");
+            }
+            teams->RemoveAll();
+            pilots->RemoveAll();
+            for (int i : MatchTeamOrder(match)) {
+                const MatchTeam& team = match.teams[i];
+                ScriptValues row = {
+                    { "Team", Plain(team.name) },
+                    { "Bases taken", Plain(std::to_string(team.taken)) },
+                    { "Bases destroyed", Plain(std::to_string(team.destroyed)) },
+                    { "Kills", Plain(std::to_string(team.kills)) },
+                    { "Deaths", Plain(std::to_string(team.deaths)) },
+                    { "Mine", Plain(team.mine) },
+                };
+                teams->InsertAtEnd(new UiObjectContainer(row));
+            }
+
+            bool hasPink = false;
+            for (int i : MatchPilotOrder(match)) {
+                const MatchPilot& pilot = match.pilots[i];
+                ScriptValues row = {
+                    { "Pilot", Plain(pilot.name) },
+                    { "Team", Plain(pilot.team < 0 ? std::string() : match.teams[pilot.team].name) },
+                    { "Points", Plain(std::to_string(pilot.points)) },
+                    { "Kills", Plain(std::to_string(pilot.kills)) },
+                    { "Assists", Plain(std::to_string(pilot.assists)) },
+                    { "Losses", Plain(std::to_string(pilot.losses)) },
+                    { "Mine", Plain(pilot.mine) },
+                    { "Leader", Plain(pilot.leader) },
+                    { "Pink", Plain(pilot.pink) },
+                };
+                hasPink = hasPink || pilot.pink;
+                pilots->InsertAtEnd(new UiObjectContainer(row));
+            }
+
+            SetText(caption, loaded ? MatchCaption(match) : "");
+            SetText(date, loaded ? When(leaf) : "");
+            SetText(outcome, loaded ? MatchOutcome(match.result) : "");
+            SetText(losses, loaded ? (match.ejects ? "Ejects" : "Deaths") : "");
+            SetText(pink, hasPink ? "Pink points did not count." : "");
+            if (warning) {
+                std::string message = list.warning;
+                if (!loaded && !leaf.empty())
+                    message += message.empty() ? "Could not open match" : ". Could not open match";
+                SetText(warning, message);
+            }
+            return loaded;
+        }
+
+        bool Refresh(const std::string& leaf = {}, const std::string& unstarred = {},
+            int removed = -1, const std::string& status = {})
+        {
+            list = SavedMatches::Scan(filter, query, unstarred);
+            if (!status.empty())
+                list.warning = status + (list.warning.empty() ? std::string() : ". " + list.warning);
+            int index = removed >= 0 ? AfterMatchRemoval(removed, (int)list.keys.size()) :
+                PickMatch(list.keys, leaf.empty() ? selectedKey : leaf.substr(0, 21));
+            const std::string pick = index < 0 ? "" : list.rows.at(list.keys[index]).leaf;
+            if (!leaf.empty() && pick != leaf)
+                return false;
+            char count[64];
+            if (c_bFindMatches)
+                sprintf_s(count, "%d of %d matches", (int)list.keys.size(), (int)list.rows.size());
+            else
+                sprintf_s(count, "%d matches   %.2f MB", (int)list.rows.size(), list.bytes / 1000000.0);
+            SetText(total, count);
+            const bool loaded = Select(pick);
+            Page(index < 0 ? 0 : index / c_matchPage);
+            return loaded || leaf.empty();
+        }
+
+        void Edit(bool active)
+        {
+            if (active && editing)
+                return;
+            editing = active;
+            DeleteState();
+            draft = query;
+            SetText(field, editing ? draft + "|" : query.empty() ? "Find a pilot or a map" : query);
+        }
+
+        void Find()
+        {
+            query = draft;
+            Edit(false);
+            Refresh();
+        }
+
+        void EditNote()
+        {
+            if (selectedKey.empty() || !noteKey.empty())
+                return;
+            Edit(false);
+            noteKey = selectedKey;
+            DeleteState();
+            noteDraft = list.rows.at(noteKey).note;
+            SetNumber(noteEditing, 1.0f);
+            SetText(noteText, noteDraft + "|");
+            SetText(noteStatus, "Enter to save, Esc to cancel");
+        }
+
+        void FinishNote(bool save)
+        {
+            if (closed || noteKey.empty() || noteKey != selectedKey)
+                return;
+            auto& row = list.rows.at(noteKey);
+            std::string status;
+            if (save) {
+                if (!list.complete || !SavedMatches::SaveNote(row, noteDraft, status)) {
+                    SetText(noteStatus, list.complete ? status : "List incomplete. Note not saved");
+                    return;
+                }
+                row.note = noteDraft;
+            }
+            noteKey.clear();
+            DeleteState();
+            noteDraft.clear();
+            SetNumber(noteEditing, 0.0f);
+            SetText(noteText, row.note);
+            SetText(noteStatus, status);
+        }
+
+        std::function<bool()> Later(std::function<void()> call, bool duringNote = false)
+        {
+            return m_nextFrame.For([this, call, duringNote]() {
+                m_nextFrame.Forget();
+                if (!closed && askedKey.empty() && (duringNote || noteKey.empty()))
+                    call();
+            });
+        }
+
+        bool AskDelete()
+        {
+            if (closed || editing || !noteKey.empty() || !askedKey.empty() || selectedKey.empty())
+                return true;
+            const auto& row = list.rows.at(selectedKey);
+            return Later([this, key = selectedKey, file = SavedMatches::FileInfo(row)]() {
+                if (editing || key != selectedKey)
+                    return;
+                const auto& current = list.rows.at(key);
+                if (current.leaf != file.leaf || !SavedMatches::SameFile(file, current)) {
+                    SetText(warning, "Could not delete match");
+                    return;
+                }
+                askedKey = key;
+                askedFile = file;
+                SetText(deleteMap, current.map);
+                SetText(deleteWhen, When(file.leaf) + (file.leaf.size() == 30 ? "   Starred" : "   Not starred"));
+                DeleteState();
+            })();
+        }
+
+        void ConfirmDelete()
+        {
+            m_nextFrame.Forget();
+            const std::string key = askedKey;
+            const auto file = askedFile;
+            CancelDelete();
+            if (closed || key.empty())
+                return;
+            const auto found = list.rows.find(selectedKey);
+            const bool same = found != list.rows.end() && found->second.leaf == file.leaf &&
+                SavedMatches::SameFile(file, found->second);
+            const int index = PickMatch(list.keys, key);
+            std::string status;
+            if (!CanRemoveMatch(key, selectedKey, same, editing || !noteKey.empty(), SavedMatches::removeEnabled) ||
+                index < 0 || list.keys[index] != key || !SavedMatches::RemoveConfirmed(file, shown, status)) {
+                SetText(warning, "Could not delete match");
+                return;
+            }
+            if (SavedMatches::LastSave() == file.leaf)
+                Saver().Removed(file.leaf);
+            Refresh({}, {}, index, status);
+        }
+
+        std::function<bool()> RowAction(int i, bool toggle)
+        {
+            return [this, i, toggle]() {
+                if (start + i >= (int)list.keys.size())
+                    return true;
+                const std::string key = list.keys[start + i];
+                const std::string leaf = list.rows.at(key).leaf;
+                return Later([this, i, toggle, key, leaf]() {
+                    if (start + i >= (int)list.keys.size() || list.keys[start + i] != key ||
+                        list.rows.at(key).leaf != leaf)
+                        return;
+                    if (!toggle) {
+                        Select(leaf);
+                        Page(start / c_matchPage);
+                        return;
+                    }
+                    const bool star = leaf.size() == 25;
+                    std::string changed;
+                    if (!SavedMatches::SetStar(leaf, star, changed)) {
+                        SetText(warning, star ? "Could not star match" : "Could not unstar match");
+                        return;
+                    }
+                    Refresh({}, star ? "" : changed);
+                })();
+            };
+        }
+
+    public:
+        bool closed = false;
+
+        bool Show(UiEngine& engine, const std::string& leaf)
+        {
+            ScriptValues values = {
+                { "Teams", TypeExposer<TRef<ContainerList>>::Create(teams) },
+                { "Pilots", TypeExposer<TRef<ContainerList>>::Create(pilots) },
+            };
+            ScriptActions actions = { { "back", m_nextFrame.For([this]() { Close(); }) } };
+            caption = MakeText(values, "Match caption");
+            date = MakeText(values, "Date");
+            outcome = MakeText(values, "Outcome");
+            losses = MakeText(values, "Loss heading");
+            pink = MakeText(values, "Pink note");
+            if (!SavedMatches::listEnabled) {
+                if (!Select(leaf))
+                    return false;
+            } else {
+                page = MakeText(values, "Page");
+                warning = MakeText(values, "Warning");
+                previous = MakeText(values, "Previous");
+                next = MakeText(values, "Next");
+                total = MakeText(values, "Total");
+                if (SavedMatches::removeEnabled) {
+                    deleteState = MakeNumber(values, "Delete state");
+                    deleteMap = MakeText(values, "Delete map");
+                    deleteWhen = MakeText(values, "Delete when");
+                    actions["Delete this match"] = [this]() { return AskDelete(); };
+                    actions["Delete"] = [this]() {
+                        if (closed || askedKey.empty())
+                            return true;
+                        return m_nextFrame.For([this]() { ConfirmDelete(); })();
+                    };
+                    actions["Cancel delete"] = [this]() {
+                        if (closed || askedKey.empty())
+                            return true;
+                        m_nextFrame.Forget();
+                        return m_nextFrame.For([this]() { m_nextFrame.Forget(); CancelDelete(); })();
+                    };
+                    actions["back"] = [this, close = actions["back"], cancel = actions["Cancel delete"]]() {
+                        return askedKey.empty() ? close() : cancel();
+                    };
+                }
+                if (c_bFindMatches) {
+                    tab = MakeNumber(values, "Tab");
+                    field = MakeText(values, "Query");
+                    if (SavedMatches::notesEnabled) {
+                        noteText = MakeText(values, "Your note");
+                        noteStatus = MakeText(values, "Note status");
+                        noteEditing = MakeNumber(values, "Note editing");
+                        actions["Edit"] = Later([this]() { EditNote(); });
+                        actions["Save note"] = Later([this]() { FinishNote(true); }, true);
+                        actions["Cancel"] = Later([this]() { FinishNote(false); }, true);
+                    }
+                    Edit(false);
+                    const char* tabs[] = { "All", "Won", "Lost", "Starred" };
+                    for (int i = 0; i < 4; ++i) {
+                        actions[tabs[i]] = Later([this, i]() {
+                            filter = (MatchFilter)i;
+                            SetNumber(tab, (float)i);
+                            Refresh();
+                        });
+                    }
+                    actions["edit"] = Later([this]() { Edit(true); });
+                    actions["find"] = Later([this]() { Find(); });
+                    actions["clear"] = Later([this]() { draft.clear(); Find(); });
+                }
+                for (int i = 0; i < c_matchPage; ++i) {
+                    const std::string suffix = " " + std::to_string(i + 1);
+                    slots[i] = { MakeText(values, "When" + suffix), MakeText(values, "Pilot count" + suffix),
+                        MakeText(values, "Map" + suffix), MakeText(values, "Result" + suffix),
+                        MakeText(values, "Length" + suffix), MakeText(values, "Selected" + suffix) };
+                    actions["Open" + suffix] = RowAction(i, false);
+                    if (c_bFindMatches) {
+                        slots[i].star = MakeNumber(values, "Star" + suffix);
+                        actions["Star" + suffix] = RowAction(i, true);
+                    }
+                }
+                actions["previous"] = Later([this]() { Page(start / c_matchPage - 1); });
+                actions["next"] = Later([this]() { Page(start / c_matchPage + 1); });
+                if (!Refresh(leaf))
+                    return false;
+            }
+            return Draw(engine, "menubase/matches.lua", actions, values);
+        }
+
+        void OnClose() override
+        {
+            // The next waiting room can close this list in the middle of a word, and Back does too. What was typed stays. Only Esc forgets it.
+            // An emptied line may be the start of a new note, so the old note stays.
+            if (!noteKey.empty() && noteKey == selectedKey && !noteDraft.empty() && noteDraft != list.rows.at(noteKey).note) {
+                FinishNote(true);
+                if (!noteKey.empty())
+                    debugf("Matches: the note wasn't saved while the list closed\n");
+            }
+            closed = true;
+            CancelDelete();
+            NewPanelPopup::OnClose();
+        }
+
+        bool OnKey(IInputProvider*, const KeyState& ks, bool& fForceTranslate) override
+        {
+            fForceTranslate = (editing || !noteKey.empty()) && ks.bDown && ks.vk != VK_ESCAPE;
+            if (ks.bDown && !askedKey.empty() && (ks.vk == VK_ESCAPE || ks.vk == VK_RETURN)) {
+                m_nextFrame.Forget();
+                CancelDelete();
+            } else if (ks.bDown && ks.vk == VK_ESCAPE) {
+                if (!noteKey.empty())
+                    FinishNote(false);
+                else if (editing)
+                    Edit(false);
+                else
+                    Close();
+            }
+            return true;
+        }
+
+        bool OnChar(IInputProvider*, const KeyState& ks) override
+        {
+            if (!noteKey.empty()) {
+                if (ks.vk == VK_RETURN)
+                    FinishNote(true);
+                else if (EditMatchNote(noteDraft, ks.vk))
+                    SetText(noteText, noteDraft + "|");
+            } else if (editing) {
+                if (ks.vk == VK_RETURN)
+                    Find();
+                else if (EditMatchQuery(draft, ks.vk))
+                    SetText(field, draft + "|");
+            }
+            return true;
+        }
+    };
+}
+
+void AddMatchesHome(UiEngine& engine, ScriptActions& actions, ScriptValues& values)
+{
+    if (!SavedMatches::listEnabled)
+        return;
+    values["Has matches"] = Plain(true);
+    actions["open.matches"] = [&engine]() {
+        if (GetWindow()->GetPopupContainer()->IsEmpty()) {
+            TRef<MatchPopup> popup = new MatchPopup();
+            if (popup->Show(engine, ""))
+                GetWindow()->GetPopupContainer()->OpenPopup(popup, false);
+        }
+        return true;
+    };
+}
+
+class NewResultsScreen : public ResultsScreen
+{
+private:
+    // Has the keys as long as the screen shows, as the line of the classic one
+    class TypingInput : public IKeyboardInput
+    {
+    private:
+        std::function<void()> m_fnSend;
+
+    public:
+        TypedLine m_line;
+
+        TypingInput(std::function<void()> fnSend) : m_fnSend(fnSend) {}
+
+        bool OnKey(IInputProvider* pprovider, const KeyState& ks, bool& fForceTranslate) override
+        {
+            fForceTranslate = true;
+            return false;
+        }
+
+        bool OnChar(IInputProvider* pprovider, const KeyState& ks) override
+        {
+            if (m_line.OnChar(ks.vk))
+                m_fnSend();
+            return true;
+        }
+    };
+
+    TRef<Image>                 m_pimage;       // as large as the window
+    TRef<TypingInput>           m_pinput;
+    TRef<IKeyboardInput>        m_pinputOld;
+    std::vector<std::function<void()>> m_calls; // of the buttons, which wait for the next frame: some of them close the screen
+
+    ChatPanelInfo               m_chat;
+    ChatPanelReader             m_chatReader;
+    TRef<ChatPanel>             m_pchatPanel;
+    bool                        m_bChatScrolled = false;
+    Time                        m_timeChatScrolled;
+
+    bool                        m_bMatchResults = false;
+    ScriptText                  m_ptextMatchStatus;
+    ScriptText                  m_ptextOpenLabel;
+    std::string                 m_matchLeaf;
+    bool                        m_openFailed = false;
+    TRef<MatchPopup>            m_pmatchPopup;
+    ScriptText                  m_ptextTitle;
+    ScriptText                  m_ptextReason;
+    ScriptText                  m_ptextNextLabel;
+    ScriptText                  m_ptextNextValue;
+    ScriptText                  m_ptextTyped;
+    ScriptNumber                m_pnumberWayOut;
+    TRef<SimpleModifiableValue<bool>> m_pbShowsEjects = new SimpleModifiableValue<bool>(false);
+    TRef<SimpleModifiableValue<bool>> m_pbHasPink = new SimpleModifiableValue<bool>(false);
+    int                         m_secondsToNextGame = -1;
+    WayOut                      m_wayOut = WayOut::Teams;
+    int                         m_secondsToWaitingRoom = 0;
+
+    // A list with what sorts it. The best on top at first: the players by their points and the teams by their kills.
+    struct Table {
+        ResultsSort             sort;
+        TRef<ContainerList>     plist = new ContainerList({});
+        ScriptNumber            pnumberSort;
+        TRef<SimpleModifiableValue<bool>> pbHighestFirst = new SimpleModifiableValue<bool>(true);
+
+        void AddTo(ScriptValues& values, ScriptActions& actions, const std::string& strList, const std::string& strRow, int cColumns,
+                   const std::function<std::function<bool()>(std::function<void()>)>& fnQueue, const std::function<void()>& fnRefresh)
+        {
+            values[strList] = TypeExposer<TRef<ContainerList>>::Create(plist);
+            pnumberSort = MakeNumber(values, strRow + " sort", (float)sort.column);
+            values[strRow + " highest first"] = Expose<bool>(pbHighestFirst);
+            const std::string strAction = strRow == "Team" ? "sort.team." : "sort.player.";
+            for (int i = 0; i < cColumns; ++i) {
+                actions[strAction + std::to_string(i)] = fnQueue([this, i, fnRefresh]() {
+                    sort.Click(i);
+                    fnRefresh();
+                });
+            }
+        }
+
+        void ShowSort()
+        {
+            SetNumber(pnumberSort, (float)sort.column);
+            SetIfChanged<bool>(pbHighestFirst, sort.bHighestFirst);
+        }
+    };
+    Table                       m_teams;
+    Table                       m_players;
+
+    std::function<bool()> Queue(std::function<void()> fnCall)
+    {
+        return [this, fnCall]() {
+            m_calls.push_back(fnCall);
+            return true;
+        };
+    }
+
+    static ScriptValues MakeRow(const std::vector<std::string>& cells, const Color& color)
+    {
+        ScriptValues values;
+        for (size_t i = 0; i < cells.size(); ++i)
+            values["Cell " + std::to_string(i)] = StringExposer::CreateStatic(ZString(cells[i].c_str()));
+        values["Red"] = TypeExposer<float>::Create(color.R());
+        values["Green"] = TypeExposer<float>::Create(color.G());
+        values["Blue"] = TypeExposer<float>::Create(color.B());
+        return values;
+    }
+
+    void RefreshTeams()
+    {
+        std::vector<ResultsRow> rows;
+        for (SideID id = 0; id < trekClient.GetNumEndgameSides(); ++id) {
+            const SideEndgameInfo& side = *trekClient.GetSideEndgameInfo(id);
+            ResultsRow row;
+            row.strName = side.sideName;
+            row.numbers = { 0, 0, (double)side.cBaseKills, (double)side.cBaseCaptures, (double)side.cFlags, (double)side.cArtifacts,
+                (double)side.cKills, (double)side.cDeaths };
+            rows.push_back(row);
+        }
+
+        m_teams.plist->RemoveAll();
+        int place = 0;
+        for (int i : SortResults(rows, m_teams.sort, (int)ResultsTeamColumn::Name)) {
+            std::vector<std::string> cells = { std::to_string(++place), std::string((PCC)ZString(CensorBadWords(rows[i].strName.c_str()))) };
+            for (size_t column = cells.size(); column < rows[i].numbers.size(); ++column)
+                cells.push_back(std::to_string((int)rows[i].numbers[column]));
+            ScriptValues values = MakeRow(cells, trekClient.GetSideEndgameInfo((SideID)i)->color);
+            values["Mine"] = Plain(m_bMatchResults && i == trekClient.GetSideID());
+            values["Leader"] = Plain(false);
+            values["Pink"] = Plain(false);
+            m_teams.plist->InsertAtEnd(new UiObjectContainer(values));
+        }
+        m_teams.ShowSort();
+    }
+
+    void RefreshPlayers()
+    {
+        const bool bEjects = trekClient.GetGameoverEjectPods();
+        std::vector<ResultsRow> rows;
+        for (int i = 0; i < trekClient.GetNumEndgamePlayers(); ++i) {
+            PlayerEndgameInfo& player = *trekClient.GetEndgamePlayerInfo(i);
+            const GameOverScoreObject& scoring = player.scoring;
+            ResultsRow row;
+            row.strName = player.characterName;
+            row.numbers = { 0, 0, (double)scoring.GetRank(), (double)scoring.GetRecentBaseKills(), (double)scoring.GetRecentBaseCaptures(),
+                scoring.GetRecentScore(), (double)scoring.GetRecentAssists(), (double)scoring.GetRecentKills(),
+                (double)(bEjects ? scoring.GetRecentEjections() : scoring.GetRecentDeaths()), scoring.GetRecentTimePlayed() };
+            row.second = trekClient.GetEndgameSideCiv(player.sideId);
+            rows.push_back(row);
+        }
+
+        const PlayerInfo* pme = trekClient.MyPlayerInfo();
+        bool bHasPink = false;
+        int place = 0;
+        m_players.plist->RemoveAll();
+        for (int i : SortResults(rows, m_players.sort, (int)ResultsPlayerColumn::Name, (int)ResultsPlayerColumn::Rank)) {
+            PlayerEndgameInfo& player = *trekClient.GetEndgamePlayerInfo(i);
+
+            // the rank that somebody who is still here has now, as on the classic screen
+            RankID rank = player.stats.GetRank();
+            if (PlayerInfo* pinfo = trekClient.FindPlayer(player.characterName))
+                rank = pinfo->GetPersistScore(NA).GetRank();
+            const ZString strRank = trekClient.LookupRankName(rank, trekClient.GetEndgameSideCiv(player.sideId));
+
+            std::vector<std::string> cells = { std::to_string(++place), player.characterName, std::string((PCC)strRank) };
+            for (size_t column = cells.size(); column < (size_t)ResultsPlayerColumn::Time; ++column)
+                cells.push_back(std::to_string((int)rows[i].numbers[column]));
+            cells.push_back(GetResultsPlayTime((int)rows[i].numbers[(size_t)ResultsPlayerColumn::Time]));
+
+            const bool bPink = !player.scoring.GetGameCounted() || !trekClient.GetScoresCounted();
+            bHasPink = bHasPink || bPink;
+            ScriptValues values = MakeRow(cells, trekClient.GetEndgameSideColor(player.sideId));
+            values["Mine"] = Plain(pme && _stricmp(pme->CharacterName(), player.characterName) == 0);
+            values["Leader"] = Plain(player.scoring.GetCommander());
+            values["Pink"] = Plain(bPink);
+            m_players.plist->InsertAtEnd(new UiObjectContainer(values));
+        }
+        m_players.ShowSort();
+        SetIfChanged<bool>(m_pbShowsEjects, bEjects);
+        SetIfChanged<bool>(m_pbHasPink, bHasPink);
+    }
+
+    void Send()
+    {
+        const std::string str = m_pinput->m_line.Take();
+        if (!str.empty())
+            SendChat(ZString(str.c_str()));
+        m_pchatPanel->ShowNewest();
+    }
+
+    void ReadChat()
+    {
+        // back to the newest line after a while, as at base
+        if (m_bChatScrolled && Time::Now() - m_timeChatScrolled > 10.0f) {
+            m_bChatScrolled = false;
+            m_pchatPanel->ShowNewest();
+        }
+        m_chatReader.ReadChat(m_chat, ChatPanelReader::c_cMaxLines, m_bChatScrolled);
+        m_pchatPanel->SetInfo(m_chat);
+        SetText(m_ptextTyped, m_pinput->m_line.str);
+    }
+
+    void ShowWaitingRoom(WayOut wayOut, int secondsLeft) override
+    {
+        m_wayOut = wayOut;
+        m_secondsToWaitingRoom = secondsLeft;
+    }
+
+    void ShowCountdown(int secondsLeft) override
+    {
+        m_secondsToNextGame = secondsLeft;
+    }
+
+    void ShowSave()
+    {
+        if (!m_ptextMatchStatus || m_activeResult != Saver().result)
+            return;
+        SetText(m_ptextMatchStatus, m_openFailed ? "Could not open match" : Saver().status);
+        if (m_ptextOpenLabel) {
+            m_matchLeaf = Saver().Leaf();
+            SetText(m_ptextOpenLabel, MatchOpenLabel(!m_matchLeaf.empty()));
+        }
+    }
+
+    void OpenMatch(UiEngine& engine, bool list = false)
+    {
+        if ((!list && (m_matchLeaf.empty() || m_matchLeaf != Saver().Leaf())) ||
+            !GetWindow()->GetPopupContainer()->IsEmpty())
+            return;
+        TRef<MatchPopup> popup = new MatchPopup();
+        m_openFailed = !popup->Show(engine, list ? "" : m_matchLeaf);
+        if (m_openFailed) {
+            SetText(m_ptextMatchStatus, "Could not open match");
+            return;
+        }
+        m_pmatchPopup = popup;
+        GetWindow()->GetPopupContainer()->OpenPopup(popup, false);
+    }
+
+    void ShowNext()
+    {
+        std::string strLabel, strValue;
+        if (m_wayOut == WayOut::OnTheWay)
+            strLabel = "Going to the next waiting room...";
+        else if (m_wayOut == WayOut::WaitingRoom) {
+            strLabel = "Next waiting room in";
+            strValue = m_bMatchResults ? GetResultsCountdown(m_secondsToWaitingRoom) : std::to_string(m_secondsToWaitingRoom) + " s";
+        }
+        else if (m_secondsToNextGame >= 0) {
+            strLabel = "Next game in";
+            strValue = GetResultsCountdown(m_secondsToNextGame);
+        }
+        SetText(m_ptextNextLabel, strLabel);
+        SetText(m_ptextNextValue, strValue);
+        SetNumber(m_pnumberWayOut, (float)(int)m_wayOut);
+    }
+
+    NewResultsScreen() :
+        m_pinput(new TypingInput(Queue([this]() { Send(); })))
+    {
+        m_teams.sort = ResultsSort((int)ResultsTeamColumn::Kills, true);
+        m_players.sort = ResultsSort((int)ResultsPlayerColumn::Points, true);
+        m_chatReader.ReadChat(m_chat);
+        m_pchatPanel = new ChatPanel(m_chat);
+    }
+
+    bool Draw(UiEngine& uiEngine, bool bMatchResults)
+    {
+        m_bMatchResults = bMatchResults;
+        const char* szScript = m_bMatchResults ? "menubase/results.lua" : "global/results.lua";
+        const auto start = std::chrono::steady_clock::now();
+        const auto fnQueue = [this](std::function<void()> fnCall) { return Queue(fnCall); };
+
+        ScriptActions actions = {
+            { "send", Queue([this]() { Send(); }) },
+            { "save", Queue([this]() { OnButtonSave(); }) },
+            { "back", Queue([this]() { OnButtonBack(); }) },
+            { "room", Queue([this]() { OnButtonWaitingRoom(); }) },
+        };
+        ScriptValues values;
+        m_ptextTitle = MakeText(values, "Title");
+        m_ptextReason = MakeText(values, "Reason");
+        m_ptextNextLabel = MakeText(values, "Next label");
+        m_ptextNextValue = MakeText(values, "Next value");
+        m_ptextTyped = MakeText(values, "Typed");
+        m_pnumberWayOut = MakeNumber(values, "Way out");
+        values["Squad game"] = Plain((bool)trekClient.MyMission()->GetMissionParams().bSquadGame);
+        values["Shows ejects"] = Expose<bool>(m_pbShowsEjects);
+        values["Has pink"] = Expose<bool>(m_pbHasPink);
+        m_teams.AddTo(values, actions, "Teams", "Team", (int)ResultsTeamColumn::Deaths + 1, fnQueue, [this]() { RefreshTeams(); });
+        m_players.AddTo(values, actions, "Players", "Player", (int)ResultsPlayerColumn::Time + 1, fnQueue, [this]() { RefreshPlayers(); });
+        m_pchatPanel->AddTo(values);
+        if (m_bMatchResults) {
+            if (c_bMatchRecord) {
+                const std::string caption = SavedMatches::enabled && !Saver().caption.empty() ?
+                    Saver().caption : MatchCaption(CaptureMatch());
+                values["Match caption"] = StringExposer::CreateStatic(ZString(caption.c_str()));
+                if (SavedMatches::enabled) {
+                    m_ptextMatchStatus = MakeText(values, "Match status");
+                    SetText(m_ptextMatchStatus, Saver().status);
+                    if (c_bOpenMatch) {
+                        m_ptextOpenLabel = MakeText(values, "Open label");
+                        actions["match.open"] = Queue([this, &uiEngine]() { OpenMatch(uiEngine); });
+                        if (SavedMatches::listEnabled)
+                            actions["matches.list"] = Queue([this, &uiEngine]() { OpenMatch(uiEngine, true); });
+                    }
+                }
+            }
+            for (int i = 0; i < 5; ++i) {
+                values["Team index " + std::to_string(i)] = Plain(MatchColumn(true, i));
+                values["Player index " + std::to_string(i)] = Plain(MatchColumn(false, i));
+            }
+        }
+        OnGameoverStats();
+        OnGameoverPlayers();
+
+        m_pimage = uiEngine.LoadImageFromLua(UiScreenConfiguration::Create(szScript, actions, values));
+        if (m_pimage)
+            m_pimage->Update();
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        debugf("Results: %s took %d ms\n", szScript, (int)std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+        if (!m_pimage || m_pimage->GetBounds().GetRect().IsEmpty()) {
+            debugf("Results: %s failed, see lua.log. The old one shows.\n", szScript);
+            return false;
+        }
+
+        // only now, so that a failed script leaves nothing behind
+        m_pinputOld = GetWindow()->GetFocus();
+        GetWindow()->SetFocus();
+        GetWindow()->SetFocus(m_pinput);
+        GetWindow()->SetLobbyChatTarget(CHAT_EVERYONE);
+        if (GetWindow()->ReturnsToWaitingRoom())
+            debugf("Next waiting room: the results show for up to %d s\n", (int)c_secondsResults);
+        StopBeingReady();
+        UpdateWaitingRoom();
+        ShowNext();
+        ActivateResults();
+        ShowSave();
+        return true;
+    }
+
+public:
+    // null if the script failed
+    static TRef<Screen> Create(UiEngine& uiEngine)
+    {
+        if (c_bMatchResults) {
+            TRef<NewResultsScreen> pscreen = new NewResultsScreen();
+            if (pscreen->Draw(uiEngine, true))
+                return (Screen*)pscreen;
+        }
+        TRef<NewResultsScreen> pscreen = new NewResultsScreen();
+        return pscreen->Draw(uiEngine, false) ? (Screen*)pscreen : NULL;
+    }
+
+    ~NewResultsScreen()
+    {
+        if (m_pmatchPopup && !m_pmatchPopup->closed)
+            GetWindow()->GetPopupContainer()->ClosePopup(m_pmatchPopup);
+        if (m_pinputOld)
+            GetWindow()->SetFocus(m_pinputOld);
+        else if (GetWindow()->GetFocus() == m_pinput)
+            GetWindow()->RemoveFocus(m_pinput);
+    }
+
+    Image* GetImage() override { return m_pimage; }
+
+    void OnChatPage(bool bUp) override
+    {
+        m_pchatPanel->Page(bUp);
+        m_bChatScrolled = true;
+        m_timeChatScrolled = Time::Now();
+    }
+
+    void OnFrame() override
+    {
+        // The next screen takes this one away at once. It has to go before that one gets the keys, so nothing here may keep it.
+        std::vector<std::function<void()>> calls;
+        calls.swap(m_calls);
+        for (const std::function<void()>& fnCall : calls) {
+            if (m_pmatchPopup && !m_pmatchPopup->closed)
+                break;
+            fnCall();
+            if (GetWindow()->screen() != ScreenIDGameOverScreen)
+                return;
+        }
+        ResultsScreen::OnFrame();
+        if (GetWindow()->screen() != ScreenIDGameOverScreen)
+            return;
+        if (m_pmatchPopup && m_pmatchPopup->closed)
+            m_pmatchPopup = NULL;
+        ShowSave();
+        ShowNext();
+        ReadChat();
+    }
+
+    void OnGameoverStats() override
+    {
+        SetText(m_ptextTitle, MatchHeadline(trekClient.GetWonLastGame(), trekClient.GetLostLastGame(),
+            trekClient.GetLastWinner() == NA, m_bMatchResults));
+        SetText(m_ptextReason, std::string((PCC)RemoveColorCodes(CensorBadWords(trekClient.GetGameoverMessage()))));
+        RefreshTeams();
+    }
+
+    void OnGameoverPlayers() override
+    {
+        RefreshPlayers();
+    }
+};
+
+//////////////////////////////////////////////////////////////////////////////
+//
 // Constructor
 //
 //////////////////////////////////////////////////////////////////////////////
 
-TRef<Screen> CreateGameOverScreen(Modeler* pmodeler)
+TRef<Screen> CreateGameOverScreen(Modeler* pmodeler, UiEngine* puiEngine)
 {
+    // SetGameoverInfo already sent the first stats before opening results.
+    if (SavedMatches::enabled)
+        Saver();
+    if (puiEngine) {
+        if (TRef<Screen> pscreen = NewResultsScreen::Create(*puiEngine))
+            return pscreen;
+    }
     return new GameOverScreen(pmodeler);
 }

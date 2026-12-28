@@ -1,6 +1,11 @@
 #include "pch.h"
+#include "livebase.h"
 #include "training.h"
+#include "teamcolor.h"
 #include "badwords.h"
+#include "localtest.h"
+#include "scriptpopup.h"
+#include "setupscreen.h"
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,7 +29,7 @@ extern bool g_bDisableNewCivs;
 extern bool g_bAFKToggled; // Imago: Manual AFK toggle flag
 
 class TeamScreen :
-    public Screen,
+    public ClassicTeams,
     public IItemEvent::Sink,
     public IEventSink,
     public TEvent<ZString>::Sink,
@@ -32,6 +37,9 @@ class TeamScreen :
     public TrekClientEventSink,
 	public IMenuCommandSink // #ALLY RMB sink
 {
+public:
+    class Briefing; // CreateMissionBriefing
+
 private:
     TRef<Pane>       m_ppane;
 
@@ -44,6 +52,8 @@ private:
     TRef<ButtonPane>	 m_pbuttonsTeam[6]; // KGJV #62
 	TRef<List>           m_plistSides; // KGJV #62
 	MissionInfo* m_pMission;
+	ShipID m_shipChat = NA; // whom the new look lets us type to while the classic list doesn't have them
+	const bool m_bSetup; // the settings of the match after a waiting room, see TrekWindow::OpenGameSetup; m_pMission is a copy then
 
     int               m_secondsOld;
 
@@ -71,6 +81,11 @@ private:
     TRef<ButtonPane> m_pbuttonLockLobby;
     TRef<ButtonPane> m_pbuttonLockSides;
     TRef<ButtonPane> m_pbuttonRandomize;
+    TRef<ButtonPane> m_pbuttonBalance;      // these two instead of that one, with TrekWindow::IsModernTeamButtons
+    TRef<ButtonPane> m_pbuttonToLobby;
+    TRef<ModifiableString> m_pstringRandomizeHover; // what m_pbuttonRandomize does right now
+    TRef<HoverSite>   m_phoverSite;         // for -localtestrandomize
+    TRef<StringValue> m_pstringHover;       // the help text on the screen
     TRef<ButtonPane> m_pbuttonAccept;
     TRef<ButtonPane> m_pbuttonReject;
     TRef<ButtonPane> m_pbuttonJoin;
@@ -93,6 +108,7 @@ private:
     TRef<StringPane> m_ptextPrompt;
     TRef<StringPane> m_ptextStatus;
     TRef<StringPane> m_ptextStatus2;
+    ZString m_strStatusLogged;
     TRef<StringPane> m_ptextTimer;
     TRef<StringPane> m_ptextTimerType;
 
@@ -136,9 +152,21 @@ private:
 	int numCivilizations;
 	Time	lastRandCivUpdate;
 
+    static IcivilizationIGC* GetTeamCiv(MissionInfo* pMission, bool bSetup, SideID sideID)
+    {
+        // the sides have the factions, but while a match is set up they are the waiting room's, which may have fewer
+        if (bSetup)
+        {
+            IcivilizationIGC* pciv = trekClient.GetCore()->GetCivilization(pMission->GetMissionParams().rgCivID[sideID]);
+            return pciv ? pciv : trekClient.GetCore()->GetCivilizations()->first()->data();
+        }
+        return trekClient.GetCore()->GetSide(sideID)->GetCivilization();
+    }
+
     class TeamPainter : public ItemPainter
     {
         MissionInfo* m_pMission;
+        const bool m_bSetup;
         SideID *m_pSideToJoin; // KGJV #104
 
         TRef<Image> m_pimageArrow;
@@ -156,8 +184,9 @@ private:
 
     public:
         // KGJV #104 - new param pSideToJoin
-        TeamPainter(MissionInfo* pMission, SideID *pSideToJoin, const TVector<int>& viColumns, int nHeight, float fColorIntensity, float fColorBrightness) : 
+        TeamPainter(MissionInfo* pMission, bool bSetup, SideID *pSideToJoin, const TVector<int>& viColumns, int nHeight, float fColorIntensity, float fColorBrightness) : 
             m_pMission(pMission),
+            m_bSetup(bSetup),
             m_pSideToJoin(pSideToJoin), // KGJV #104
             m_viColumns(viColumns), 
             m_nHeight(nHeight),
@@ -205,6 +234,8 @@ private:
             if (trekClient.GetCore())
                 pside = trekClient.GetCore()->GetSide(pitem->GetSideID());
             int pnumberside = pitem->GetSideID();
+            // the sides are the waiting room's while its match is set up
+            const char allies = GetUsableAlliance(m_bSetup ? m_pMission->SideAllies(pitem->GetSideID()) : pside ? pside->GetAllies() : NA);
             
 			// KGJV #114 - remove empty teams
 			if (!m_pMission->SideActive(pitem->GetSideID()) && m_pMission->GetStage() != STAGE_STARTED)
@@ -256,16 +287,16 @@ private:
                 color = m_fColorBrightness * 0.75 * Color::White() * m_fColorIntensity + 0.5 * Color::White() * (1 - m_fColorIntensity);
             else
 			{
-                color = m_fColorBrightness * pside->GetColor() * m_fColorIntensity + 0.5 * Color::White() * (1 - m_fColorIntensity);
+                color = m_fColorBrightness * GetTeamColor(pside) * m_fColorIntensity + 0.5 * Color::White() * (1 - m_fColorIntensity);
 			}
             if (bSelected) 
             {
 				//Imago 7/8/09 reordered draw order
 				psurface->BitBlt(WinPoint(0,0), m_pimageSelectedTab->GetSurface());
                 // draw the selected tab outline
-				if (pside->GetAllies()!=NA) // #ALLY
+				if (allies!=NA) // #ALLY
 					//psurface->FillRect(WinRect::Cast(m_pimageSelectedTab->GetBounds().GetRect()), AllianceColors[pside->GetAllies()]*0.75);
-					psurface->BitBlt(WinPoint(0,0), m_pimageSelectedTabEdges[pside->GetAllies()]->GetSurface());
+					psurface->BitBlt(WinPoint(0,0), m_pimageSelectedTabEdges[allies]->GetSurface());
                 
             }
             else
@@ -273,9 +304,9 @@ private:
 				//Imago 7/8/09 reordered draw order
 				psurface->BitBlt(WinPoint(0,0), m_pimageTab->GetSurface());
                 // draw the selected tab outline
-				if (pside->GetAllies()!=NA) // #ALLY
+				if (allies!=NA) // #ALLY
 					//psurface->FillRect(WinRect::Cast(m_pimageTab->GetBounds().GetRect()), AllianceColors[pside->GetAllies()]*0.75);
-					psurface->BitBlt(WinPoint(0,0), m_pimageTabEdges[pside->GetAllies()]->GetSurface());
+					psurface->BitBlt(WinPoint(0,0), m_pimageTabEdges[allies]->GetSurface());
                 
             }
 
@@ -330,9 +361,9 @@ private:
 				//	yp - Your_Persona Team total rank in lobby patch Aug-04-2006
 				//  mmf - modified to not show if total is zero
 				// Add up the sum of all the players ranks.
-				const ShipListIGC* mp_ships = pside->GetShips();
+				const ShipListIGC* mp_ships = pside ? pside->GetShips() : NULL;
 				int teamTotalRank = 0;
-				for (const ShipLinkIGC* lShip = mp_ships->first(); lShip; lShip = lShip->next())
+				for (const ShipLinkIGC* lShip = mp_ships ? mp_ships->first() : NULL; lShip; lShip = lShip->next())
 				{
 					IshipIGC* pship = lShip->data();
 					PlayerInfo* pplayer = (PlayerInfo*)pship->GetPrivateData();		            
@@ -356,7 +387,7 @@ private:
 				// Xynth #170 8/2010, Set text to random for random civs
 				if (pitem->GetSideID() >= 0)
 				{
-					if (trekClient.GetCore()->GetSide(pitem->GetSideID())->GetRandomCivilization())
+					if (!m_bSetup && pside->GetRandomCivilization())
                 psurface->DrawString(
                     TrekResources::SmallFont(),
                     Color::White(),
@@ -368,7 +399,7 @@ private:
 						TrekResources::SmallFont(),
 						Color::White(),
 						WinPoint(m_viColumns[0]+4, m_nHeight * 1/2 -2),
-                    trekClient.GetCore()->GetSide(pitem->GetSideID())->GetCivilization()->GetName()
+                    GetTeamCiv(m_pMission, m_bSetup, pitem->GetSideID())->GetName()
                 );
 				}
                 psurface->RestoreClipRect(rectClipOld);
@@ -719,12 +750,14 @@ private:
 				}				
 			} else 
 			{
-				int mapNum;
+				int mapNum = -1;
 				for (int i = 0; i < trekClient.GetNumStaticMaps(); i++)
 				{
 					if (strcmp(missionparams.szCustomMapFile, trekClient.GetStaticMapInfo(i).cbIGCFile) == 0)
 						mapNum = i;
 				}
+				if (mapNum < 0)
+					return missionparams.szCustomMapFile;
 				return trekClient.GetStaticMapInfo(mapNum).cbFriendlyName;
 			}
         }
@@ -842,6 +875,16 @@ private:
             GetModeler()->UnloadNameSpace("missionbrief");
         }
 
+        int GetBodyLength()
+        {
+            return m_strBody->GetValue().GetLength();
+        }
+
+        MissionBriefingText GetText()
+        {
+            return { m_strTitle->GetValue(), m_strString->GetValue(), m_strBody->GetValue(), m_strMap->GetValue(), m_strTips->GetValue(), m_numCountdown };
+        }
+
         void SetCountdown(int nSeconds)
         {
             m_numCountdown->SetValue((float)nSeconds);
@@ -875,7 +918,78 @@ private:
         TRef<IKeyboardInput> m_pkeyboardInputOldFocus;		
 		int CivilizationArray[30]; //Xynth #170 8/2010
 		int numCivilizations;
+
+        // In the new look a script draws it (Artwork/global/teamsettings.lua), and the classic controls still have what is chosen
+        TRef<Image>     m_pimageNew;    // or null
+        ScriptText      m_pstrName;
+        ScriptNumber    m_pfChosen;     // into CivilizationArray, -1 for none of them
+        NextFrameCall   m_nextFrame;
+
+        // Every time before it opens, as the look may have changed. A squad game asks for a squad, which only the classic one can.
+        void DrawNew()
+        {
+            m_pimageNew = NULL;
+            UiEngine* puiEngine = GetWindow()->GetNewLook();
+            if (!puiEngine || m_pparent->m_pMission->GetMissionParams().bSquadGame)
+                return;
+
+            ScriptValues values;
+            m_pstrName = MakeText(values, "Name");
+            m_pfChosen = MakeNumber(values, "Chosen", -1);
+            TRef<ContainerList> plist = new ContainerList({});
+            for (int i = 0; i < numCivilizations; ++i)
+            {
+                const CivID civID = CivilizationArray[i];
+                ScriptValues faction;
+                faction["Index"] = Plain(i);
+                faction["Name"] = Plain(std::string(trekClient.GetCore()->GetCivilization(civID)->GetName()));
+                faction["Click"] = TypeExposer<TRef<IEventSink>>::Create(new CallbackSink([this, civID]() {
+                    m_pcomboCiv->SetSelection(civID);
+                    UpdateNew();
+                    return true;
+                }));
+                plist->InsertAtEnd(new UiObjectContainer(faction));
+            }
+            values["Factions"] = TypeExposer<TRef<ContainerList>>::Create(plist);
+            const ScriptActions actions = {
+                { "ok", m_nextFrame.For([this]() { OnButtonOk(); }) },
+                { "cancel", m_nextFrame.For([this]() { OnButtonCancel(); }) },
+            };
+            TRef<Image> pimage = puiEngine->LoadImageFromLua(UiScreenConfiguration::Create("global/teamsettings.lua", actions, values));
+            pimage->Update();
+            if (pimage->GetBounds().GetRect().IsEmpty())
+                debugf("Team settings: the new window failed, see lua.log. The classic one shows\n");
+            else
+                m_pimageNew = pimage;
+        }
+
+        void UpdateNew()
+        {
+            if (!m_pimageNew)
+                return;
+            SetText(m_pstrName, std::string((PCC)m_peditPaneTeamName->GetString()));
+            int chosen = -1;
+            for (int i = 0; i < numCivilizations; ++i)
+            {
+                if (CivilizationArray[i] == m_pcomboCiv->GetSelection())
+                    chosen = i;
+            }
+            SetNumber(m_pfChosen, (float)chosen);
+        }
+
     public:
+        void Open()
+        {
+            DrawNew();
+            GetWindow()->GetPopupContainer()->OpenPopup(this, false);
+        }
+
+        bool FillsWindow() override { return m_pimageNew != NULL; }
+
+        TRef<Image> GetImage(Engine* pengine) override
+        {
+            return m_pimageNew ? m_pimageNew : IPopup::GetImage(pengine);
+        }
 
         TeamSettingsDialogPopup(TRef<INameSpace> pns, TeamScreen* pparent)
         {
@@ -951,7 +1065,7 @@ private:
 
         void OnTeamNameChange(MissionInfo* pMissionInfo, SideID sideID)
         {
-            if (sideID == trekClient.GetSideID())
+            if (sideID == m_pparent->GetMySide())
             {
                 UpdateNameAndSquad();
             }
@@ -959,14 +1073,17 @@ private:
 
         void UpdateControls()
         {
-            m_peditPaneTeamName->SetHidden(trekClient.MyMission()->GetMissionParams().bSquadGame);
-            m_pcomboSquad->SetHidden(!trekClient.MyMission()->GetMissionParams().bSquadGame);
+            m_peditPaneTeamName->SetHidden(m_pparent->m_pMission->GetMissionParams().bSquadGame);
+            m_pcomboSquad->SetHidden(!m_pparent->m_pMission->GetMissionParams().bSquadGame);
             
         }
 
         void UpdateNameAndSquad()
         {
-            m_peditPaneTeamName->SetString(trekClient.MyMission()->SideName(trekClient.GetSideID()));
+            const SideID sideID = m_pparent->GetMySide();
+            if (sideID != NA) // or someone else commands it since
+                m_peditPaneTeamName->SetString(m_pparent->m_pMission->SideName(sideID));
+            UpdateNew();
             
             if (trekClient.GetSide()->GetSquadID() != NA)
                 m_pcomboSquad->SetSelection(trekClient.GetSide()->GetSquadID());
@@ -978,6 +1095,7 @@ private:
                 GetWindow()->SetFocus(m_pkeyboardInputOldFocus);
             m_pkeyboardInputOldFocus = NULL;
             m_pparent->m_bTeamSettingsPopupOpen = false;
+            m_nextFrame.Forget();
 
             IPopup::OnClose();
             debugf("team settings popup closed\n");
@@ -1003,14 +1121,24 @@ private:
 
             UpdateNameAndSquad();
             UpdateControls();
-			if (trekClient.GetSide()->GetRandomCivilization())
+			if (m_pparent->m_bSetup)
+			{
+				if (m_pparent->GetMySide() != NA)
+					m_pcomboCiv->SetSelection(GetTeamCiv(m_pparent->m_pMission, true, m_pparent->GetMySide())->GetObjectID());
+			}
+			else if (trekClient.GetSide()->GetRandomCivilization())
 				m_pcomboCiv->SetSelection(RANDOM_ID);
 			else
             m_pcomboCiv->SetSelection(trekClient.GetSide()->GetCivilization()->GetObjectID());
+            UpdateNew();
         }
 
         bool OnKey(IInputProvider* pprovider, const KeyState& ks, bool& fForceTranslate)
         {
+            // in the game setup Escape leads out, and this box takes every key
+            if ((m_pparent->m_bSetup || m_pimageNew) && ks.bDown && ks.vk == VK_ESCAPE)
+                return OnButtonCancel();
+
             // we need to make sure we get OnChar calls to pass on to the edit box
             fForceTranslate = true;
             return false;
@@ -1024,7 +1152,11 @@ private:
                 return true;
             }
             else
-                return ((IKeyboardInput*)m_peditPaneTeamName)->OnChar(pprovider, ks);
+            {
+                const bool bUsed = ((IKeyboardInput*)m_peditPaneTeamName)->OnChar(pprovider, ks);
+                UpdateNew();
+                return bUsed;
+            }
         }
 
         Pane* GetPane()
@@ -1041,12 +1173,16 @@ private:
             }
             GetWindow()->RestoreCursor();
 
+            const SideID sideID = m_pparent->GetMySide();
+            if (sideID == NA) // someone else commands it since
+                return true;
+
             trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
             BEGIN_PFM_CREATE(trekClient.m_fm, pfmSetTeamInfo, CS, SET_TEAM_INFO)
             END_PFM_CREATE
-            pfmSetTeamInfo->sideID = trekClient.GetSideID();
+            pfmSetTeamInfo->sideID = sideID;
 
-            if (trekClient.MyMission()->GetMissionParams().bSquadGame)
+            if (m_pparent->m_pMission->GetMissionParams().bSquadGame)
             {
                 pfmSetTeamInfo->squadID = m_pcomboSquad->GetSelection();
                 pfmSetTeamInfo->SideName[0] = '\0';
@@ -1075,11 +1211,18 @@ private:
             trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
             BEGIN_PFM_CREATE(trekClient.m_fm, pfmChangeCiv, CS, CHANGE_TEAM_CIV)
             END_PFM_CREATE
-            pfmChangeCiv->iSide = trekClient.GetSideID(); 
+            pfmChangeCiv->iSide = sideID;
             pfmChangeCiv->civID = civSelection;
 			pfmChangeCiv->random = bRandomCiv;
 
             return true;
+        }
+
+        void ChooseForLocalTest(CivID civID, const char* szName)
+        {
+            m_pcomboCiv->SetSelection(civID);
+            m_peditPaneTeamName->SetString(szName);
+            OnButtonOk();
         }
 
         bool OnButtonCancel()
@@ -1116,8 +1259,9 @@ public:
     }
 
 public:
-    TeamScreen(Modeler* pmodeler) :         
-        m_pMission(trekClient.MyMission()), 
+    TeamScreen(Modeler* pmodeler, MissionInfo* pmissionSetup) :         
+        m_pMission(pmissionSetup ? pmissionSetup : trekClient.MyMission()), 
+        m_bSetup(pmissionSetup != NULL),
         m_fQuiting(false),
         m_sortPlayers(sortLeader),
         m_bReverseSort(false),
@@ -1143,12 +1287,13 @@ public:
         pnsTeamScreenData->AddMember("statsCount", m_pnumberStatsCount = new ModifiableNumber(0));
         pnsTeamScreenData->AddMember("squadStatsCount", m_pnumberSquadStatsCount = new ModifiableNumber(0));
         pnsTeamScreenData->AddMember("civColor", m_pcolorCiv = new ModifiableColorValue(Color::Black()));
+        pnsTeamScreenData->AddMember("strRandomizeHover", m_pstringRandomizeHover = new ModifiableString(""));
 		//KGJV added: core name & server name export 
 		// so we can use strServerName and strCoreName in teamscreen.mdl
-		const char* szServerName = trekClient.MyMission()->GetMissionDef().szServerName;
-		const char* szServerAddr = trekClient.MyMission()->GetMissionDef().szServerAddr;
+		const char* szServerName = m_pMission->GetMissionDef().szServerName;
+		const char* szServerAddr = m_pMission->GetMissionDef().szServerAddr;
 		pnsTeamScreenData->AddMember("strServerName", new StringValue(szServerName));
-		const char* szCoreName = trekClient.MyMission()->GetMissionParams().szIGCStaticFile;
+		const char* szCoreName = m_pMission->GetMissionParams().szIGCStaticFile;
 		pnsTeamScreenData->AddMember("strCoreName", new StringValue(trekClient.CfgGetCoreName(szCoreName)));
 
 		//
@@ -1172,6 +1317,10 @@ public:
         CastTo(m_pbuttonLockLobby,         pns->FindMember("lockLobbyButtonPane"));
         CastTo(m_pbuttonLockSides,         pns->FindMember("lockSidesButtonPane"));
         CastTo(m_pbuttonRandomize,         pns->FindMember("randomizeButtonPane"));
+        CastTo(m_pbuttonBalance,           pns->FindMember("balanceButtonPane"   ));
+        CastTo(m_pbuttonToLobby,           pns->FindMember("toLobbyButtonPane"   ));
+        CastTo(m_phoverSite,               pns->FindMember("hoverSite"           ));
+        CastTo(m_pstringHover,             pns->FindMember("hoverString"         ));
         CastTo(m_pbuttonAccept,            pns->FindMember("acceptButtonPane"    ));
         CastTo(m_pbuttonReject,            pns->FindMember("rejectButtonPane"    ));
         CastTo(m_pbuttonJoin,              pns->FindMember("joinButtonPane"      ));
@@ -1246,6 +1395,13 @@ public:
             );
         }
 		
+		if (m_bSetup)
+		{
+			// flying already, in the wing the player has
+			m_pcomboWing->SetSelection(std::max<int>(0, trekClient.GetShip()->GetWingID()));
+		}
+		else
+		{
 		//Imago 7/10 #149 #91
 		int wid = trekClient.GetSavedWingAssignment();
 		if (m_pcomboWing->GetSelection() != 0 || m_pcomboWing->GetSelection() == NULL) {
@@ -1258,6 +1414,7 @@ public:
 		m_pcomboWing->SetSelection(wid);
 			trekClient.SetWing(wid);
 		}
+		}
 		//
 
 		AddEventTarget(&TeamScreen::OnWingCombo, m_pcomboWing->GetEventSource());
@@ -1269,14 +1426,14 @@ public:
 		// prevent allow allied rip from being checked if it was explicitly changed
 
 		bool bAllies = false;
-		for (SideID i = 0; i < trekClient.MyMission()->GetSideList()->GetCount() ; i++) {
-			if (trekClient.MyMission()->SideAllies(i) != NA) {
+		for (SideID i = 0; i < m_pMission->GetSideList()->GetCount() ; i++) {
+			if (m_pMission->SideAllies(i) != NA) {
 				bAllies = true;
 				break;
 			}
 		}
 
-		if (bAllies && !trekClient.MyMission()->GetMissionParams().bAllowAlliedRip)
+		if (bAllies && !m_pMission->GetMissionParams().bAllowAlliedRip)
 			m_bRipChecked = true;
 
 		if (!bAllies)
@@ -1292,6 +1449,8 @@ public:
         AddEventTarget(&TeamScreen::OnButtonLockLobby, m_pbuttonLockLobby->GetEventSource());
         AddEventTarget(&TeamScreen::OnButtonLockSides, m_pbuttonLockSides->GetEventSource());
         AddEventTarget(&TeamScreen::OnButtonRandomize, m_pbuttonRandomize->GetEventSource());
+        AddEventTarget(&TeamScreen::OnButtonBalance, m_pbuttonBalance->GetEventSource());
+        AddEventTarget(&TeamScreen::OnButtonToLobby, m_pbuttonToLobby->GetEventSource());
         AddEventTarget(&TeamScreen::OnButtonAccept, m_pbuttonAccept->GetEventSource());
         AddEventTarget(&TeamScreen::OnButtonReject, m_pbuttonReject->GetEventSource());
         AddEventTarget(&TeamScreen::OnButtonJoin, m_pbuttonJoin->GetEventSource());
@@ -1302,7 +1461,7 @@ public:
         AddEventTarget(&TeamScreen::OnButtonDetails, m_pbuttonSettings->GetEventSource());
         AddEventTarget(&TeamScreen::OnButtonTeamSettings, m_pbuttonTeamSettings->GetEventSource());
         AddEventTarget(&TeamScreen::OnButtonMakeLeader, m_pbuttonMakeLeader->GetEventSource());
-        m_pbuttonGameOver->SetHidden(trekClient.GetNumEndgamePlayers() == 0);
+        m_pbuttonGameOver->SetHidden(m_bSetup || trekClient.GetNumEndgamePlayers() == 0);
 		// KGJV #62
         AddEventTarget(&TeamScreen::OnButtonToggleTeam0, m_pbuttonsTeam[0]->GetEventSource());
         AddEventTarget(&TeamScreen::OnButtonToggleTeam1, m_pbuttonsTeam[1]->GetEventSource());
@@ -1336,6 +1495,7 @@ public:
         m_plistPaneTeams->UpdateLayout();
         m_plistPaneTeams->SetItemPainter(new TeamPainter(
             m_pMission,
+            m_bSetup,
             &m_sideToJoin,// KGJV #104
             m_viTeamColumns, 
             m_plistPaneTeams->YSize() / (c_cSidesMax + 1), 
@@ -1414,14 +1574,14 @@ public:
             g_bQuickstart = false;
         }
 
-        if (trekClient.MyMission()->GetMissionParams().bSquadGame)
+        if (m_pMission->GetMissionParams().bSquadGame)
             m_pnumberShowSquad->SetValue(1);
         else
             m_pnumberShowSquad->SetValue(0);
 
 		// KGJV: changed logic, ScoresCount is not from parameters anymore
 		/*
-        if (trekClient.MyMission()->GetMissionParams().bScoresCount)
+        if (m_pMission->GetMissionParams().bScoresCount)
             m_pnumberStatsCount->SetValue(1);
         else
             m_pnumberStatsCount->SetValue(0);
@@ -1434,6 +1594,8 @@ public:
 
         UpdateSquadsStatsMessage();
 
+        if (m_bSetup)
+            m_ppaneMapPreview->ComputePreview(m_pMission->GetMissionParams()); // it started with the waiting room's
     }
 
     ~TeamScreen()
@@ -1458,6 +1620,160 @@ public:
     SideID GetCurrentSide()
     {
         return m_sideCurrent;
+    }
+
+    //
+    // ClassicTeams, for the new look
+    //
+
+    void SelectTeam(SideID side)
+    {
+        if (m_sideCurrent != side)
+            m_plistPaneTeams->SetSelection(m_pMission->GetSideInfo(side));
+    }
+
+    void KeepOurTeam() override
+    {
+        if (m_sideToJoin == NA)
+            SelectTeam(m_bSetup && GetMySide() != NA ? GetMySide() : trekClient.GetSideID());
+    }
+
+    ButtonPane* GetActButton(TeamsAct act)
+    {
+        switch (act)
+        {
+        case TeamsAct::Away:            return m_pbuttonAwayFromKeyboard;
+        case TeamsAct::TeamReady:       return m_pbuttonTeamReady;
+        case TeamsAct::AutoAccept:      return m_pbuttonAutoAccept;
+        case TeamsAct::LockLobby:       return m_pbuttonLockLobby;
+        case TeamsAct::LockTeams:       return m_pbuttonLockSides;
+        case TeamsAct::Start:           return m_pbuttonStart;
+        case TeamsAct::Leave:           return m_pbuttonBack;
+        case TeamsAct::Results:         return m_pbuttonGameOver;
+        case TeamsAct::Discord:         return m_pbuttonDiscord;
+        case TeamsAct::TeamSettings:    return m_pbuttonTeamSettings;
+        case TeamsAct::Settings:        return m_pbuttonSettings->IsHidden() ? m_pbuttonDetails : m_pbuttonSettings;
+        default:                        return NULL;
+        }
+    }
+
+    SetupButton GetAct(TeamsAct act) override
+    {
+        PlayerInfo* pme = trekClient.GetPlayerInfo();
+        if (act == TeamsAct::Balance || act == TeamsAct::ToLobby) // whatever the menu says about the classic buttons
+            return GetSetupButton(!m_bSetup && pme && pme->IsMissionOwner(), m_pMission->GetStage() == STAGE_NOTSTARTED);
+        ButtonPane* pbutton = GetActButton(act);
+        return GetSetupButton(!pbutton->IsHidden(), pbutton->GetEnabled(), pbutton->GetChecked());
+    }
+
+    void Press(TeamsAct act) override
+    {
+        if (!CanPress(GetAct(act)))
+            return;
+        if (act == TeamsAct::Away || act == TeamsAct::TeamReady || act == TeamsAct::AutoAccept || act == TeamsAct::LockLobby
+            || act == TeamsAct::LockTeams)
+        {
+            ButtonPane* pbutton = GetActButton(act);
+            pbutton->SetChecked(!pbutton->GetChecked()); // as a click does before it tells us
+        }
+        switch (act)
+        {
+        case TeamsAct::Away:            OnButtonAwayFromKeyboard(); break;
+        case TeamsAct::TeamReady:       OnButtonTeamReady(); break;
+        case TeamsAct::AutoAccept:      OnButtonAutoAccept(); break;
+        case TeamsAct::LockLobby:       OnButtonLockLobby(); break;
+        case TeamsAct::LockTeams:       OnButtonLockSides(); break;
+        case TeamsAct::Balance:         OnButtonBalance(); break;
+        case TeamsAct::ToLobby:         OnButtonToLobby(); break;
+        case TeamsAct::Start:           OnButtonStart(); break;
+        case TeamsAct::Leave:           OnButtonBack(); break;
+        case TeamsAct::Results:         OnButtonGameOver(); break;
+        case TeamsAct::Discord:         OnButtonDiscord(); break;
+        case TeamsAct::TeamSettings:    OnButtonTeamSettings(); break;
+        case TeamsAct::Settings:        OnButtonDetails(); break;
+        }
+    }
+
+    SetupButton GetTeamSwitch(SideID side) override
+    {
+        ButtonPane* pbutton = m_pbuttonsTeam[side];
+        return GetSetupButton(!pbutton->IsHidden(), pbutton->GetEnabled(), pbutton->GetChecked());
+    }
+
+    void SwitchTeam(SideID side) override
+    {
+        if (!CanPress(GetTeamSwitch(side)))
+            return;
+        m_pbuttonsTeam[side]->SetChecked(!m_pbuttonsTeam[side]->GetChecked());
+        OnButtonToggleTeam(side);
+    }
+
+    SideID GetSideToJoin() override
+    {
+        return m_sideToJoin;
+    }
+
+    // as UpdateButtonStates does for the selected team, but only one request at a time
+    SetupButton GetJoin(SideID side) override
+    {
+        const bool bRoom = side == SIDE_TEAMLOBBY || (m_pMission->SideActive(side) && m_pMission->SideAvailablePositions(side) > 0);
+        return GetSetupButton(!m_bSetup && side != trekClient.GetSideID(), bRoom && m_sideToJoin == NA && !m_pmsgBox);
+    }
+
+    void Join(SideID side) override
+    {
+        if (!CanPress(GetJoin(side)))
+            return;
+        SelectTeam(side);
+        if (m_sideCurrent == side)
+            OnButtonJoin();
+    }
+
+    void CancelJoin() override
+    {
+        if (m_lastToJoinSend != NA && !m_pmsgBox)
+            OnButtonJoin();
+    }
+
+    void SelectPlayer(ShipID ship) override
+    {
+        PlayerInfo* pplayer = ship == NA ? NULL : trekClient.FindPlayer(ship);
+        const bool bOnList = pplayer && (pplayer->SideID() == m_sideCurrent || m_pMission->FindRequest(m_sideCurrent, ship));
+        m_shipChat = pplayer && !bOnList && ship != trekClient.GetShipID() ? ship : NA;
+        m_plistPanePlayers->SetSelection(bOnList ? (ItemID)IntItemIDWrapper<ShipID>(ship) : NULL);
+    }
+
+    void AcceptPlayer() override    { OnButtonAccept(); }
+    void RejectPlayer() override    { OnButtonReject(); }
+    void MakeLeader() override      { OnButtonMakeLeader(); }
+
+    // the same rules as for the menu of OnTeamRightClicked
+    bool CanChooseAllies() override
+    {
+        int cActive = 0;
+        for (SideID side = 0; side < m_pMission->NumSides(); side++)
+            cActive += m_pMission->SideActive(side) ? 1 : 0;
+        return trekClient.MyPlayerInfo()->IsMissionOwner() && cActive >= 3 && !m_pMission->GoalArtifacts() && !m_pMission->GoalDeathMatch()
+            && !m_pMission->GoalFlags() && !m_pMission->GoalProsperity() && !m_pMission->GoalTerritory();
+    }
+
+    void ChooseAlly(SideID side, SideID ally) override
+    {
+        SelectTeam(side);
+        if (CanChooseAllies() && m_sideCurrent == side)
+            ChooseAlly(ally);
+    }
+
+    CivID GetFaction(SideID side) override  { return GetTeamCiv(m_pMission, m_bSetup, side)->GetObjectID(); }
+    void SetWing(int wing) override         { m_pcomboWing->SetSelection(wing); }
+    int GetChatChannel() override           { return ChatTargetToButton(m_chattargetChannel); }
+    bool HasUnread(int channel) override    { return m_vbUncheckedMessages[channel]; }
+    ZString GetTyped() override             { return m_peditPane->GetString(); }
+
+    void SetChatChannel(int channel) override
+    {
+        SelectPlayer(NA);
+        m_pbuttonbarChat->SetSelection(channel);
     }
 
     void SendChat(const ZString& strChat)
@@ -1502,6 +1818,10 @@ public:
 
 		}
         // WLP - end of added code for chat to selected player
+        else if (m_shipChat != NA && trekClient.FindPlayer(m_shipChat))
+        {
+            trekClient.SendChat(trekClient.GetShip(), CHAT_INDIVIDUAL, m_shipChat, NA, (const char*)strChat);
+        }
         else
         {
             trekClient.SendChat(trekClient.GetShip(), m_chattargetChannel, NA,
@@ -1522,8 +1842,8 @@ public:
 	void UpdateTeamButtons()
 	{
         bool bCanChange = trekClient.GetPlayerInfo()->IsMissionOwner() 
-                && !trekClient.MyMission()->WasObjectModelCreated() 
-                && trekClient.MyMission()->GetStage() == STAGE_NOTSTARTED;
+                && (m_bSetup || !m_pMission->WasObjectModelCreated()) 
+                && m_pMission->GetStage() == STAGE_NOTSTARTED;
 
 		SetHiddenTeamButtons(!bCanChange);
 		for (SideID i = 0; i < m_plistSides->GetCount() ; i++)
@@ -1535,6 +1855,12 @@ public:
 			m_pbuttonsTeam[i]->SetEnabled(m_pMission->SideNumPlayers(i)==0);
 		}
 	}
+    // Our team. In the game setup, the one of the match that we command, or NA: until then everyone is on the waiting room's one team.
+    SideID GetMySide() override
+    {
+        return m_bSetup ? trekClient.MyMission()->GetCommandSide(trekClient.GetShipID()) : trekClient.GetSideID();
+    }
+
     void UpdateButtonStates()
     {
         OnSelPlayer(m_plistPanePlayers->GetSelection());
@@ -1572,9 +1898,6 @@ public:
             m_pbuttonLockSides->SetEnabled(trekClient.GetPlayerInfo()->IsMissionOwner()); // && !m_pMission->GetMissionParams().bScoresCount); // TE: Disable LockSides if ScoresCount mmf undo this change
             m_pbuttonLockSides->SetChecked(m_pMission->GetLockSides());
 
-            m_pbuttonRandomize->SetEnabled(trekClient.GetPlayerInfo()->IsMissionOwner());
-            m_pbuttonRandomize->SetHidden(!trekClient.GetPlayerInfo()->IsMissionOwner());
-
             m_pbuttonAccept->SetHidden(!trekClient.GetPlayerInfo()->IsTeamLeader()
                 || m_sideCurrent != trekClient.GetSideID());
             m_pbuttonReject->SetHidden(!trekClient.GetPlayerInfo()->IsTeamLeader()
@@ -1584,13 +1907,13 @@ public:
             
 
             bool bCanChangeSettings = trekClient.GetPlayerInfo()->IsMissionOwner() 
-                && !trekClient.MyMission()->WasObjectModelCreated() 
-                && trekClient.MyMission()->GetStage() == STAGE_NOTSTARTED;
+                && (m_bSetup || !m_pMission->WasObjectModelCreated()) 
+                && m_pMission->GetStage() == STAGE_NOTSTARTED;
             m_pbuttonDetails->SetHidden(bCanChangeSettings);
             m_pbuttonSettings->SetHidden(!bCanChangeSettings);
 
-            m_pbuttonTeamSettings->SetHidden(!trekClient.GetPlayerInfo()->IsTeamLeader()
-                || m_sideCurrent != trekClient.GetSideID());
+            m_pbuttonTeamSettings->SetHidden(m_bSetup ? GetMySide() == NA || m_sideCurrent != GetMySide()
+                : !trekClient.GetPlayerInfo()->IsTeamLeader() || m_sideCurrent != trekClient.GetSideID());
             m_pbuttonTeamSettings->SetEnabled(!m_pMission->GetMissionParams().bLockTeamSettings); 
             
             //
@@ -1618,8 +1941,6 @@ public:
             m_pbuttonAutoAccept->SetEnabled(false);
             m_pbuttonLockLobby->SetEnabled(false);
             m_pbuttonLockSides->SetEnabled(false);
-            m_pbuttonRandomize->SetEnabled(false);
-            m_pbuttonRandomize->SetHidden(true);
             m_pbuttonSettings->SetHidden(true);
             m_pbuttonTeamSettings->SetHidden(true);
             m_pbuttonAccept->SetHidden(true);
@@ -1644,6 +1965,50 @@ public:
             && m_sideCurrent != trekClient.GetSideID());
 
         m_pbuttonStart->SetHidden(!trekClient.MyPlayerInfo()->IsMissionOwner());
+
+        if (m_bSetup)
+        {
+            // Everyone flies on the waiting room's one team until the match starts, and the server makes the teams then.
+            ButtonPane* const rgpbuttons[] = { m_pbuttonAwayFromKeyboard, m_pbuttonTeamReady, m_pbuttonAutoAccept,
+                m_pbuttonJoin, m_pbuttonAccept, m_pbuttonReject, m_pbuttonMakeLeader };
+            for (ButtonPane* pbutton : rgpbuttons)
+            {
+                pbutton->SetEnabled(false);
+                pbutton->SetHidden(true);
+            }
+        }
+
+        UpdateRandomizeButtons();
+    }
+
+    // The classic Balance / Flush button, or the two that say which of those they do. Only the owner has them, and not in the setup
+    // of a match after a waiting room, as the server makes the teams there.
+    void UpdateRandomizeButtons()
+    {
+        const bool bOwner = !m_bSetup && trekClient.GetPlayerInfo() != NULL && trekClient.GetPlayerInfo()->IsMissionOwner();
+        const bool bModern = GetWindow()->IsModernTeamButtons();
+        const bool bNotStarted = m_pMission->GetStage() == STAGE_NOTSTARTED; // the server ignores them later
+
+        ShowButton(m_pbuttonRandomize, bOwner && !bModern, true);
+        ShowButton(m_pbuttonBalance, bOwner && bModern, bNotStarted);
+        ShowButton(m_pbuttonToLobby, bOwner && bModern, bNotStarted);
+
+        // the same choice as the server's (FM_C_RANDOMIZE_TEAMS in FedSrv.CPP). There is room for two lines.
+        const ZString strHover = !bNotStarted ? "Does nothing once the game has begun."
+            : m_pMission->MaxImbalance() == 0x7ffe ? "Balance: give everyone but the leaders a team, by rank."
+            : "Flush: take everyone but the leaders off their teams.";
+        if (strHover != m_pstringRandomizeHover->GetValue())
+        {
+            m_pstringRandomizeHover->SetValue(strHover);
+            debugf("Team screen: Balance / Flush says \"%s\", with max imbalance %d\n", (PCC)strHover, m_pMission->MaxImbalance());
+        }
+    }
+
+    static void ShowButton(ButtonPane* pbutton, bool bShow, bool bEnabled)
+    {
+        pbutton->SetEnabled(bShow && bEnabled);
+        if (pbutton->IsHidden() == bShow)
+            pbutton->SetHidden(!bShow);
     }
 
     void UpdateTitleText()
@@ -1654,6 +2019,11 @@ public:
     
     void UpdatePromptText()
     {
+        if (m_bSetup)
+            m_ptextPrompt->SetString(ZString(trekClient.GetShip()->GetName()).ToUpper()
+                + ZString(trekClient.MyPlayerInfo()->IsMissionOwner() ? ", SET UP THE MATCH HERE"
+                    : GetMySide() != NA ? ", SET UP YOUR TEAM, THE OWNER SETS UP THE REST" : ", THE OWNER SETS UP THE MATCH"));
+        else
         // KGJV #104 - display join requests
         if (m_sideToJoin != NA)
             m_ptextPrompt->SetString(ZString(trekClient.GetShip()->GetName()).ToUpper() 
@@ -1666,13 +2036,374 @@ public:
             m_ptextPrompt->SetString(ZString(trekClient.GetShip()->GetName()).ToUpper() 
                 + ZString(" -- you need to pick a team"));
     }
+    // -localtest: the clicks that start a game alone, each made once and in order: join Team 1
+    // (its leader owns the game), Team 2 off, force Team 1 ready, launch. LocalTest::OnFrame notices when each has worked.
+    bool m_bLocalTestTeamOff = false;
+    bool m_bLocalTestJoin = false;
+    bool m_bLocalTestReady = false;
+    bool m_bLocalTestStart = false;
+
+    bool m_bLocalTestTeam3Off = false;
+    float m_secondsLocalTestBriefing = -1.0f;   // into its step when the briefing opened
+    int m_cLocalTestBriefingFrames = 0;         // since the briefing opened, with the one that opened it
+
+    void LocalTestSelectTeam(SideID side)
+    {
+        m_plistPaneTeams->SetSelection(m_pMission->GetSideInfo(side));
+        if (m_sideCurrent != side)
+            OnSelTeam(m_pMission->GetSideInfo(side));
+    }
+
+    // -localtestscreens: pictures of this screen and what opens from it.
+    void DoLocalTestScreens()
+    {
+        if (LocalTest::PictureStep("team lobby pictured", "team-screen-no-team", 3.0f)
+            || LocalTest::PictureStep("team screen pictured", "team-screen", 3.0f))
+            OnButtonDetails();      // also what the Settings button does
+        else if (LocalTest::PictureStep("three teams pictured", "team-screen-three-teams", 3.0f))
+        {
+            LocalTestSelectTeam(1);
+            OnTeamRightClicked();
+        }
+        else if (LocalTest::PictureStep("alliance menu pictured", "alliance-menu"))
+        {
+            if (m_pmenu)
+                CloseMenu();
+            LocalTestSelectTeam(0);
+            OnButtonTeamSettings();
+        }
+        else if (LocalTest::PictureStep("team settings pictured", "team-settings"))
+        {
+            m_pteamSettingsPopup->OnButtonCancel();
+
+            // the message the settings screen sends, with what its boxes don't take
+            debugf("Local test: sending the settings with name \"%s\" and password \"%s\"\n", LocalTest::c_szMessageGameName, LocalTest::c_szGamePassword);
+            BEGIN_PFM_CREATE_ALLOC(trekClient.m_fm, pfmMissionParams, CS, MISSIONPARAMS)
+            END_PFM_CREATE
+            pfmMissionParams->missionparams = m_pMission->GetMissionDef().misparms;
+            strcpy_s(pfmMissionParams->missionparams.strGameName, LocalTest::c_szMessageGameName);
+            strcpy_s(pfmMissionParams->missionparams.strGamePassword, LocalTest::c_szGamePassword);
+            if (LocalTest::SetsUp())
+            {
+                pfmMissionParams->missionparams.mmMapType = LocalTest::c_mmSetup;
+                const CivID civID = LocalTest::GetOtherCiv();
+                debugf("Local test: choosing map type %d and the faction %s\n", LocalTest::c_mmSetup, trekClient.GetCore()->GetCivilization(civID)->GetName());
+                OnCivChosen(civID);
+            }
+            trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+            trekClient.m_fm.QueueExistingMsg((FEDMESSAGE *)pfmMissionParams);
+            PFM_DEALLOC(pfmMissionParams);
+        }
+        else
+            LocalTest::PictureStep("new name pictured", "team-screen-renamed");
+    }
+
+    // -localtestsetup: what a player can do in the game setup over a waiting room, each thing made once (see localtest.h).
+    bool m_bLocalTestAsked = false;
+    bool m_bLocalTestBack = false;
+
+    // Everyone sees the teams. Only the owner can change anything, and everyone else has Details instead of Settings.
+    void CheckLocalTestButtons(bool bOwner)
+    {
+        const bool bSettings = !m_pbuttonSettings->IsHidden();
+        const bool bDetails = !m_pbuttonDetails->IsHidden();
+        const bool bTeamSettings = !m_pbuttonTeamSettings->IsHidden();
+        const bool bTeams = !m_pbuttonsTeam[1]->IsHidden();
+        const bool bTeam1 = bTeams && m_pbuttonsTeam[0]->GetEnabled();
+        const bool bLocks = m_pbuttonLockLobby->GetEnabled() && m_pbuttonLockSides->GetEnabled();
+        const bool bAnyLock = m_pbuttonLockLobby->GetEnabled() || m_pbuttonLockSides->GetEnabled();
+        const bool bStart = !m_pbuttonStart->IsHidden();
+        debugf("Local test: the game setup's team screen for %s: Settings %s, Details %s, Team Settings %s, team buttons %s, locks %s, Start %s\n",
+            bOwner ? "the owner" : "a player who isn't the owner", bSettings ? "yes" : "no", bDetails ? "yes" : "no", bTeamSettings ? "yes" : "no",
+            bTeams ? "yes" : "no", bLocks ? "yes" : "no", bStart ? "yes" : "no");
+        const bool bRight = bOwner
+            ? bSettings && !bDetails && bTeamSettings && bTeams && !bTeam1 && bLocks && bStart
+            : !bSettings && bDetails && !bTeamSettings && !bTeams && !bAnyLock && !bStart;
+        if (!bRight)
+            LocalTest::Fail("the game setup's team screen has the wrong buttons");
+    }
+
+    // -localtestcommand: whoever volunteered for Team 2 chooses its faction and name, though the owner and Team 1's leader is another player.
+    void DoLocalTestCommand()
+    {
+        if (LocalTest::IsWaitingFor("team 2 chosen"))
+        {
+            if (m_bLocalTestAsked || LocalTest::SecondsInStep() < 2.0f)
+                return;
+            if (!m_bTeamSettingsPopupOpen)
+            {
+                LocalTestSelectTeam(0);
+                const bool bTeam1 = !m_pbuttonTeamSettings->IsHidden();
+                LocalTestSelectTeam(1);
+                const bool bTeam2 = !m_pbuttonTeamSettings->IsHidden();
+                debugf("Local test: Team Settings is %s for Team 1 and %s for Team 2, Settings is %s\n", bTeam1 ? "there" : "hidden",
+                    bTeam2 ? "there" : "hidden", m_pbuttonSettings->IsHidden() ? "hidden" : "there");
+                if (bTeam1 || !bTeam2 || !m_pbuttonSettings->IsHidden())
+                    LocalTest::Fail("the game setup has the wrong buttons for a commander who isn't the owner");
+                else
+                    OnButtonTeamSettings();
+            }
+            else if (LocalTest::SecondsInStep() >= 4.0f)
+            {
+                m_bLocalTestAsked = true;
+                LocalTest::SaveCommandPicture("team-settings");
+                m_pteamSettingsPopup->ChooseForLocalTest(LocalTest::GetCivForTeam2(), LocalTest::c_szCommandTeam);
+            }
+        }
+        else if (LocalTest::IsWaitingFor("back from choosing") && !m_bLocalTestBack && LocalTest::SecondsInStep() >= 2.0f)
+        {
+            m_bLocalTestBack = true;
+            LocalTest::SaveCommandPicture("team-screen");
+            OnButtonBack();
+        }
+    }
+
+    void DoLocalTestSetup()
+    {
+        DoLocalTestCommand();
+        if (!LocalTest::SetsUp() || LocalTest::HasFailed())
+            return;
+
+        const bool bOwner = trekClient.MyPlayerInfo()->IsMissionOwner();
+        if (LocalTest::SetupPictureStep("setup team screen pictured", bOwner ? "team-screen" : "team-screen-not-owner"))
+        {
+            CheckLocalTestButtons(bOwner);
+            OnButtonDetails();      // also what the Settings button does
+        }
+        else if (LocalTest::IsWaitingFor("setup team settings pictured"))
+        {
+            if (!m_bTeamSettingsPopupOpen)
+            {
+                LocalTestSelectTeam(0);
+                OnButtonTeamSettings();
+            }
+            else if (LocalTest::SetupPictureStep("setup team settings pictured", "team-settings"))
+                m_pteamSettingsPopup->ChooseForLocalTest(LocalTest::GetOtherCiv(), LocalTest::c_szSetupTeam);
+        }
+        else if (LocalTest::IsWaitingFor("setup team 4 off"))
+        {
+            if (!m_bLocalTestAsked)
+            {
+                m_bLocalTestAsked = true;
+                m_pbuttonsTeam[3]->SetChecked(false);
+                OnButtonToggleTeam(3);
+            }
+        }
+        else if (LocalTest::IsWaitingFor("match set up"))
+        {
+            // once the screen shows three teams, which an alliance needs
+            if (m_bLocalTestAsked && !m_pMission->SideActive(3))
+            {
+                m_bLocalTestAsked = false;
+                LocalTestSelectTeam(1);
+                OnTeamRightClicked();
+            }
+            else if (m_pmenu && LocalTest::SecondsInStep() >= 1.0f)
+            {
+                CloseMenu();
+                ChooseAlly(2);
+            }
+        }
+        else if (LocalTest::SetupPictureStep("setup result pictured", "team-screen-set-up"))
+            ;
+        else if (LocalTest::IsWaitingFor("teams locked"))
+        {
+            if (!m_bLocalTestAsked && bOwner)
+            {
+                m_bLocalTestAsked = true;
+                m_pbuttonLockLobby->SetChecked(true);
+                OnButtonLockLobby();
+                m_pbuttonLockSides->SetChecked(true);
+                OnButtonLockSides();
+            }
+        }
+        else if ((LocalTest::IsWaitingFor("setup closed") || LocalTest::IsWaitingFor("setup closed again"))
+            && !m_bLocalTestBack && LocalTest::SecondsInStep() >= 1.0f)
+        {
+            m_bLocalTestBack = true;
+            OnButtonBack();
+        }
+    }
+
+    // -localtestrandomize: alone on Team 1 as the owner. The mouse isn't moved: the help text is told which button it is over.
+    // Either thing the server does turns auto accept off, which is how the test sees that it did.
+    void DoLocalTestRandomize()
+    {
+        struct Hover { const char* szStep; const char* szPicture; float id; const char* szText; bool bModern; };
+        static const Hover c_hovers[] = {
+            { "balance help pictured", "randomize-classic-balance", 35, "Balance: ", false },
+            { "flush help pictured", "randomize-classic-flush", 35, "Flush: ", false },
+            { "modern buttons pictured", "randomize-modern-buttons", 0, "", true },
+            { "modern balance help pictured", "randomize-modern-balance", 38, "Give everyone ", true },
+            { "modern lobby help pictured", "randomize-modern-lobby", 39, "Take everyone ", true },
+        };
+        for (const Hover& hover : c_hovers)
+        {
+            if (!LocalTest::IsWaitingFor(hover.szStep))
+                continue;
+            GetWindow()->SetModernTeamButtons(hover.bModern);
+            m_phoverSite->Enter(hover.id);
+            if (LocalTest::SecondsInStep() < 2.0f)
+                return;
+            const ZString strText = m_pstringHover->GetValue();
+            debugf("Local test: the help text is \"%s\", with max imbalance %d\n", (PCC)strText, m_pMission->MaxImbalance());
+            if (strText.Find(hover.szText) != 0)
+                LocalTest::Fail("the team screen has the wrong help text");
+            else if (m_pbuttonRandomize->IsHidden() != hover.bModern || m_pbuttonBalance->IsHidden() == hover.bModern
+                || m_pbuttonToLobby->IsHidden() == hover.bModern)
+                LocalTest::Fail("the team screen has the wrong balance buttons");
+            else
+                LocalTest::PictureStep(hover.szStep, hover.szPicture);
+            return;
+        }
+
+        struct Press { const char* szStep; ButtonPane* pbutton; bool (TeamScreen::*pfn)(); };
+        const Press presses[] = {
+            { "balanced with the classic button", m_pbuttonRandomize, &TeamScreen::OnButtonRandomize },
+            { "flushed with the classic button", m_pbuttonRandomize, &TeamScreen::OnButtonRandomize },
+            { "balanced with the modern button", m_pbuttonBalance, &TeamScreen::OnButtonBalance },
+            { "sent to the lobby with the modern button", m_pbuttonToLobby, &TeamScreen::OnButtonToLobby },
+        };
+        for (const Press& press : presses)
+        {
+            if (!LocalTest::IsWaitingFor(press.szStep))
+                continue;
+            m_phoverSite->Enter(0);
+            if (!m_bLocalTestAsked)
+            {
+                if (!m_pMission->SideAutoAccept(0) || press.pbutton->IsHidden() || !press.pbutton->GetEnabled())
+                    return;
+                m_bLocalTestAsked = true;
+                (this->*press.pfn)();
+            }
+            else if (!m_pMission->SideAutoAccept(0))
+            {
+                m_bLocalTestAsked = false;
+                LocalTest::Step(press.szStep);
+                m_pbuttonAutoAccept->SetChecked(true); // again, for the next one
+                OnButtonAutoAccept();
+            }
+            return;
+        }
+
+        const bool bOne = LocalTest::IsWaitingFor("balance setting is 1");
+        if (bOne || LocalTest::IsWaitingFor("balance setting is auto"))
+        {
+            if (!m_bLocalTestAsked)
+            {
+                m_bLocalTestAsked = true;
+                // as the settings screen does. #autobalance in the chat only works once the game has begun.
+                MissionParams misparms = m_pMission->GetMissionParams();
+                misparms.iMaxImbalance = bOne ? 1 : 0x7ffe;
+                const char* const szInvalid = misparms.Invalid(true);
+                if (szInvalid)
+                {
+                    LocalTest::Fail("the balance setting can't change: " + ZString(szInvalid));
+                    return;
+                }
+                BEGIN_PFM_CREATE_ALLOC(trekClient.m_fm, pfmMissionParams, CS, MISSIONPARAMS)
+                END_PFM_CREATE
+                pfmMissionParams->missionparams = misparms;
+                trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
+                trekClient.m_fm.QueueExistingMsg((FEDMESSAGE *)pfmMissionParams);
+                PFM_DEALLOC(pfmMissionParams);
+            }
+            else if (m_pMission->MaxImbalance() == (bOne ? 1 : 0x7ffe))
+            {
+                m_bLocalTestAsked = false;
+                LocalTest::Step(bOne ? "balance setting is 1" : "balance setting is auto");
+            }
+        }
+        else if (LocalTest::IsWaitingFor("classic button again"))
+        {
+            GetWindow()->SetModernTeamButtons(false);
+            if (!m_pbuttonRandomize->IsHidden() && m_pbuttonBalance->IsHidden() && m_pbuttonToLobby->IsHidden())
+                LocalTest::Step("classic button again");
+        }
+    }
+
+    void DoLocalTestClicks()
+    {
+        PlayerInfo* pplayer = trekClient.MyPlayerInfo();
+        if (m_pmsgBox || !pplayer)
+            return;
+        if (m_pMission->GetStage() != STAGE_NOTSTARTED)
+            return;
+
+        if (LocalTest::IsWaitingFor("on team 1") && !m_bLocalTestJoin && trekClient.GetSideID() == SIDE_TEAMLOBBY)
+        {
+            if (m_sideCurrent != 0) {
+                m_plistPaneTeams->SetSelection(m_pMission->GetSideInfo(0));
+                if (m_sideCurrent != 0)
+                    OnSelTeam(m_pMission->GetSideInfo(0));
+            }
+            if (m_sideCurrent == 0 && m_pbuttonJoin->GetEnabled()) {
+                m_bLocalTestJoin = true;
+                debugf("Local test: joining Team 1\n");
+                OnButtonJoin();
+            }
+        }
+        else if (LocalTest::IsWaitingFor("team 2 off") && !m_bLocalTestTeamOff && pplayer->IsMissionOwner()
+            && m_pMission->SideActive(1) && m_pMission->SideNumPlayers(1) == 0)
+        {
+            m_bLocalTestTeamOff = true;
+            debugf("Local test: switching Team 2 off\n");
+            m_pbuttonsTeam[1]->SetChecked(false);
+            OnButtonToggleTeam(1);
+        }
+        else if (LocalTest::IsWaitingFor("team 3 off") && !m_bLocalTestTeam3Off && pplayer->IsMissionOwner() && m_pMission->SideActive(2))
+        {
+            m_bLocalTestTeam3Off = true;
+            debugf("Local test: switching Team 3 off\n");
+            m_pbuttonsTeam[2]->SetChecked(false);
+            OnButtonToggleTeam(2);
+        }
+        else if (LocalTest::IsWaitingFor("team 1 ready") && !m_bLocalTestReady
+            && trekClient.GetSideID() == 0 && pplayer->IsTeamLeader())
+        {
+            m_bLocalTestReady = true;
+            debugf("Local test: forcing Team 1 ready\n");
+            m_pbuttonTeamReady->SetChecked(true);
+            OnButtonTeamReady();
+        }
+        else if (LocalTest::IsWaitingFor("launched") && !m_bLocalTestStart && pplayer->IsMissionOwner()
+            && m_pbuttonStart->GetEnabled())
+        {
+            m_bLocalTestStart = true;
+            debugf("Local test: launching\n");
+            OnButtonStart();
+        }
+    }
+
     void OnFrame()
     {
+        if (m_bSetup)
+        {
+            if (LocalTest::IsOn())
+                DoLocalTestSetup();
+            UpdateCountdownText();
+            UpdateStatusText();     // the ready check comes and goes
+            return;
+        }
+
+        UpdateRandomizeButtons();   // the toggle in the menu and the balance setting may change at any time
+
+        if (LocalTest::IsOn())
+            DoLocalTestClicks();
+        if (LocalTest::TestsRandomize())
+            DoLocalTestRandomize();
+        if (LocalTest::TakesScreens())
+        {
+            DoLocalTestScreens();
+            if (GetWindow()->screen() != ScreenIDTeamScreen)
+                return;
+        }
+
         UpdateCountdownText();
 
         // if we should show the mission briefing...
         if (trekClient.GetSideID() != SIDE_TEAMLOBBY 
-            && trekClient.MyMission()->GetStage() == STAGE_STARTING)
+            && m_pMission->GetStage() == STAGE_STARTING && !m_pMission->IsWaitingRoom()) // which opens at once
         {
             if (!m_pmsgBox)
             {
@@ -1682,16 +2413,26 @@ public:
                     GetWindow()->RestoreCursor();
                 }
 
-                if (!m_pmissionBriefPopup && GetCountdownTime() > 0 
+                if (!m_pmissionBriefPopup && GetCountdownTime() > 0 && !UsesHangarStart(m_pMission)
                     && !trekClient.GetBriefingText().IsEmpty())
                 {
                     m_pmissionBriefPopup = new MissionBriefPopup();
+                    debugf("Briefing: classic, opened with %d s of the countdown left\n", GetCountdownTime());
                     GetWindow()->GetPopupContainer()->OpenPopup(m_pmissionBriefPopup, false);
                     GetWindow()->SetWaitCursor();
                 }
 
                 if (m_pmissionBriefPopup) {
                     m_pmissionBriefPopup->SetCountdown(GetCountdownTime());
+                    ++m_cLocalTestBriefingFrames;
+                    LocalTest::OnClassicBriefing(false);
+                    if (LocalTest::IsWaitingFor("briefing pictured"))
+                    {
+                        // half a second after it opened, so it has been drawn
+                        if (m_secondsLocalTestBriefing < 0.0f)
+                            m_secondsLocalTestBriefing = LocalTest::SecondsInStep();
+                        LocalTest::PictureStep("briefing pictured", "mission-briefing", m_secondsLocalTestBriefing + 0.5f);
+                    }
                 }
             }
         }
@@ -1709,7 +2450,17 @@ public:
     void UpdateStatusText()
     {
 
-        if (m_pMission->InProgress())
+        if (m_bSetup)
+        {
+            MissionInfo* pmission = trekClient.MyMission();
+            const bool bReadyCheck = pmission && pmission->IsReadyCheckRunning();
+            const bool bMissed = pmission && pmission->HasMissedReadyCheck();
+            const bool bReady = bReadyCheck && pmission->IsReadyForMatch(trekClient.GetShipID());
+            m_ptextStatus->SetString(bReady && pmission->GetMatchCount() ? "THE MATCH STARTS" : bReady ? "WAITING FOR THE OTHERS" : bReadyCheck ? "ARE YOU READY?" : bMissed ? "YOU WEREN'T READY" : "WAITING ROOM");
+            m_ptextStatus2->SetString(!bReady && (bReadyCheck || bMissed) ? "PRESS ESC, THEN Y" : "");
+            m_pbuttonStart->SetEnabled(GetWindow()->CanStartMatch()); // starts at once, as in the main menu
+        }
+        else if (m_pMission->InProgress())
         {
             m_ptextStatus->SetString("GAME IN PROGRESS");
             m_ptextStatus2->SetString("");
@@ -1730,146 +2481,126 @@ public:
         }
         else
         {
-            int   minPlayers;
-            int   maxPlayers;
+            const std::vector<StartBlocker> blockers = GetStartBlockers();
+            ShowStartBlockers(blockers);
+            m_pbuttonStart->SetEnabled(blockers.empty() && !m_pMission->GetMissionParams().bAutoStart);
+        }
+    }
 
-            SideLinkIGC*   psl = trekClient.m_pCoreIGC->GetSides()->first();
-            assert (psl);
-            IsideIGC*   psideMin;
-            IsideIGC*   psideMax = psideMin = psl->data();
-            minPlayers = maxPlayers = psl->data()->GetShips()->n();
-            
-			// TE: Balance code
-			// Initialize variables
-			IsideIGC*   psideMinRank;
-			IsideIGC*   psideMaxRank = psideMinRank = psl->data();
-			int minTeamRank = 1000000; // Set really high: 1 meellion dollars!!!
-			int maxTeamRank = 1;
-			int tempRank = 0;
-			int threshold = 1;
+    // One thing that keeps the game from starting, and the teams it is about. No teams means all of them together.
+    struct StartBlocker
+    {
+        const char*         szReason;
+        std::vector<SideID> sides;
+    };
 
-			// If "Enforce Balance" is checked, find the highest and lowest-ranked teams... mmf changed from lock sides to mImbalance
-			if (m_pMission->GetMissionParams().iMaxImbalance == 0x7ffe)
-			{
-				threshold = GetRankThreshold();
+    // Everything that does. The server works out the same when Start is pressed (CFSMission::GetStartBlockers).
+    std::vector<StartBlocker> GetStartBlockers()
+    {
+        const int imbalance = m_pMission->MaxImbalance();
+        const bool bByRank = imbalance == 0x7ffe;
+        StartBlocker unbalanced = { "UNBALANCED" }, tooSmall = { "BELOW MINIMUM SIZE" }, tooLarge = { "ABOVE MAXIMUM SIZE" }, notReady = { "NOT READY" };
+        int minPlayers = m_pMission->MaxPlayersPerTeam();
+        int maxPlayers = 0;
+        int minTeamRank = 1000000;
+        int maxTeamRank = 1;
+        int cTeams = 0, cPlayers = 0;
 
-				// Loop through all teams
-				while (true)
-				{
-					if (psl == NULL)
-						break;
+        for (SideID id = 0; id < m_pMission->NumSides(); id++)
+        {
+            if (!m_pMission->SideActive(id))
+                continue; // and nobody can be on it
 
-					// KGJV #62 - skip deactivated team
-					if (psl->data()->GetActiveF())
-					{
-						// TE: Remember lowest TeamRank
-						tempRank = GetSideRankSum(psl->data(), false);
-						if (tempRank < minTeamRank)
-						{
-							psideMinRank = psl->data();
-							minTeamRank = tempRank;
-						}
-
-						// TE: Remember highest TeamRank
-						if (tempRank > maxTeamRank)
-						{
-							psideMaxRank = psl->data();
-							maxTeamRank = tempRank;
-						}
-
-						int n = psl->data()->GetShips()->n();
-
-						// TE: Remember smallest side
-						if (n < minPlayers)
-						{
-							psideMin = psl->data();
-							minPlayers = n;
-						}
-
-						// TE: Remember largest side
-						if (n > maxPlayers)
-						{
-							psideMax = psl->data();
-							maxPlayers = n;
-						}
-					}
-					psl = psl->next();
-				}
-			}
-
-			// mmf using the below SendChat intermittently crashes the server
-			//SendChat(ZString("Max: ") + ZString(maxTeamRank) + ZString("; Min: ") + ZString(minTeamRank) + "; Diff: " + ZString(maxTeamRank - minTeamRank) + ZString("; Thresh: ") + ZString(threshold));
-			// mmf debugging, these do show up in the client log of the debug build
-			//debugf("maxTR: %d minTR: %d thresh: %d\n",maxTeamRank, minTeamRank, threshold);
-
-			// This section hides/shows the "Launch" button
-			// TE: Added || to check rank balancing mmf changed from locksides to MaxImbalance
-            if ((minPlayers + m_pMission->MaxImbalance() < maxPlayers) ||
-			((m_pMission->GetMissionParams().iMaxImbalance == 0x7ffe) && (maxTeamRank - minTeamRank > threshold)))
+            const int n = m_pMission->SideNumPlayers(id);
+            cTeams++;
+            cPlayers += n;
+            minPlayers = std::min(minPlayers, n);
+            maxPlayers = std::max(maxPlayers, n);
+            if (bByRank)
             {
-                m_ptextStatus->SetString("TEAMS ARE UNBALANCED");
-                m_ptextStatus2->SetString("");
-                m_pbuttonStart->SetEnabled(false);
+                const int rank = GetSideRankSum(trekClient.GetCore()->GetSide(id), false);
+                minTeamRank = std::min(minTeamRank, rank);
+                maxTeamRank = std::max(maxTeamRank, rank);
             }
+
+            if (n < m_pMission->MinPlayersPerTeam())
+                tooSmall.sides.push_back(id); // which is never ready
             else
             {
-                SideID  idBlockingSide = NA;
-                const char* szBlockingReason = NULL;
-
-                for (SideID id = 0; id < m_pMission->NumSides(); id++)
-                {
-                    const char* szReason = NULL;
-					// KGJV #62 - logic changed for AllowEmptyTeams 
-					if (m_pMission->SideNumPlayers(id) < ( !m_pMission->SideActive(id) ? 0 : m_pMission->MinPlayersPerTeam()))
-                        szReason = "BELOW MINIMUM SIZE";
-                    else if (m_pMission->SideNumPlayers(id) > m_pMission->MaxPlayersPerTeam())
-                        szReason = "ABOVE MAXIMUM SIZE";
-					// EmptyTeams not allowed so check SideReady
-					else if (m_pMission->SideActive(id) && !m_pMission->SideReady(id))
-						szReason = "NOT READY";
-					// EmptyTeams allowed so check SideReady only if it has at least 1 player
-					else if (m_pMission->SideActive(id) && (m_pMission->SideNumPlayers(id) > 0 ) && !m_pMission->SideReady(id))
-						szReason = "NOT READY";
-
-                    if (szReason)
-                    {
-                        if (szBlockingReason == NULL)
-                        {
-                            idBlockingSide = id;
-                            szBlockingReason = szReason;
-							debugf("%s szBlockingReason set to %s\n",trekClient.GetCore()->GetSide(id)->GetName(),szBlockingReason);
-                        }
-                        else
-                        {
-                            // waiting on more than one side
-                            idBlockingSide = NA;
-                            break;
-                        }
-                    }
-                }
-
-                if (szBlockingReason == NULL)
-                {
-                    m_ptextStatus->SetString("READY TO START");
-                    m_ptextStatus2->SetString("");
-                    m_pbuttonStart->SetEnabled(!m_pMission->GetMissionParams().bAutoStart);
-                }
-                else
-                {
-                    if (idBlockingSide == NA)
-                    {
-                        m_ptextStatus->SetString("ONE OR MORE TEAMS");
-                        m_ptextStatus2->SetString(ZString("ARE ") + szBlockingReason);
-                    }
-                    else
-                    {
-                        m_ptextStatus->SetString(CensorBadWords (ZString(trekClient.GetCore()->GetSide(idBlockingSide)->GetName())).ToUpper());
-                        m_ptextStatus2->SetString(ZString("IS ") + szBlockingReason);
-                    }
-                    m_pbuttonStart->SetEnabled(false);
-                }
+                if (n > m_pMission->MaxPlayersPerTeam())
+                    tooLarge.sides.push_back(id);
+                if (!m_pMission->SideReady(id))
+                    notReady.sides.push_back(id);
             }
         }
+
+        std::vector<StartBlocker> blockers;
+        if (StartsAtAnySize(cTeams, cPlayers))
+            return blockers; // as the server lets them (startrules.h)
+        if (minPlayers + imbalance < maxPlayers || (bByRank && maxTeamRank - minTeamRank > GetRankThreshold()))
+            blockers.push_back(unbalanced);
+        for (const StartBlocker& blocker : { tooSmall, tooLarge, notReady })
+        {
+            if (!blocker.sides.empty())
+                blockers.push_back(blocker);
+        }
+        return blockers;
+    }
+
+    // All of them on the two status lines, with the teams' numbers where their names don't fit.
+    void ShowStartBlockers(const std::vector<StartBlocker>& blockers)
+    {
+        ZString rgstrLines[2];
+        if (blockers.empty())
+            rgstrLines[0] = "READY TO START";
+        else if (blockers.size() == 1 && blockers[0].sides.empty())
+            rgstrLines[0] = "TEAMS ARE UNBALANCED";
+        else if (blockers.size() == 1 && blockers[0].sides.size() == 1)
+        {
+            rgstrLines[0] = GetStatusTeamName(blockers[0].sides[0]);
+            rgstrLines[1] = ZString("IS ") + blockers[0].szReason;
+        }
+        else if (!FitStartBlockers(blockers, true, rgstrLines))
+            FitStartBlockers(blockers, false, rgstrLines);
+
+        m_ptextStatus->SetString(rgstrLines[0]);
+        m_ptextStatus2->SetString(rgstrLines[1]);
+
+        const ZString strStatus = rgstrLines[0] + (rgstrLines[1].IsEmpty() ? "" : " / ") + rgstrLines[1];
+        if (strStatus != m_strStatusLogged)
+        {
+            m_strStatusLogged = strStatus;
+            debugf("Team screen: status \"%s\"\n", (PCC)strStatus);
+        }
+    }
+
+    ZString GetStatusTeamName(SideID id)
+    {
+        return CensorBadWords(ZString(trekClient.GetCore()->GetSide(id)->GetName())).ToUpper();
+    }
+
+    // Returns false if it is too much for the lines. What is too much is on the second one all the same.
+    bool FitStartBlockers(const std::vector<StartBlocker>& blockers, bool bNames, ZString (&rgstrLines)[2])
+    {
+        const int c_xStatus = 250; // the panes' width in teamscreen.mdl, less a little
+        rgstrLines[0] = rgstrLines[1] = "";
+        int iLine = 0;
+        for (const StartBlocker& blocker : blockers)
+        {
+            ZString str = blocker.szReason;
+            for (size_t i = 0; i < blocker.sides.size(); i++)
+                str += (i > 0 ? ", " : ": ") + (bNames ? GetStatusTeamName(blocker.sides[i]) : ZString(blocker.sides[i] + 1));
+
+            ZString strLine = rgstrLines[iLine] + (rgstrLines[iLine].IsEmpty() ? "" : "; ") + str;
+            if (iLine == 0 && !rgstrLines[0].IsEmpty() && m_ptextStatus->GetFont()->GetTextExtent(strLine).X() > c_xStatus)
+            {
+                iLine = 1;
+                strLine = str;
+            }
+            rgstrLines[iLine] = strLine;
+        }
+        return m_ptextStatus->GetFont()->GetTextExtent(rgstrLines[0]).X() <= c_xStatus
+            && m_ptextStatus2->GetFont()->GetTextExtent(rgstrLines[1]).X() <= c_xStatus;
     }
 
 	/*-------------------------------------------------------------------------
@@ -1979,7 +2710,7 @@ public:
 		}
 	
 		// Divide average by #players
-		int Divisor = trekClient.MyMission()->NumPlayers();
+		int Divisor = m_pMission->NumPlayers();
 		if (Divisor > 0)
 			iAverageRank = iAverageRank / Divisor;
 		else
@@ -1993,7 +2724,7 @@ public:
 
     int GetCountdownTime()
     {
-        return std::max(0, int(trekClient.MyMission()->GetMissionParams().timeStart - Time::Now()) + 1);
+        return std::max(0, int(m_pMission->GetMissionParams().timeStart - Time::Now()) + 1);
     }
 
     void SetCountdownTimer(int nTime)
@@ -2015,24 +2746,32 @@ public:
 
     void UpdateCountdownText()
     {
-        if ((trekClient.MyMission()->GetStage() == STAGE_STARTING
+        // or until the ready check ends
+        const int secondsAutoStart = m_bSetup && trekClient.MyMission()
+            ? std::max(trekClient.MyMission()->GetAutoStartSeconds(), trekClient.MyMission()->GetReadyCheckSeconds()) : 0;
+        if (secondsAutoStart > 0)
+        {
+            m_ptextTimerType->SetString("STARTING IN:");
+            SetCountdownTimer(secondsAutoStart);
+        }
+        else if ((m_pMission->GetStage() == STAGE_STARTING
                 && trekClient.GetSideID() == SIDE_TEAMLOBBY)
-            || (trekClient.MyMission()->GetMissionParams().bAutoRestart 
-                && trekClient.MyMission()->GetStage() == STAGE_NOTSTARTED))
+            || (m_pMission->GetMissionParams().bAutoRestart 
+                && m_pMission->GetStage() == STAGE_NOTSTARTED))
         {
             m_ptextTimerType->SetString("STARTING IN:");
             int nTimeLeft = GetCountdownTime();
 
             SetCountdownTimer(nTimeLeft);
         }
-        else if (trekClient.MyMission()->GetStage() == STAGE_STARTED)
+        else if (m_pMission->GetStage() == STAGE_STARTED)
         {
-            int nTimeElapsed = (int)(Time::Now() - trekClient.MyMission()->GetMissionParams().timeStart);
+            int nTimeElapsed = (int)(Time::Now() - m_pMission->GetMissionParams().timeStart);
 
-            if (trekClient.MyMission()->GetMissionParams().IsCountdownGame())
+            if (m_pMission->GetMissionParams().IsCountdownGame())
             {
                 m_ptextTimerType->SetString("TIME LEFT:");
-                int nTimeLeft = (int)(trekClient.MyMission()->GetMissionParams().GetCountDownTime() - nTimeElapsed);
+                int nTimeLeft = (int)(m_pMission->GetMissionParams().GetCountDownTime() - nTimeElapsed);
                 SetCountdownTimer(nTimeLeft);
             }
             else
@@ -2228,9 +2967,9 @@ public:
 		if (!trekClient.MyPlayerInfo()->IsMissionOwner()) return true;// only game owner can activate the team context menu
 
 		// allies only for conquest untill KGJV decides to finish what he started. Imago 7/18/09
-		if (trekClient.MyMission()->GoalArtifacts()	|| trekClient.MyMission()->GoalDeathMatch() || 
-			trekClient.MyMission()->GoalFlags() 	|| trekClient.MyMission()->GoalProsperity() || 
-			trekClient.MyMission()->GoalTerritory()) 
+		if (m_pMission->GoalArtifacts()	|| m_pMission->GoalDeathMatch() || 
+			m_pMission->GoalFlags() 	|| m_pMission->GoalProsperity() || 
+			m_pMission->GoalTerritory()) 
 			return true; 
 
 
@@ -2291,7 +3030,8 @@ public:
 		}
         m_pmenu->AddMenuItem(NA , "Cancel");
 
-		Point popupPosition = GetWindow()->GetMousePosition();
+		// -localtestscreens doesn't move the mouse
+		Point popupPosition = LocalTest::TakesScreens() || LocalTest::SetsUp() ? Point(500, 400) : GetWindow()->GetMousePosition();
 		
 		TRef<Pane> ppane = m_pmenu->GetPane();
 		ppane->UpdateLayout();
@@ -2316,7 +3056,12 @@ public:
 		SideID ally = NA;
 		if (menucmd != 0) // 0 = "remove all allies" from current team, otherwise it's a sideid+1
 			ally = menucmd-1;
+		ChooseAlly(ally);
+	}
 
+	// for the selected team, NA for none
+	void ChooseAlly(SideID ally)
+	{
 		// send this to server and let it handle the changes
 		trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
 		BEGIN_PFM_CREATE(trekClient.m_fm, pfmChangeAlliance, C, CHANGE_ALLIANCE)
@@ -2326,31 +3071,31 @@ public:
 
 		//imago 7/6/09 ALLY force Defections on when allies
 		bool bAllies = true;
-		for (SideID i = 0; i < trekClient.MyMission()->GetSideList()->GetCount() ; i++) {
-			if (trekClient.MyMission()->SideAllies(i) == NA && bAllies) 
+		for (SideID i = 0; i < m_pMission->GetSideList()->GetCount() ; i++) {
+			if (m_pMission->SideAllies(i) == NA && bAllies) 
 				bAllies = false;
 		}
 		bool bDefections = ((ally != NA) || bAllies) ? true : false;
 		bool bAllowAlliedRip = ((ally != NA) || bAllies) ? true : false; //7/9/09 imago ALLY
 		bool bAllowAlliedViz = ((ally != NA) || bAllies) ? true : false; //7/17/09 imago ALLY
-		trekClient.MyMission()->SetAllowAlliedRip(bAllowAlliedRip && !m_bRipChecked);
-		trekClient.MyMission()->SetAllowAlliedViz(bAllowAlliedViz); //always on when allies (for now)
-		trekClient.MyMission()->SetDefections(bDefections);
+		m_pMission->SetAllowAlliedRip(bAllowAlliedRip && !m_bRipChecked);
+		m_pMission->SetAllowAlliedViz(bAllowAlliedViz); //always on when allies (for now)
+		m_pMission->SetDefections(bDefections);
 
 		//because imbalance impelemtation is now FUBAR even w/o allies... we'll disable it -Imago 8/1/09
 		if ((ally != NA) || bAllies)
-			trekClient.MyMission()->SetMaxImbalance(0x7fff);
+			m_pMission->SetMaxImbalance(0x7fff);
 		else
-			trekClient.MyMission()->SetMaxImbalance(0x7ffe);
+			m_pMission->SetMaxImbalance(0x7ffe);
 
-		trekClient.MyMission()->SetSideAllies(m_sideCurrent,ally);
+		m_pMission->SetSideAllies(m_sideCurrent,ally);
 	
 		OnTeamAlliancesChange(m_pMission); //hack this in while we're here
 	
 		//make the button flash and settings stick
 		BEGIN_PFM_CREATE_ALLOC(trekClient.m_fm, pfmMissionParams, CS, MISSIONPARAMS)
         END_PFM_CREATE
-		pfmMissionParams->missionparams = trekClient.MyMission()->GetMissionDef().misparms;
+		pfmMissionParams->missionparams = m_pMission->GetMissionDef().misparms;
         trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
         trekClient.m_fm.QueueExistingMsg((FEDMESSAGE *)pfmMissionParams);
 		PFM_DEALLOC(pfmMissionParams);
@@ -2372,21 +3117,22 @@ public:
 	void OnTeamAlliancesChange(MissionInfo* pMissionInfo)
 	{
 		bool bAllies = false;
-		for (SideID i = 0; i < trekClient.MyMission()->GetSideList()->GetCount() ; i++) {
-			if (trekClient.MyMission()->SideAllies(i) != NA) {
+		for (SideID i = 0; i < m_pMission->GetSideList()->GetCount() ; i++) {
+			if (m_pMission->SideAllies(i) != NA) {
 				bAllies = true;
 				break;
 			}
 		}
 		if (!bAllies) {
-				trekClient.MyMission()->SetAllowAlliedRip(false);
-				trekClient.MyMission()->SetDefections(false);
-				trekClient.MyMission()->SetAllowAlliedViz(false);
-				trekClient.MyMission()->SetMaxImbalance(0x7ffe);
+				m_pMission->SetAllowAlliedRip(false);
+				m_pMission->SetDefections(false);
+				m_pMission->SetAllowAlliedViz(false);
+				m_pMission->SetMaxImbalance(0x7ffe);
 		}
 
 		//#ALLY: set comms afk (except the game owner) Imago 7/3/09 (KGJV)
-		if (trekClient.MyPlayerInfo()->IsTeamLeader()       // wlp - is a comm
+		if (!m_bSetup
+			&& trekClient.MyPlayerInfo()->IsTeamLeader()       // wlp - is a comm
 			&& !trekClient.MyPlayerInfo()->IsMissionOwner()	// wlp - not in control
 			&& !m_pbuttonAwayFromKeyboard->GetChecked())    // mmf 9/07 don't do anything if afk already checked
 		{
@@ -2481,7 +3227,10 @@ public:
         IsideIGC* pside = trekClient.GetCore()->GetSide(m_sideCurrent);
         TRef<Image> pimage;
 
-		if (pside && m_sideCurrent != SIDE_TEAMLOBBY && pside->GetShips()->n() > 0 && !pside->GetRandomCivilization()) { //Xynth #170 8/2010 use default for Random
+		if (m_bSetup && m_sideCurrent >= 0 && m_sideCurrent < m_pMission->NumSides()) {
+            ZString str = ZString(GetTeamCiv(m_pMission, true, m_sideCurrent)->GetIconName()).ToLower() + "lobbybmp";
+            m_pwrapImageCiv->SetImage(GetModeler()->LoadImage(str, false));
+        } else if (pside && m_sideCurrent != SIDE_TEAMLOBBY && pside->GetShips()->n() > 0 && !pside->GetRandomCivilization()) { //Xynth #170 8/2010 use default for Random
             ZString str = ZString(pside->GetCivilization()->GetIconName()).ToLower() + "lobbybmp";
 
             m_pwrapImageCiv->SetImage(GetModeler()->LoadImage(str, false)); // KGJV 32B - consistency with defaultwatermark below
@@ -2492,6 +3241,9 @@ public:
 
     void OnTeamCivChange(MissionInfo *pMissionDef, SideID sideID, CivID civID)
     {
+        if (m_bSetup)
+            return;
+
 		//Imago #114 7/10
 		if (trekClient.MyPlayerInfo()->IsTeamLeader() && !m_pbuttonAwayFromKeyboard->GetChecked() && trekClient.GetSideID() != sideID)
 		{
@@ -2542,7 +3294,7 @@ public:
             if (!pside) {
                 color = Color::Black();
             } else {
-                color = pside->GetColor();
+                color = GetTeamColor(pside);
             }
 
             color = m_fColorBrightness * color;
@@ -2561,8 +3313,8 @@ public:
             //
 
             TRef<List> plistPlayers = new ConcatinatedList(
-                trekClient.MyMission()->GetSideInfo(m_sideCurrent)->GetMemberList(),
-                trekClient.MyMission()->GetSideInfo(m_sideCurrent)->GetRequestList()
+                m_pMission->GetSideInfo(m_sideCurrent)->GetMemberList(),
+                m_pMission->GetSideInfo(m_sideCurrent)->GetRequestList()
                 );
 
             // filter out the drones
@@ -2650,7 +3402,7 @@ public:
         if (m_bDetailsChanged)
             m_pbuttonDetails->SetChecked(s_bFlash);
 
-        SideInfo* psideinfo = trekClient.MyMission()->GetSideInfo(m_sideCurrent);
+        SideInfo* psideinfo = m_pMission->GetSideInfo(m_sideCurrent);
             
         if (psideinfo->GetRequests().GetCount() > 0)
             m_plistPanePlayers->ForceRefresh();
@@ -2706,6 +3458,15 @@ public:
         return true;                
     }
 
+    // as in flight, Escape first drops the chat being typed
+    bool OnEscape()
+    {
+        if (m_peditPane->GetString().IsEmpty())
+            return false;
+        m_peditPane->SetString(ZString());
+        return true;
+    }
+
     bool OnButtonBack()
     {
         assert(!m_pmsgBox);
@@ -2717,7 +3478,10 @@ public:
         }
         m_pmsgBox = NULL;
 
-        GetWindow()->StartQuitMission();
+        if (m_bSetup)
+            GetWindow()->CloseGameSetup();
+        else
+            GetWindow()->StartQuitMission();
 
         return true;
     }
@@ -2824,11 +3588,29 @@ public:
         return true;
     }
 
-    bool OnButtonRandomize()
+    void SendRandomize(RandomizeAction action)
     {
         trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
         BEGIN_PFM_CREATE(trekClient.m_fm, pfmRandomize, C, RANDOMIZE_TEAMS)
         END_PFM_CREATE
+        pfmRandomize->action = (unsigned char)action;
+    }
+
+    bool OnButtonRandomize()
+    {
+        SendRandomize(c_raBySetting);
+        return true;
+    }
+
+    bool OnButtonBalance()
+    {
+        SendRandomize(c_raBalance);
+        return true;
+    }
+
+    bool OnButtonToLobby()
+    {
+        SendRandomize(c_raToLobby);
         return true;
     }
 
@@ -2905,6 +3687,10 @@ public:
 
     bool OnButtonJoin()
     {
+        // a double click on a team comes here too
+        if (m_bSetup)
+            return true;
+
         if (m_pmsgBox)
         {
             // clicks shouldn't be sneaking through the message box
@@ -3048,13 +3834,13 @@ public:
 
     void OnCivChosen(int civID)
     {
-        if (trekClient.GetSideID() != SIDE_TEAMLOBBY
+        if (m_bSetup ? GetMySide() != NA : trekClient.GetSideID() != SIDE_TEAMLOBBY
             && trekClient.MyPlayerInfo()->IsTeamLeader())
         {
             trekClient.SetMessageType(BaseClient::c_mtGuaranteed);
             BEGIN_PFM_CREATE(trekClient.m_fm, pfmChangeCiv, CS, CHANGE_TEAM_CIV)
             END_PFM_CREATE
-            pfmChangeCiv->iSide = trekClient.GetSideID(); 
+            pfmChangeCiv->iSide = GetMySide();
             pfmChangeCiv->civID = civID;
 			pfmChangeCiv->random = false;  //Xynth #170 8/10
         }
@@ -3175,6 +3961,13 @@ public:
 
 	bool OnButtonDetails()
 	{
+		if (m_bSetup)
+		{
+			s_nLastSelectedChatTab = ChatTargetToButton(m_chattargetChannel);
+			GetWindow()->ShowGameSetup(ScreenIDCreateMission);
+			return true;
+		}
+
 		// wlp 8/5/2006
 		// code added to prevent game starting when the comm is doing settings
 		//
@@ -3210,7 +4003,8 @@ public:
 		//
 		// do this only for the commander without game control
 		//
-		if (trekClient.MyPlayerInfo()->IsTeamLeader()       // wlp - is a comm
+		if (!m_bSetup
+			&& trekClient.MyPlayerInfo()->IsTeamLeader()       // wlp - is a comm
 			&& !trekClient.MyPlayerInfo()->IsMissionOwner() // wlp - not in control
 			&& !m_pbuttonAwayFromKeyboard->GetChecked())    // mmf 9/07 don't do anything if afk already checked
 		{
@@ -3221,7 +4015,7 @@ public:
 			OnButtonAwayFromKeyboard() ;// wlp - tell the world ( server ) about it
 		} ;
 		// wlp 8/5/2006 - end of Afk added code
-		GetWindow()->GetPopupContainer()->OpenPopup(m_pteamSettingsPopup,false);
+		m_pteamSettingsPopup->Open();
 		debugf("opening team settings.\n");
 		return true;
 	}
@@ -3280,11 +4074,30 @@ public:
     //
     //////////////////////////////////////////////////////////////////////////////
 
+    // the owner or a commander changed something, or players came or went
+    void OnSetupChanged()
+    {
+        if (m_sideCurrent >= m_pMission->NumSides())
+            m_plistPaneTeams->SetSelection(m_pMission->GetSideInfo(trekClient.GetSideID()));
+        m_pnumberShowSquad->SetValue(m_pMission->GetMissionParams().bSquadGame ? 1.0f : 0.0f);
+        UpdateStatusText();
+        UpdatePromptText();
+        UpdateTitleText();
+        UpdateButtonStates();
+        UpdateSquadsStatsMessage();
+        UpdateCivBitmap();
+        m_plistPaneTeams->ForceRefresh();
+        m_plistPanePlayers->ForceRefresh();
+        m_ppaneMapPreview->ComputePreview(m_pMission->GetMissionParams());
+        if (!trekClient.MyPlayerInfo()->IsMissionOwner())
+            m_bDetailsChanged = true;
+    }
+
     void OnAddMission(MissionInfo* pMissionDef)
     {
         // if this is my mission...
         
-        if (pMissionDef == trekClient.MyMission())
+        if (!m_bSetup && pMissionDef == trekClient.MyMission())
         {
 
             // if the side that we were looking at was nuked, switch back 
@@ -3292,13 +4105,13 @@ public:
             if (m_sideCurrent >= pMissionDef->GetMissionParams().nTeams)
                 m_plistPaneTeams->SetSelection(m_pMission->GetSideInfo(trekClient.GetSideID()));
 
-            if (trekClient.MyMission()->GetMissionParams().bSquadGame)
+            if (m_pMission->GetMissionParams().bSquadGame)
                 m_pnumberShowSquad->SetValue(1);
             else
                 m_pnumberShowSquad->SetValue(0);
 
 			// KGJV : changed, see ctor
-            //if (trekClient.MyMission()->GetMissionParams().bScoresCount)
+            //if (m_pMission->GetMissionParams().bScoresCount)
             //    m_pnumberStatsCount->SetValue(1);
             //else
             //    m_pnumberStatsCount->SetValue(0);
@@ -3312,12 +4125,15 @@ public:
             m_bDetailsChanged = true;
 
 			// KGJV #62
-			m_ppaneMapPreview->ComputePreview(trekClient.MyMission()->GetMissionParams());
+			m_ppaneMapPreview->ComputePreview(m_pMission->GetMissionParams());
         }
     }
 
     void OnAddPlayer(MissionInfo* pMissionInfo, SideID sideID, PlayerInfo* pPlayerInfo)
     {
+        if (m_bSetup)
+            return; // see OnSetupChanged
+
         // if this is the side I'm looking at, if we just upped the number of 
         // players we may need to change the civ watermark.
         UpdateCivBitmap();
@@ -3378,6 +4194,9 @@ public:
 
     virtual void OnDelPlayer(MissionInfo* pMissionDef, SideID sideID, PlayerInfo* pPlayerInfo, QuitSideReason reason, const char* szMessageParamParam) 
     {
+        if (m_bSetup)
+            return; // see OnSetupChanged
+
         // if this is me...
         if (trekClient.MyPlayerInfo()->ShipID() == pPlayerInfo->ShipID())
         {
@@ -3437,6 +4256,9 @@ public:
 			case QSR_BalanceSides:
 				if (!m_bShowingRandomizeWarning)
 					strMessage = "You have been removed from your team and assigned to another because the teams have been balanced.";
+
+            case QSR_NotReady: // the server says it in the chat
+            case QSR_NextWaitingRoom: // the results screen says it
 
             case QSR_Quit:
             case QSR_LinkDead:
@@ -3531,6 +4353,15 @@ public:
         // if this is our mission and we are not on the lobby side...
         if (pMissionDef == m_pMission && trekClient.GetSideID() != SIDE_TEAMLOBBY)
         {
+            // On a busy PC the match can start within the half second the test gives the briefing (OnFrame). What was drawn last
+            // still has it, unless it opened in this very frame.
+            if (m_pmissionBriefPopup && m_cLocalTestBriefingFrames >= 2 && LocalTest::IsWaitingFor("briefing pictured"))
+            {
+                debugf("Local test: the match starts after %d frames of the briefing, so it is pictured now\n", m_cLocalTestBriefingFrames);
+                LocalTest::PictureStep("briefing pictured", "mission-briefing", 0.0f);
+            }
+            if (m_pmissionBriefPopup && m_cLocalTestBriefingFrames >= 2)
+                LocalTest::OnClassicBriefing(true);
             if (m_pmsgBox)
             {
                 GetWindow()->GetPopupContainer()->ClosePopup(m_pmsgBox);
@@ -3544,6 +4375,9 @@ public:
 
     void OnDelRequest(MissionInfo* pMissionInfo, SideID sideID, PlayerInfo* pPlayerInfo, DelPositionReqReason reason)
     {
+        if (m_bSetup)
+            return;
+
         if (pPlayerInfo == trekClient.MyPlayerInfo())
         {
             debugf("TeamScreen::OnDelRequest: %d %d\n",sideID, reason); // KGJV #104
@@ -3663,15 +4497,16 @@ public:
 
     virtual void OnGameoverPlayers()
     {
-        m_pbuttonGameOver->SetHidden(trekClient.GetNumEndgamePlayers() == 0);
+        m_pbuttonGameOver->SetHidden(m_bSetup || trekClient.GetNumEndgamePlayers() == 0);
     }
 
     virtual void UpdateSquadsStatsMessage()
     {
-        if (!trekClient.MyMission()->GetMissionParams().bSquadGame)
+        if (!m_pMission->GetMissionParams().bSquadGame)
             m_pnumberSquadStatsCount->SetValue(-1);
-        else if (trekClient.MyMission()->GetMissionParams().bScoresCount
-                && trekClient.MyMission()->GetMissionParams().nTeams == 2
+        else if (m_pMission->GetMissionParams().bScoresCount
+                && m_pMission->GetMissionParams().nTeams == 2
+                && !m_bSetup
                 && trekClient.GetCore()->GetSide(0)->GetSquadID() 
                     != trekClient.GetCore()->GetSide(1)->GetSquadID())
             m_pnumberSquadStatsCount->SetValue(1);
@@ -3690,6 +4525,45 @@ public:
 	}
 };
 
+// The same briefing as the team screen's, for the start of a match after a waiting room, which has no team screen.
+class TeamScreen::Briefing
+{
+public:
+    static TRef<IPopup> Create()
+    {
+        TRef<MissionBriefPopup> pbriefing = new MissionBriefPopup();
+        debugf("Briefing: for %s, on map %s, from %.60s, with %d characters of objectives\n",
+            trekClient.GetSide()->GetCivilization()->GetName(), (PCC)pbriefing->GetMissionMapType(NULL),
+            (PCC)trekClient.GetBriefingText(), pbriefing->GetBodyLength());
+        return (IPopup*)pbriefing;
+    }
+
+    static void SetCountdown(IPopup* pbriefing, int nSeconds)
+    {
+        static_cast<MissionBriefPopup*>(pbriefing)->SetCountdown(nSeconds);
+    }
+
+    static MissionBriefingText GetText(IPopup* pbriefing)
+    {
+        return static_cast<MissionBriefPopup*>(pbriefing)->GetText();
+    }
+};
+
+TRef<IPopup> CreateMissionBriefing()
+{
+    return TeamScreen::Briefing::Create();
+}
+
+void SetMissionBriefingCountdown(IPopup* pbriefing, int nSeconds)
+{
+    TeamScreen::Briefing::SetCountdown(pbriefing, nSeconds);
+}
+
+MissionBriefingText GetMissionBriefingText(IPopup* pbriefing)
+{
+    return TeamScreen::Briefing::GetText(pbriefing);
+}
+
 int TeamScreen::s_nLastSelectedChatTab = NA;
 bool TeamScreen::s_bFlash = false;
 
@@ -3699,7 +4573,10 @@ bool TeamScreen::s_bFlash = false;
 //
 //////////////////////////////////////////////////////////////////////////////
 
-TRef<Screen> CreateTeamScreen(Modeler* pmodeler)
+TRef<Screen> CreateTeamScreen(Modeler* pmodeler, MissionInfo* pmissionSetup)
 {
-    return new TeamScreen(pmodeler);
+    TRef<ClassicTeams> pteams = new TeamScreen(pmodeler, pmissionSetup);
+    UiEngine* puiEngine = GetWindow()->GetNewLook();
+    TRef<Screen> pscreen = puiEngine ? CreateNewTeamsScreen(*puiEngine, pteams, pmissionSetup) : NULL;
+    return pscreen ? pscreen : (Screen*)pteams;
 }

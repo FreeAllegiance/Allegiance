@@ -31,7 +31,9 @@ namespace Training
     //------------------------------------------------------------------------------
     bool        GetViewSectorCondition::Evaluate (void)
     {
-        return (static_cast<SectorID> (trekClient.GetViewCluster ()->GetObjectID ()) == m_sector) ? true : false;
+        // there is none in the loadout, and in the hangar without a live view
+        IclusterIGC*    pCluster = trekClient.GetViewCluster ();
+        return pCluster && (static_cast<SectorID> (pCluster->GetObjectID ()) == m_sector);
     }
 
     //------------------------------------------------------------------------------
