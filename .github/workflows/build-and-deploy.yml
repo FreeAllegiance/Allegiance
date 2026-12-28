@@ -44,6 +44,7 @@ jobs:
       shell: pwsh
       env:
         STEAM_GUARD_MAILBOX: ${{ secrets.STEAM_GUARD_MAILBOX }}
+        MICROMAIL_API_KEY: ${{ secrets.MICROMAIL_API_KEY }}
       run: |
         $code = .\Allegiance\.github\scripts\get_steam_guard_code.ps1 -Mailbox $env:STEAM_GUARD_MAILBOX
         echo "STEAM_GUARD_CODE=$code" >> $env:GITHUB_ENV
