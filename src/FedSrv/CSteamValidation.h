@@ -10,7 +10,7 @@ private:
 	int					m_characterID;
 	bool				m_bAuthenticationComplete = false;
 	ZString				m_responseText;
-	bool				m_isValid;
+	bool				m_isValid = false;
 
 public:
 	CSteamValidation(DWORD dwThreadID, int characterID, CSQLQuery * pQuery, CQLogonStatsData * pqd);
@@ -20,10 +20,10 @@ public:
 private:
 	RankID GetRankForSteamID(CSteamID steamID);
 
-	// Tells us a client has been authenticated and approved to play by Steam (passes auth, license check, VAC status, etc...)
-	STEAM_GAMESERVER_CALLBACK(CSteamValidation, OnValidateAuthTicketResponse, ValidateAuthTicketResponse_t);
-
-	void OnValidateAuthTicketResponse(CSteamID m_SteamID, EAuthSessionResponse eAuthSessionResponse, CSteamID ownerSteamID);
+	// Handles Steam's verdict on the client (auth, license check, VAC status, etc...). This is no
+	// longer a Steam callback: SteamDispatcher receives the reply on the receive thread and this logon thread
+	// picks it up, so a reply can never run against this object from another thread.
+	void OnValidateAuthTicketResponse(EAuthSessionResponse eAuthSessionResponse);
 
 
 };

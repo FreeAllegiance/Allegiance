@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 // Note, even if you remove a value from this list, you must NEVER remove it from m_Achievements
 // or the Enum to string assignments will not line up, and you will be handing out wrong achievements!
 enum EAchievements
@@ -63,13 +65,17 @@ class CSteamAchievements
 private:
 	CSteamID	m_steamID;
 	char		m_szSteamID[64];
-	bool		m_gotRequestStatsResponse;
-	bool		m_gotSuccessfulRequestStatsResponse;
+	DWORD		m_dwLastStatsWait; // GetTickCount() of the last wait for stats on this player, 0 if never
 	bool		m_gotStatsStoredResponse;
 	bool		m_gotSuccessfulStatsStoredResponse;
     bool        m_nanAchievementEarned;
 
-	CCallResult< CSteamAchievements, GSStatsReceived_t > m_UserStatsRequestedCallResult;
+	// Awards and stat increments made before Steam has this player's stats (receive thread only). Steam's stats
+	// can't be changed until they are loaded, so they wait here and FlushPendingStats applies them afterwards.
+	std::vector<EAchievements>	m_pendingAchievements;
+	int							m_pendingStatDeltas[g_nMaximumSteamStatCount];
+	bool						m_hasPendingStats;
+
 	CCallResult< CSteamAchievements, GSStatsStored_t > m_UserStatsStoredCallResult;
 
 	// Keep in sync with EAchievements
@@ -127,15 +133,28 @@ private:
 	bool InitiateStatsRequestAndWaitForStatsFromSteamServer();
 	bool CheckRank(int currentScore);
 
+	// Never waits: true if Steam has the stats, otherwise asks for them (if not already asked) and returns false.
+	bool AreStatsLoaded();
+
+	// Adds delta (if positive) to the stat now, or once the stats are loaded. ApplyStatDelta does it now,
+	// along with the achievements and rank that depend on the new value.
+	void AddToStat(EStats theStat, int delta);
+	void ApplyStatDelta(EStats theStat, int delta);
+
 	
 
 public:
 	CSteamAchievements(CSteamID &steamID);
+	~CSteamAchievements();
 
+	// Receive thread only. Applies and stores the awards and stat increments that were waiting for the stats,
+	// once Steam has them; does nothing otherwise. Called periodically for every player.
+	void FlushPendingStats();
 
 	void InitiateStatsRequest();
 
 	RankID GetRank();
+	static RankID GetRankFromAnyThread(CSteamID steamID);
 
 	bool RemoveAchievement(EAchievements achievement);
 
@@ -158,6 +177,5 @@ public:
 
 	// Steam Call Results
 	void OnUserStatsStored(GSStatsStored_t *pCallback, bool bIOFailure);
-	void OnUserStatsReceived(GSStatsReceived_t *pCallback, bool bIOFailure);
 	
 };

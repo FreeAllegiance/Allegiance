@@ -752,6 +752,7 @@ HRESULT FedMessaging::OnSysMessage( const DPlayMsg& msg )
     if ( hr != DPN_OK )
     {
         debugf( "m_pDirectPlayServer->GetClientInfo failed\n");
+        delete[] pPlayerInfo;
         return hr;
     }
 
@@ -1013,20 +1014,38 @@ HRESULT FedMessaging::ReceiveMessages()
 
           int cMsgs = 0;
 #ifndef NO_MSG_CRC
+          // Guard: a network-controlled packet smaller than the CRC trailer (sizeof(int))
+          // would make PacketSize() (= m_dwcbPacket - sizeof(int)) underflow as an unsigned
+          // DWORD to ~4GB, sending MemoryCRC() and the trailer read out of bounds. Reject such packets.
+          if (m_dwcbPacket < sizeof(int))
+          {
+            // Too small to contain a CRC trailer; treat as a bad packet and skip the message walk.
+            m_pfmSite->OnBadCRC(this, *pcnxnFrom, m_rgbbuffInPacket, m_dwcbPacket);
+          }
+          else
+          {
           int crc = MemoryCRC(m_rgbbuffInPacket, PacketSize());
           if (crc == *(int*)(m_rgbbuffInPacket + PacketSize()))
           {
-#endif            
+#endif
             static CTempTimer tt("spent looping through message queue", .1f);
             tt.Start();
             g_fConnectionDeleted = false;
 
-            CB cb = pfm->cbmsg;
-            FEDMSGID id = pfm->fmid;
+            // Set from each message inside the loop once its header is known to be in the packet.
+            CB cb = 0;
+            FEDMSGID id = 0;
 
             while (pfm && !g_fConnectionDeleted)
             {
-              if(pfm->fmid > 0 && pfm->cbmsg >= sizeof(FEDMESSAGE) && pfm->cbmsg <= PacketSize())
+              // Bytes from this message to the end of the packet. A message that isn't first in
+              // the packet must still fit in what's left, and so must its header.
+              DWORD cbRemaining = PacketSize() - (DWORD)((BYTE*)pfm - BuffIn());
+              cb = cbRemaining >= sizeof(FEDMESSAGE) ? pfm->cbmsg : 0;
+              id = cbRemaining >= sizeof(FEDMESSAGE) ? pfm->fmid : 0;
+              // The message must also be big enough for its own struct's fixed fields, since
+              // handlers just cast (CASTPFM) and read them.
+              if(cbRemaining >= sizeof(FEDMESSAGE) && pfm->fmid > 0 && pfm->fmid <= MAXMESSAGES && pfm->cbmsg >= FedMsgMinSize(pfm->fmid) && pfm->cbmsg <= cbRemaining)
               {
 				 /* if (strcmp(pcnxnFrom->GetName(), "+BackTrak@Dev") == 0)
 				  {
@@ -1060,16 +1079,20 @@ HRESULT FedMessaging::ReceiveMessages()
                 // we'll just call it a bad crc, even though it's not quite the same thing
                 m_pfmSite->OnBadCRC(this, *pcnxnFrom, m_rgbbuffInPacket, m_dwcbPacket);
 #endif
+                // pfm hasn't moved, and not every OnBadCRC deletes the connection (the game
+                // server's, for its lobby, only logs), so stop here instead of looping on the same message.
+                break;
               }
             }
-#ifndef NO_MSG_CRC          
+#ifndef NO_MSG_CRC
           }
           else
           {
             // ACK! Failed CRC. WTF??? ...<sigh> but it happens
             m_pfmSite->OnBadCRC(this, *pcnxnFrom, m_rgbbuffInPacket, m_dwcbPacket);
           }
-#endif          
+          } // close the m_dwcbPacket >= sizeof(int) guard added above
+#endif
         }
         else
         {
@@ -1192,17 +1215,20 @@ bool FedMessaging::KillSvr()
     
     int i = 0;
     const int cRetries = 50; // let's give it 50 retries
-    while (STILL_ACTIVE == exitcode && i > cRetries) 
+    while (STILL_ACTIVE == exitcode && i < cRetries)
     {
       GetExitCodeProcess(pi.hProcess, &exitcode);
       Sleep(100);
       i++;
     }
-    if (i > cRetries)
+    if (STILL_ACTIVE == exitcode)
       fCreated = false;
     else
       debugf("Slept (100ms) %d times  waiting for killsvr\n", i);
     Sleep(1000); // wait another second to make sure it's really gone
+    // CreateProcess opened these handles; close them so they don't leak.
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
   }
   else
   {
@@ -1653,7 +1679,7 @@ HRESULT FedMessaging::GetIPAddress(CFMConnection & cnxn, char szRemoteAddress[64
 {
   //assert( m_pDirectPlayServer != 0 );
 
-  IDirectPlay8Address* pAddress;
+  IDirectPlay8Address* pAddress = NULL;
 
   // WLP 2005 - made this server client and server side
   //
@@ -1670,6 +1696,11 @@ HRESULT FedMessaging::GetIPAddress(CFMConnection & cnxn, char szRemoteAddress[64
 		return E_FAIL;
 	  }
   }
+
+  // If neither path produced an address (e.g. neither server nor client is
+  // active, or the API returned success without setting pAddress), don't deref NULL.
+  if (pAddress == NULL)
+    return E_FAIL;
 
   WCHAR add[200];
   DWORD cnt = 200;

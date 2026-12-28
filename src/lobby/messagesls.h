@@ -42,9 +42,12 @@ DEFINE_FEDMSG(S, LOGON_LOBBY, 201)
   int MaxGames;					// KGJV #114 max games allowed on server
   short verLobby;
   DWORD dwPort;
-  int CurGames;					// Imago - allow servers to update thier own mission count 
+  int CurGames;					// Imago - allow servers to update thier own mission count
 									// (useful when re-logging in from dropped lobby cnxn)
 END_FEDMSG
+// A game server built for another LOBBYVER_LS may send a shorter LOGON_LOBBY. Accept it up to verLobby
+// so the lobby can still reply "wrong version" instead of dropping it.
+FEDMSG_MIN_SIZE_THROUGH(S, LOGON_LOBBY, verLobby)
 
 DEFINE_FEDMSG(S, LOGOFF_LOBBY, 202) 
 END_FEDMSG

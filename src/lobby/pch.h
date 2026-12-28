@@ -34,6 +34,7 @@
 #pragma warning(disable : 4503)
 
 #include <map>
+#include <vector>
 
 #define __MODULE__ "Lobby"
 #include <zlib.h>
