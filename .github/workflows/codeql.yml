@@ -74,7 +74,7 @@ jobs:
           set "DXSDK_DIR=%GITHUB_WORKSPACE%\_dxsdk"
           nuget restore src\Wopr\Wopr\Wopr.sln
           nuget restore src\Pigs\PigClient\PigClient.sln
-          msbuild src\Wopr\Wopr\Wopr.sln /m /p:Configuration=Release /p:Platform="Any CPU" /p:IncludePath="%GITHUB_WORKSPACE%\_dxsdk\Include;%GITHUB_WORKSPACE%\src\lib\lua\include;%GITHUB_WORKSPACE%\src\lib\sol\include;%IncludePath%" /p:LibraryPath="%GITHUB_WORKSPACE%\_dxsdk\Lib\x86;%WindowsSdkDir%Lib\%WindowsSDKVersion%um\x86;%WindowsSdkDir%Lib\%WindowsSDKVersion%ucrt\x86;%VCToolsInstallDir%lib\x86;%VCToolsInstallDir%atlmfc\lib\x86;%GITHUB_WORKSPACE%\src\lib\lua;%GITHUB_WORKSPACE%\src\lib\sol;%LibraryPath%"
+          msbuild src\Wopr\Wopr\Wopr.sln /m /p:Configuration=FZRetail /p:Platform="Any CPU" /p:IncludePath="%GITHUB_WORKSPACE%\_dxsdk\Include;%GITHUB_WORKSPACE%\src\lib\lua\include;%GITHUB_WORKSPACE%\src\lib\sol\include;%IncludePath%" /p:LibraryPath="%GITHUB_WORKSPACE%\_dxsdk\Lib\x86;%WindowsSdkDir%Lib\%WindowsSDKVersion%um\x86;%WindowsSdkDir%Lib\%WindowsSDKVersion%ucrt\x86;%VCToolsInstallDir%lib\x86;%VCToolsInstallDir%atlmfc\lib\x86;%GITHUB_WORKSPACE%\src\lib\lua;%GITHUB_WORKSPACE%\src\lib\sol;%LibraryPath%"
           msbuild src\Pigs\PigClient\PigClient.sln /m /p:Configuration=Release /p:Platform="Any CPU"
           msbuild src\Pigs\PigJSDocGenerator\PigJSDocGenerator.csproj /m /p:Configuration=Release
           dotnet build src\Pigs\Piglets\Piglets.csproj -c Release
