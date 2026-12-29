@@ -2356,7 +2356,11 @@ public:
         {
             trekClient.PlaySoundEffect(chatKeySound);
 
-            if (ks.bControl && (m_csComposeState != c_csComposeCommand) && m_strTypedText.IsEmpty())
+            if (ks.vk == c_vkPaste)
+            {
+                OnPaste();
+            }
+            else if (ks.bControl && (m_csComposeState != c_csComposeCommand) && m_strTypedText.IsEmpty())
             {
                 //Lets assume the 1st char of all commands are unique
                 for (CommandID  cid = c_cidAttack; (cid < c_cidMax); cid++)
@@ -2427,8 +2431,11 @@ public:
                     }
                     //intentional no break
                     default:
-                        OnPrintable(ks.vk);
-                        UpdateComposedChat();
+                        if (IsTextCharacter(ks.vk))
+                        {
+                            OnPrintable(ks.vk);
+                            UpdateComposedChat();
+                        }
                     break;
                 }
             }
@@ -3033,6 +3040,26 @@ public:
         {
             MatchTarget();
         }
+    }
+
+    void OnPaste()
+    {
+        ZString strPaste = GetClipboardLine();
+
+        if (strPaste.IsEmpty())
+            return;
+
+        //A leading ! starts a shell command, as it does when typed
+        if ((m_csComposeState == c_csComposeChat) && m_strTypedText.IsEmpty() && (strPaste[0] == '!'))
+            SetComposeState(c_csComposeShell);
+
+        for (int i = 0; (i < strPaste.GetLength()) && (m_strTypedText.GetLength() < 255); i++)
+            m_strTypedText += ZString(strPaste[i], 1);
+
+        if (m_csComposeState == c_csComposeCommand)
+            MatchTarget();
+
+        UpdateComposedChat();
     }
 };
 
