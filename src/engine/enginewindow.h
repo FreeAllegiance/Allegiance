@@ -352,6 +352,7 @@ public:
     bool OnSysCommand(UINT uCmdType, const WinPoint &point);
     void OnPaint(HDC hdc, const WinRect& rect);
     bool OnWindowPosChanging(WINDOWPOS* pwp);
+    uint32_t WndProc(UINT message, WPARAM wParam, LPARAM lParam) override;
 
     //
     // IObject methods

@@ -463,6 +463,7 @@ void EngineWindow::UpdateWindowStyle()
             SetFullscreenSize(Vector(screenWidth, screenHeight, g_DX9Settings.m_refreshrate));
             size = m_pengine->GetFullscreenSize();
             SetClientRect(WinRect(WinPoint(0, 0), size));
+            m_offsetWindowed = WinPoint(0, 0);
 
             //set window properties
             SetHasMinimize(false);
@@ -486,6 +487,12 @@ void EngineWindow::UpdateWindowStyle()
         m_bMovingWindow = true;
         SetClientSize(size + WinPoint(1, 1));
         SetClientSize(size);
+
+        // The monitor we were on may have been disconnected, don't move the window where it can't be seen
+        WinRect rectWindowed(m_offsetWindowed, m_offsetWindowed + size);
+        if (MonitorFromRect(&rectWindowed, MONITOR_DEFAULTTONULL) == NULL) {
+            m_offsetWindowed = WinPoint(0, 0);
+        }
         SetPosition(m_offsetWindowed);
         m_bMovingWindow = false;
     }
@@ -673,18 +680,18 @@ bool EngineWindow::OnWindowPosChanging(WINDOWPOS* pwp)
 	OutputDebugString( szBuffer );
 	*/
 
-	//NYI TTHIS BREAKS MULTIMON 7/29/09
-
     if ((pwp->x != 0 && pwp->y !=0) && GetFullscreen()) { //imago fixed crash 7/6/09
         pwp->x = 0;
         pwp->y = 0;
     } 
 	else 
 	{
-		// For some reason, when restoring a minimised window, it gets a position of
-		// -32000, -32000.
-        pwp->x = std::max( 0, pwp->x );
-        pwp->y = std::max( 0, pwp->y );
+		// A minimised window gets a position of -32000, -32000. Other negative positions
+		// are valid when windowed: a monitor left of or above the main one has them.
+        if (GetFullscreen() || IsIconic(GetHWND())) {
+            pwp->x = std::max( 0, pwp->x );
+            pwp->y = std::max( 0, pwp->y );
+        }
 
         if (!m_bMovingWindow) 
 		{
@@ -700,12 +707,23 @@ void EngineWindow::Invalidate()
     m_bInvalid = true;
 }
 
+uint32_t EngineWindow::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_EXITSIZEMOVE && !m_pengine->IsFullscreen() && !IsIconic(GetHWND())) {
+        // RectChanged ignores a title bar drag, see SC_MOVE in OnSysCommand. Remember where the window ended up.
+        m_offsetWindowed = GetRect().Min();
+    }
+
+    return Window::WndProc(message, wParam, lParam);
+}
+
 void EngineWindow::RectChanged()
 {
 	ZDebugOutput("EngineWindow::RectChanged() moving="+ZString(m_bMovingWindow)+"\n");
     if (
            (!m_bMovingWindow)
         && (m_pengine && !m_pengine->IsFullscreen())
+        && (!IsIconic(GetHWND())) // don't remember the size and position of a minimised window
     ) {
         WinPoint size = GetClientRect().Size();
 
