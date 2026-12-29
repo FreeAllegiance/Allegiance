@@ -3660,7 +3660,9 @@ void						CmissionIGC::GetSeenSides(ImodelIGC * pmodel, bool (&bseensides)[c_cSi
 
 	for (ModelLinkIGC*  pml = pmodel->GetCluster()->GetModels()->first(); (pml != NULL); pml = pml->next()) {
 		ImodelIGC*  pmodelother = pml->data();
-		if ((pmodelother->GetObjectType() != OT_ship && pmodelother->GetObjectType() != OT_station  && pmodelother->GetObjectType() != OT_probe) || pmodel->GetObjectID() == pmodelother->GetObjectID())
+		// Ships, stations and probes have separate ID ranges that can overlap.
+		if (pmodelother == pmodel ||
+			(pmodelother->GetObjectType() != OT_ship && pmodelother->GetObjectType() != OT_station && pmodelother->GetObjectType() != OT_probe))
 			continue;
 		for (SideLinkIGC* psl = GetSides()->first(); (psl != NULL); psl = psl->next()) {
 			if (pmodelother->GetSide()->GetObjectID() != psl->data()->GetObjectID() || psl->data()->GetObjectID() == pmodel->GetSide()->GetObjectID())
