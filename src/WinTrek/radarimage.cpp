@@ -1007,8 +1007,7 @@ public:
 
                                 //Student 7/1/2022 if friendly is spotted, pass the information to drawBlip
                                 if (pship != pshipSource && //if ship is not me (we already know when we are eyed)
-                                    pship->GetPilotType() >= c_ptPlayer && //if ship is a player
-                                    pship->GetSide() == psideMine) //if player is on our team
+                                    pship->GetSide() == psideMine) //if ship (player or drone) is on our team
                                 { 
                                     PlayerInfo* ppi = (PlayerInfo*)(pship->GetPrivateData());
                                     if (ppi) {
