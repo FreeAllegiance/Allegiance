@@ -74,8 +74,8 @@ private:
         DWORD dwTexWidth, dwTexHeight;		// Initial size
 
         //we try different sizes for the texture. Increase width by 2x, then increase height by 2x, then width again.
-        //for a max texture size of 2048x2048, we need to increase width 8x and height 8x from the starting 256x256, so three rounds each
-        for (int round = 0; round < 6; ++round) {
+        //for a max texture size of 2048x2048, we need to increase width 8x and height 8x from the starting 256x256, so three rounds each after the first try
+        for (int round = 0; round < 7; ++round) {
             int exponential_width, exponential_height;
             if (round % 2 == 0) {
                 exponential_width = round / 2;
@@ -90,7 +90,9 @@ private:
             dwTexWidth = dwInitialWidth << exponential_width;
             dwTexHeight = dwInitialHeight << exponential_height;
 
-            int iNumCharsWide = dwTexWidth / m_width;		// using the font data.
+            // The placement below never uses the last column of the texture: the uv coords are divided by
+            // (width - 1), so that column is sampled at u = 1.0, which wraps around to the first column.
+            int iNumCharsWide = (dwTexWidth - 1) / m_width;		// using the font data.
             int iNumCharsHigh = dwTexHeight / m_height;
 
             if (iNumCharsHigh * iNumCharsWide >= 256) {
@@ -100,7 +102,7 @@ private:
         }
 
         {
-            int iNumCharsWide = dwTexWidth / m_width;
+            int iNumCharsWide = (dwTexWidth - 1) / m_width;
             int iNumCharsHigh = dwTexHeight / m_height;
             if (iNumCharsHigh * iNumCharsWide < 256)
             {
@@ -130,9 +132,17 @@ private:
 		pSrc = m_pdata;
 		fTexWidth = (float) ( dwTexWidth - 1 );
 		fTexHeight = (float) ( dwTexHeight - 1 );
+		ZeroMemory( m_pCharTexData, sizeof( m_pCharTexData ) );
 
 		for(int i=0; i<256; i++ )
 		{
+			// Never write outside the texture. If even the largest size is too small, leave out the remaining characters.
+			if( ( dwXVal + m_data[i].m_size.X() > dwTexWidth ) ||
+				( dwYVal + m_data[i].m_size.Y() > dwTexHeight ) )
+			{
+				break;
+			}
+
 			// Calculate the uv coords for this character.
 			m_pCharTexData[i].fU1 = (float) dwXVal / fTexWidth;
 			m_pCharTexData[i].fV1 = (float) dwYVal / fTexHeight;
@@ -157,8 +167,8 @@ private:
                         // Get the next byte to process and reset the mask.
                         bByte = *pSrc++;
                         bMask = 0x01;
-                        // Process this byte.
-                        for (DWORD dwBitCount = 0; dwBitCount < 8; dwBitCount++)
+                        // Process this byte, without the padding bits past the width of the character.
+                        for (DWORD dwBitCount = 0; dwBitCount < 8 && x * 8 + dwBitCount < xwidth; dwBitCount++)
                         {
                             if ((bMask & bByte) != 0)
                             {
