@@ -36,6 +36,18 @@ HRESULT CbuoyIGC::Initialize(ImissionIGC* pMission, Time now, const void* data, 
     ZRetailAssert (data && (dataSize == sizeof(DataBuoyIGC)));
     DataBuoyIGC*  dataBuoy = (DataBuoyIGC*)data;
 
+    m_buoyID = (dataBuoy->buoyID == NA) ? pMission->GenerateNewBuoyID() : dataBuoy->buoyID;
+
+    //The same buoy can be exported to a client more than once: every visible buoy in a
+    //sector is sent to a player entering it (CFSPlayer::SetCluster), and a buoy named as
+    //a command target is sent again ahead of the ORDER_CHANGE that names it. Buoy IDs are
+    //stable across exports, so a second arrival is that same buoy, not a new one. Keeping
+    //it would split one buoy's consumer count across two objects, and neither would ever
+    //reach zero, so the waypoint would never disappear.
+    //Check before LoadDecal so E_ABORT discards this instance without allocating a ThingSite.
+    if (pMission->GetBuoy(m_buoyID) != NULL)
+        return E_ABORT;
+
     LoadDecal("buoy", "buoyicon",
               Color(1.0f, 1.0f, 1.0f, 1.0f),
               false,
@@ -55,8 +67,6 @@ HRESULT CbuoyIGC::Initialize(ImissionIGC* pMission, Time now, const void* data, 
     }
     m_type = dataBuoy->type;
 
-    m_buoyID = (dataBuoy->buoyID == NA) ? pMission->GenerateNewBuoyID() : dataBuoy->buoyID;
-
     IclusterIGC* pcluster = pMission->GetCluster(dataBuoy->clusterID);
 
     if (dataBuoy->type == c_buoyCluster)
@@ -65,17 +75,6 @@ HRESULT CbuoyIGC::Initialize(ImissionIGC* pMission, Time now, const void* data, 
         SetSecondaryName("waypoint");
 
     SetMass(0.0f);
-
-    //The same buoy can be exported to a client more than once: every visible buoy in a
-    //sector is sent to a player entering it (CFSPlayer::SetCluster), and a buoy named as
-    //a command target is sent again ahead of the ORDER_CHANGE that names it. Buoy IDs are
-    //stable across exports, so a second arrival is that same buoy, not a new one. Keeping
-    //it would split one buoy's consumer count across two objects, and neither would ever
-    //reach zero, so the waypoint would never disappear.
-    //E_ABORT discards this instance without terminating it (CmissionIGC::CreateObject) -
-    //nothing has been registered yet, so there is nothing to undo.
-    if (pMission->GetBuoy(m_buoyID) != NULL)
-        return E_ABORT;
 
     pMission->AddBuoy(this);
 

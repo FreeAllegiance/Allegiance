@@ -1003,6 +1003,8 @@ HRESULT BaseClient::HandleMsg(FEDMESSAGE* pfm,
             CASTPFM(pfmRipcordAborted, S, RIPCORD_ABORTED, pfm);
             IshipIGC*   pship = m_pCoreIGC->GetShip(pfmRipcordAborted->shipidRipcord);
             assert (pship);
+            if (pship == NULL)
+                break;
 
             //Sent to the ship's side and to its sector both, and we can be in both. The
             //second copy has nothing left to end, and acting on it would play the abort

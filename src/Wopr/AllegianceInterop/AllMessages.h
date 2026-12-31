@@ -7257,6 +7257,54 @@ namespace AllegianceInterop
 	};
 
 
+    [Serializable] public ref class FMD_S_WARP_WAYPOINT : public ManagedObject<::FMD_S_WARP_WAYPOINT>
+	{
+	public:
+		
+        FMD_S_WARP_WAYPOINT(array<System::Byte> ^ bytes) : ManagedObject(bytes)
+        {
+        }
+
+		FMD_S_WARP_WAYPOINT(
+
+                        ShipID shipID,
+                        ObjectID oidWarp
+            ) 
+		{
+            SimpleClient sc;
+			FedMessaging fm(&sc);
+
+			BEGIN_PFM_CREATE_ALLOC(fm, pfm, S, WARP_WAYPOINT)
+            END_PFM_CREATE
+
+             pfm->shipID = shipID;
+             pfm->oidWarp = oidWarp;
+
+			this->m_Instance = pfm;
+        }
+
+
+        property ShipID shipID
+		{
+		public:
+			ShipID get()
+			{
+				return m_Instance->shipID; 
+			}
+		}
+
+        property ObjectID oidWarp
+		{
+		public:
+			ObjectID get()
+			{
+				return m_Instance->oidWarp; 
+			}
+		}
+
+	};
+
+
     [Serializable] public ref class FMD_S_WARP_BOMB : public ManagedObject<::FMD_S_WARP_BOMB>
 	{
 	public:

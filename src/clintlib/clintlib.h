@@ -1156,6 +1156,11 @@ public:
             (((IbuoyIGC*)pmodelGoal)->GetBuoyType() == c_buoyCluster))
             return NULL;
 
+        //An allied ship in another sector known only from its PlayerInfo has a last-seen
+        //cluster, but no hull, ThingSite or HitTest, so GetPosition() would dereference NULL.
+        if (pmodelGoal->GetThingSite() == NULL)
+            return NULL;
+
         return &(pmodelGoal->GetPosition());
     }
 

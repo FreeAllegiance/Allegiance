@@ -359,7 +359,7 @@ static bool IsFriendlyCluster(IclusterIGC*  pcluster, IsideIGC* pside)
     //one, which cowardice alone would not be strict enough to enforce; what this covers is
     //everything else that asks whether a sector is somewhere the side is willing to be -
     //picking a ripcord destination, or a target to run to.
-    if (pcluster->GetHighlight(pside->GetObjectID()) == c_chDanger)
+    if (pside && (pcluster->GetHighlight(pside->GetObjectID()) == c_chDanger))
         return false;
 
     /*StationLinkIGC* psl = pcluster->GetStations()->first();
@@ -453,7 +453,7 @@ static bool IsFriendlyCluster(IclusterIGC*  pcluster, IsideIGC* pside)
 //space cannot provide - it is only given up when there is no other way through at all.
 static bool IsBlockedCluster(IclusterIGC* pcluster, IsideIGC* pside, bool bAvoidDanger)
 {
-    return bAvoidDanger && (pcluster->GetHighlight(pside->GetObjectID()) == c_chDanger);
+    return bAvoidDanger && pside && (pcluster->GetHighlight(pside->GetObjectID()) == c_chDanger);
 }
 
 struct  ClusterPosition
@@ -898,6 +898,39 @@ ImodelIGC*  FindTarget(IshipIGC*           pship,
     return pmodelTarget;
 }
 
+static PathList* FindPathListToCluster(
+    IclusterIGC*  pclusterCurrent,
+    const Vector& positionOrigin,
+    IsideIGC*     pside,
+    ImodelIGC*    pmodelTarget,
+    IclusterIGC*  pclusterTarget,
+    bool          bCowardly,
+    bool          bAvoidDanger);
+
+static PathList* FindRouteListToCluster(
+    IclusterIGC*  pclusterOrigin,
+    const Vector& positionOrigin,
+    IsideIGC*     pside,
+    ImodelIGC*    pmodelTarget,
+    IclusterIGC*  pclusterTarget,
+    bool          bCowardly)
+{
+    //Drop the preferences one at a time: friendly space first, then the danger mark, so a
+    //marked sector is only crossed when there is no route at all that avoids it.
+    if (bCowardly)
+    {
+        PathList* ppath = FindPathListToCluster(pclusterOrigin, positionOrigin, pside, pmodelTarget, pclusterTarget, true, true);
+        if (ppath)
+            return ppath;
+    }
+
+    PathList* ppath = FindPathListToCluster(pclusterOrigin, positionOrigin, pside, pmodelTarget, pclusterTarget, false, true);
+    if (ppath)
+        return ppath;
+
+    return FindPathListToCluster(pclusterOrigin, positionOrigin, pside, pmodelTarget, pclusterTarget, false, false);
+}
+
 PathList* FindRouteList(
     IclusterIGC*  pclusterOrigin,
     const Vector& positionOrigin,
@@ -905,20 +938,13 @@ PathList* FindRouteList(
     ImodelIGC*    pmodelTarget,
     bool          bCowardly)
 {
-    //Drop the preferences one at a time: friendly space first, then the danger mark, so a
-    //marked sector is only crossed when there is no route at all that avoids it.
-    if (bCowardly)
-    {
-        PathList* ppath = FindPathList(pclusterOrigin, positionOrigin, pside, pmodelTarget, true, true);
-        if (ppath)
-            return ppath;
-    }
-
-    PathList* ppath = FindPathList(pclusterOrigin, positionOrigin, pside, pmodelTarget, false, true);
-    if (ppath)
-        return ppath;
-
-    return FindPathList(pclusterOrigin, positionOrigin, pside, pmodelTarget, false, false);
+    assert(pmodelTarget);
+    return FindRouteListToCluster(pclusterOrigin,
+                                  positionOrigin,
+                                  pside,
+                                  pmodelTarget,
+                                  pmodelTarget->GetCluster(),
+                                  bCowardly);
 }
 
 IwarpIGC* FindRoute(IshipIGC* pship, ImodelIGC* pmodelTarget, bool bCowardly)
@@ -931,14 +957,16 @@ IwarpIGC* FindRoute(IshipIGC* pship, ImodelIGC* pmodelTarget, bool bCowardly)
         return NULL;
 
     //Matches FindPath(IshipIGC*, ...): a target the ship cannot see is no target at all.
-    if (!pmodelTarget->GetMission()->GetIgcSite()->GetCluster(pship, pmodelTarget))
+    IclusterIGC* pclusterTarget = pmodelTarget->GetMission()->GetIgcSite()->GetCluster(pship, pmodelTarget);
+    if (!pclusterTarget)
         return NULL;
 
-    PathList* ppath = FindRouteList(pclusterOrigin,
-                                    pship->GetPosition(),
-                                    pship->GetSide(),
-                                    pmodelTarget,
-                                    bCowardly);
+    PathList* ppath = FindRouteListToCluster(pclusterOrigin,
+                                             pship->GetPosition(),
+                                             pship->GetSide(),
+                                             pmodelTarget,
+                                             pclusterTarget,
+                                             bCowardly);
     if (!ppath)
         return NULL;
 
@@ -976,7 +1004,25 @@ IwarpIGC* FindPath(IshipIGC*  pShip,
     {
         return NULL;
     }
-    return FindPath((ImodelIGC*)pShip, pTarget, bCowardly, bAvoidDanger);
+    IclusterIGC* pclusterOrigin = pShip->GetCluster();
+    if (!pclusterOrigin)
+    {
+        return NULL;
+    }
+    PathList* path = FindPathListToCluster(pclusterOrigin,
+                                           pShip->GetPosition(),
+                                           pShip->GetSide(),
+                                           pTarget,
+                                           pclusterTarget,
+                                           bCowardly,
+                                           bAvoidDanger);
+    if (!path)
+    {
+        return NULL;
+    }
+    IwarpIGC* firstWarp = path->first()->data().pwarpStart;
+    delete path;
+    return firstWarp;
 }
 
 //The route of warps from the origin's sector to the target's, one entry per hop in travel
@@ -1040,14 +1086,31 @@ PathList* FindPathList(
     bool          bCowardly,
     bool          bAvoidDanger)
 {
+    assert(pmodelTarget);
+    return FindPathListToCluster(pclusterCurrent,
+                                 positionOrigin,
+                                 pside,
+                                 pmodelTarget,
+                                 pmodelTarget->GetCluster(),
+                                 bCowardly,
+                                 bAvoidDanger);
+}
+
+static PathList* FindPathListToCluster(
+    IclusterIGC*  pclusterCurrent,
+    const Vector& positionOrigin,
+    IsideIGC*     pside,
+    ImodelIGC*    pmodelTarget,
+    IclusterIGC*  pclusterTarget,
+    bool          bCowardly,
+    bool          bAvoidDanger)
+{
     assert(pclusterCurrent);
     assert(pmodelTarget);
     if (!pmodelTarget->SeenBySide(pside))
     {
         return NULL;
     }
-
-    IclusterIGC* pclusterTarget = pmodelTarget->GetCluster();
 
     if ((pclusterTarget == NULL) || (pclusterCurrent == pclusterTarget))
         return NULL;
@@ -1114,8 +1177,11 @@ PathList* FindPathList(
     //An order to go to a sector (a minimap click, say) is a marker at the sector centre,
     //but the order is done on arrival: nobody flies on to the centre. So there is no
     //final leg, and the shortest way in is simply the nearest aleph into the sector.
-    const bool bAnyEntry = (pmodelTarget->GetObjectType() == OT_buoy) &&
-                           (((IbuoyIGC*)pmodelTarget)->GetBuoyType() == c_buoyCluster);
+    //Also skip the final leg when the target has no ThingSite/HitTest (e.g., an off-sector
+    //ship known only via its PlayerInfo last-seen sector), so GetPosition() is never called.
+    const bool bAnyEntry = ((pmodelTarget->GetObjectType() == OT_buoy) &&
+                            (((IbuoyIGC*)pmodelTarget)->GetBuoyType() == c_buoyCluster)) ||
+                           (pmodelTarget->GetThingSite() == NULL);
 
     // Dijkstra's algorithm search
     while (true)
