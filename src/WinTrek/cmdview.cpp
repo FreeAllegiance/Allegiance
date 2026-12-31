@@ -387,6 +387,12 @@ void CommandGeo::DrawSelectedPaths(Context* pcontext)
     ShipLinkIGC* pshipLink = pselected->first();
     IsideIGC* psideMine = trekClient.GetShip()->GetSide();
 
+    m_pathVertices.SetEmpty();
+    m_pathIndices.SetEmpty();
+
+    const DWORD dwNow = ::GetTickCount();
+    const DWORD c_dwRouteCacheTTL = 250; // ms between route recomputations when inputs are unchanged
+
     while (pshipLink != NULL) {
         IshipIGC* pship = pshipLink->data();
 
@@ -492,114 +498,155 @@ void CommandGeo::DrawSelectedPaths(Context* pcontext)
                 pmodelOrigin = poriginModel;
                 pmodelDest = ptarget;
             }
-            else if (bOriginModelInOurCluster && !bTargetInOurCluster)
-            {
-                // CASE 2: Origin model in our cluster, target not in our cluster.
-                // Draw from the origin out to the warp it would leave through. While
-                // ripcording that origin is the teleport it is about to arrive at, and the
-                // leg out of this sector is exactly what it will fly next. A rip whose
-                // teleport we do not know was dropped above, so there is always a route here.
-                PathList* ppath = BuildRoute(pship, poriginModelCluster, poriginModel, pside, ptarget, bCoward);
-                if (ppath && ppath->first())
-                {
-                    pmodelOrigin = poriginModel;
-                    pmodelDest = ppath->first()->data().pwarp;
-                }
-                delete ppath;
-            }
-            else if (!bOriginModelInOurCluster && bTargetInOurCluster)
-            {
-                // CASES 3 & 5: Origin model not in our cluster, target in our cluster.
-                // Find the warp through which the origin model enters our cluster and
-                // draw from there to the target.
-                PathList* ppath = BuildRoute(pship, poriginModelCluster, poriginModel, pside, ptarget, bCoward);
-                if (ppath)
-                {
-                    for (PathLink* plink = ppath->first(); plink != NULL; plink = plink->next())
-                    {
-                        IwarpIGC* pwarpDest = plink->data().pwarp->GetDestination();
-
-                        if (pwarpDest && (pwarpDest->GetCluster() == m_pcluster))
-                        {
-                            pmodelOrigin = pwarpDest;
-                            pmodelDest = ptarget;
-                            break;
-                        }
-                    }
-
-                    delete ppath;
-                }
-            }
             else
             {
-                // CASES 4 & 6: Neither origin model nor target in our cluster.
-                // Draw the leg that crosses our cluster, if the route passes through it:
-                // from the warp it arrives at, to the warp it leaves by.
-                PathList* ppath = BuildRoute(pship, poriginModelCluster, poriginModel, pside, ptarget, bCoward);
-                if (ppath)
+                // Off-sector cases (2-6): check cached route before running BuildRoute.
+                IwarpIGC* pwarpWaypoint = pship->GetWaypointWarp();
+                ShipID shipID = pship->GetObjectID();
+                CachedPath* pcache = NULL;
+                for (int iCache = 0; iCache < m_cachedPaths.GetCount(); iCache++)
                 {
-                    IwarpIGC* pwarpEntryDest = NULL;
-                    IwarpIGC* pwarpExit = NULL;
-
-                    for (PathLink* plink = ppath->first(); plink != NULL; plink = plink->next())
+                    if (m_cachedPaths[iCache].shipID == shipID)
                     {
-                        IwarpIGC* pwarp = plink->data().pwarp;
-                        IwarpIGC* pwarpDest = pwarp->GetDestination();
+                        pcache = &m_cachedPaths[iCache];
+                        break;
+                    }
+                }
 
-                        // The hop that lands in our cluster gives us the entry point...
-                        if (!pwarpEntryDest && pwarpDest && (pwarpDest->GetCluster() == m_pcluster))
+                bool bCacheHit = pcache &&
+                                 (pcache->pclusterOrigin == poriginModelCluster) &&
+                                 (pcache->poriginModel == poriginModel) &&
+                                 (pcache->ptarget == ptarget) &&
+                                 (pcache->pwarpWaypoint == pwarpWaypoint) &&
+                                 (pcache->bCoward == bCoward) &&
+                                 ((dwNow - pcache->dwTickUpdated) < c_dwRouteCacheTTL);
+
+                if (bCacheHit)
+                {
+                    pmodelOrigin = pcache->pmodelOrigin;
+                    pmodelDest = pcache->pmodelDest;
+                }
+                else
+                {
+                    if (bOriginModelInOurCluster && !bTargetInOurCluster)
+                    {
+                        // CASE 2: Origin model in our cluster, target not in our cluster.
+                        PathList* ppath = BuildRoute(pship, poriginModelCluster, poriginModel, pside, ptarget, bCoward);
+                        if (ppath && ppath->first())
                         {
-                            pwarpEntryDest = pwarpDest;
-                            continue;
+                            pmodelOrigin = poriginModel;
+                            pmodelDest = ppath->first()->data().pwarp;
                         }
-
-                        // ...and the next hop, leaving our cluster, gives us the exit point.
-                        if (pwarpEntryDest && (pwarp->GetCluster() == m_pcluster))
+                        delete ppath;
+                    }
+                    else if (!bOriginModelInOurCluster && bTargetInOurCluster)
+                    {
+                        // CASES 3 & 5: Origin model not in our cluster, target in our cluster.
+                        PathList* ppath = BuildRoute(pship, poriginModelCluster, poriginModel, pside, ptarget, bCoward);
+                        if (ppath)
                         {
-                            pwarpExit = pwarp;
-                            break;
+                            for (PathLink* plink = ppath->first(); plink != NULL; plink = plink->next())
+                            {
+                                IwarpIGC* pwarpDest = plink->data().pwarp->GetDestination();
+
+                                if (pwarpDest && (pwarpDest->GetCluster() == m_pcluster))
+                                {
+                                    pmodelOrigin = pwarpDest;
+                                    pmodelDest = ptarget;
+                                    break;
+                                }
+                            }
+
+                            delete ppath;
+                        }
+                    }
+                    else
+                    {
+                        // CASES 4 & 6: Neither origin model nor target in our cluster.
+                        PathList* ppath = BuildRoute(pship, poriginModelCluster, poriginModel, pside, ptarget, bCoward);
+                        if (ppath)
+                        {
+                            IwarpIGC* pwarpEntryDest = NULL;
+                            IwarpIGC* pwarpExit = NULL;
+
+                            for (PathLink* plink = ppath->first(); plink != NULL; plink = plink->next())
+                            {
+                                IwarpIGC* pwarp = plink->data().pwarp;
+                                IwarpIGC* pwarpDest = pwarp->GetDestination();
+
+                                // The hop that lands in our cluster gives us the entry point...
+                                if (!pwarpEntryDest && pwarpDest && (pwarpDest->GetCluster() == m_pcluster))
+                                {
+                                    pwarpEntryDest = pwarpDest;
+                                    continue;
+                                }
+
+                                // ...and the next hop, leaving our cluster, gives us the exit point.
+                                if (pwarpEntryDest && (pwarp->GetCluster() == m_pcluster))
+                                {
+                                    pwarpExit = pwarp;
+                                    break;
+                                }
+                            }
+
+                            if (pwarpEntryDest && pwarpExit)
+                            {
+                                pmodelOrigin = pwarpEntryDest;
+                                pmodelDest = pwarpExit;
+                            }
+
+                            delete ppath;
                         }
                     }
 
-                    if (pwarpEntryDest && pwarpExit)
-                    {
-                        pmodelOrigin = pwarpEntryDest;
-                        pmodelDest = pwarpExit;
-                    }
+                    CachedPath entry;
+                    entry.shipID = shipID;
+                    entry.pclusterOrigin = poriginModelCluster;
+                    entry.poriginModel = poriginModel;
+                    entry.ptarget = ptarget;
+                    entry.pwarpWaypoint = pwarpWaypoint;
+                    entry.bCoward = bCoward;
+                    entry.pmodelOrigin = pmodelOrigin;
+                    entry.pmodelDest = pmodelDest;
+                    entry.dwTickUpdated = dwNow;
 
-                    delete ppath;
+                    if (pcache)
+                        *pcache = entry;
+                    else
+                        m_cachedPaths.PushEnd(entry);
                 }
             }
 
-            // ===== DRAW THE PATH =====
+            // ===== BATCH THE PATH =====
             // Both ends need a position. A ship we only know by its PlayerInfo can be
             // "in our cluster" by its last seen sector and still have no hit test.
             if (pmodelOrigin && pmodelDest && pmodelOrigin != pmodelDest &&
+                pmodelOrigin->GetMission() && pmodelDest->GetMission() &&
                 pmodelOrigin->GetThingSite() && pmodelDest->GetThingSite())
             {
                 Vector vOriginPos = pmodelOrigin->GetPosition();
                 Vector vDestPos = pmodelDest->GetPosition();
-
-                TVector<VertexL> lineVerts(2);
-                TVector<WORD> lineInds(2);
-
                 Color lineColor = pside ? pside->GetColor() : Color::White();
 
-                lineVerts.Set(0, VertexL(vOriginPos, lineColor));
-                lineVerts.Set(1, VertexL(vDestPos, lineColor));
-                lineInds.Set(0, 0);
-                lineInds.Set(1, 1);
-
-                pcontext->PushState();
-                pcontext->SetBlendMode(BlendModeAdd);
-                pcontext->SetLineWidth(2.0f, true);
-                pcontext->DrawLines(lineVerts, lineInds);
-                pcontext->SetLineWidth(1.0f, true);
-                pcontext->PopState();
+                WORD baseIndex = (WORD)m_pathVertices.GetCount();
+                m_pathVertices.PushEnd(VertexL(vOriginPos, lineColor));
+                m_pathVertices.PushEnd(VertexL(vDestPos, lineColor));
+                m_pathIndices.PushEnd(baseIndex);
+                m_pathIndices.PushEnd((WORD)(baseIndex + 1));
             }
         }
 
         pshipLink = pshipLink->next();
+    }
+
+    if (m_pathIndices.GetCount() > 0)
+    {
+        pcontext->PushState();
+        pcontext->SetBlendMode(BlendModeAdd);
+        pcontext->SetLineWidth(2.0f, true);
+        pcontext->DrawLines(m_pathVertices, m_pathIndices);
+        pcontext->SetLineWidth(1.0f, true);
+        pcontext->PopState();
     }
 }
 
@@ -628,7 +675,11 @@ void CommandGeo::Render(Context* pcontext)
  
 void CommandGeo::SetCluster(IclusterIGC* pcluster)
 {
-    m_pcluster = pcluster;
+    if (m_pcluster != pcluster)
+    {
+        m_pcluster = pcluster;
+        m_cachedPaths.SetEmpty();
+    }
 }
 
 const Color CommandGeo::s_colorGrid(0,0,64.0f/255.0f);

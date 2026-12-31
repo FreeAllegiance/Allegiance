@@ -60,9 +60,25 @@ class CommandGeo : public Geo
 private:
     TVector<VertexL>  m_vertices;
     TVector<WORD>     m_indices;
+    TVector<VertexL>  m_pathVertices;
+    TVector<WORD>     m_pathIndices;
     TRef<IclusterIGC> m_pcluster;
     float             m_zGrid;
     float             m_radius;
+
+    struct CachedPath
+    {
+        ShipID       shipID;
+        IclusterIGC* pclusterOrigin;
+        ImodelIGC*   poriginModel;
+        ImodelIGC*   ptarget;
+        IwarpIGC*    pwarpWaypoint;
+        bool         bCoward;
+        ImodelIGC*   pmodelOrigin;
+        ImodelIGC*   pmodelDest;
+        DWORD        dwTickUpdated;
+    };
+    TVector<CachedPath> m_cachedPaths;
 
     
     //TRef<Surface>  m_top; //GetModeler()->LoadImage("toparrowbmp", true)->GetSurface();

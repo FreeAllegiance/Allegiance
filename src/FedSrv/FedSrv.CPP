@@ -7589,6 +7589,10 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 		const SideID           sid = pside->GetObjectID();
 		const ClusterHighlight highlightOld = pcluster->GetHighlight(sid);
 
+		const bool bDangerChanged = ((pfmHC->highlight == c_chDanger) != (highlightOld == c_chDanger));
+		const bool bReplanDanger = bDangerChanged &&
+			CFSSide::FromIGC(pside)->ShouldReplanDanger(pfmHC->clusterID, g.timeNow);
+
 		//A mark changes the map under ships that are already on their way, and the search
 		//that chose their route only runs when a plan is set or its target moves sector.
 		//So the ships whose route runs through this sector are found here and told to
@@ -7599,14 +7603,14 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 		//Replanning early is safe - ReplanRoute only throws the flown leg away, and the
 		//search that replaces it does not run until the next Execute, by which time the
 		//mark is set.
-		if ((pfmHC->highlight == c_chDanger) && (highlightOld != c_chDanger))
+		if (bReplanDanger && (pfmHC->highlight == c_chDanger))
 			ReplanRoutesThrough(pside, pcluster);
 
 		pcluster->SetHighlight(sid, pfmHC->highlight);
 
 		//Clearing a mark opens the sector back up, and the routes that gain by it are the
 		//ones that now want to go through it - which is the search after the mark is gone.
-		if ((highlightOld == c_chDanger) && (pfmHC->highlight != c_chDanger))
+		if (bReplanDanger && (highlightOld == c_chDanger))
 			ReplanRoutesThrough(pside, pcluster);
 
 		//Now that the mark is in place, each drone says what it does to its route: going
@@ -7614,7 +7618,7 @@ HRESULT FedSrvSiteBase::OnAppMessage(FedMessaging * pthis, CFMConnection & cnxnF
 		//because a drone that has not yet committed to an aleph is affected just the same.
 		//Clearing a mark is not announced; it only forgets what was said, so a later mark is
 		//announced again. The next aleph each drone commits to re-checks its route anyway.
-		if ((pfmHC->highlight == c_chDanger) != (highlightOld == c_chDanger))
+		if (bReplanDanger)
 		{
 			bool bMarked = (pfmHC->highlight == c_chDanger);
 
